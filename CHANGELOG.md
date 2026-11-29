@@ -1,6 +1,13 @@
 # Changelog
 
 
+## 1.16.12 - 2026-11-29
+
+### Fixed
+- Track DECSET 1003 mouse mode and fix OpenCode scrollback and thumb scrubbing
+
+[Every commit in this release](https://github.com/oreillymonitor/Shellsurge/compare/1.16.11...1.16.12)
+
 ## 1.16.11 - 2026-11-28
 
 ### Fixed

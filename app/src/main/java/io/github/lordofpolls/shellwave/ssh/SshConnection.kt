@@ -20,6 +20,8 @@ import io.github.lordofpolls.shellwave.core.prefs.BellPreferences
 import io.github.lordofpolls.shellwave.core.util.posixQuote
 import io.github.lordofpolls.shellwave.terminal.Osc8Hyperlink
 import io.github.lordofpolls.shellwave.terminal.Osc8LinkTracker
+import io.github.lordofpolls.shellwave.terminal.TerminalMouseModeState
+import io.github.lordofpolls.shellwave.terminal.TerminalMouseModeTracker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -221,6 +223,9 @@ open class SshConnection(
     val activeEphemeralPorts: StateFlow<Set<Int>> = _activeEphemeralPorts
 
     private val osc8Tracker = Osc8LinkTracker()
+    private val mouseModeTracker = TerminalMouseModeTracker()
+    private val _mouseMode = MutableStateFlow(TerminalMouseModeState())
+    open val mouseMode: StateFlow<TerminalMouseModeState> = _mouseMode
 
     // The SFTP client, or nothing on the SCP fallback path - SCPFileTransfer opens and closes its
     // own Session per call and exposes no handle to interrupt early, so cancelActiveTransfer is
@@ -391,6 +396,8 @@ open class SshConnection(
                 // exception to remember.
                 withContext(Dispatchers.Main) {
                     osc8Tracker.clear()
+                    mouseModeTracker.clear()
+                    _mouseMode.value = TerminalMouseModeState()
                     emulator = TerminalEmulator(
                         this@SshConnection,
                         cols,
@@ -425,6 +432,8 @@ open class SshConnection(
                             withContext(Dispatchers.Main) { emulator.append(buffer, read) }
                             logSink?.write(buffer, 0, read)
                             osc8Tracker.scan(buffer, read)
+                            mouseModeTracker.scan(buffer, read)
+                            _mouseMode.value = mouseModeTracker.snapshot()
                             onRawOutput(buffer, read)
                             _outputTick.value++
                         }

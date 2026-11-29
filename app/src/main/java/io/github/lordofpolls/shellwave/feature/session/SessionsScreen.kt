@@ -149,6 +149,7 @@ import io.github.lordofpolls.shellwave.terminal.urlDisplayHost
 import io.github.lordofpolls.shellwave.terminal.dragRows
 import io.github.lordofpolls.shellwave.terminal.TerminalScrollbar
 import io.github.lordofpolls.shellwave.terminal.TerminalTextSanitizer
+import io.github.lordofpolls.shellwave.terminal.defaultMouseWheelCell
 import io.github.lordofpolls.shellwave.terminal.terminalGestures
 import io.github.lordofpolls.shellwave.terminal.wheelButton
 import io.github.lordofpolls.shellwave.ui.design.EmptyState
@@ -949,6 +950,18 @@ internal fun SessionTabBody(
         mutableIntStateOf(summary.connection.emulatorOrNull?.screen?.activeTranscriptRows ?: 0)
     }
     var mouseScrolledLines by remember(sessionId) { mutableIntStateOf(0) }
+    val mouseModeState by summary.connection.mouseMode.collectAsState()
+    val isMouseActive = mouseModeState.isMouseTrackingActive
+    var alternateBufferActive by remember(sessionId) {
+        mutableStateOf(summary.connection.emulatorOrNull?.isAlternateBufferActive() == true)
+    }
+    val isAltScrollActive = !isMouseActive && alternateBufferActive && mouseModeState.altScrollMode
+    val isRemoteScrollActive = isMouseActive || isAltScrollActive
+    LaunchedEffect(sessionId, isRemoteScrollActive) {
+        if (!isRemoteScrollActive) {
+            mouseScrolledLines = 0
+        }
+    }
 
     var searchQuery by remember(sessionId) { mutableStateOf("") }
     var searchMatches by remember(sessionId) { mutableStateOf(emptyList<TerminalMatch>()) }
@@ -1095,6 +1108,15 @@ internal fun SessionTabBody(
             // scroll.
             val emulator = terminalEmulator
             if (emulator != null) {
+                val isAlt = emulator.isAlternateBufferActive()
+                if (alternateBufferActive != isAlt) {
+                    alternateBufferActive = isAlt
+                    if (isAlt) {
+                        topRow = 0
+                    } else {
+                        mouseScrolledLines = 0
+                    }
+                }
                 transcriptRows = emulator.screen.activeTranscriptRows
                 val scrolled = emulator.scrollCounter
                 if (scrolled != 0) {
@@ -1115,11 +1137,13 @@ internal fun SessionTabBody(
         if (summary.status == SessionStatus.CONNECTED) {
             val emulator = summary.connection.emulatorOrNull
             terminalEmulator = emulator
+            alternateBufferActive = emulator?.isAlternateBufferActive() == true
             transcriptRows = emulator?.screen?.activeTranscriptRows ?: 0
             redrawRequests.trySend(Unit)
         } else if (summary.status == SessionStatus.CONNECTING) {
             // Fresh connection and emulator: drop the old buffer and anything pointing into it.
             terminalEmulator = null
+            alternateBufferActive = false
             transcriptRows = 0
             mouseScrolledLines = 0
             topRow = 0
@@ -1193,8 +1217,9 @@ internal fun SessionTabBody(
 
     fun sendSpecialKey(keyCode: Int) {
         val emulator = summary.connection.emulatorOrNull
-        val isMouseActive = emulator?.isMouseTrackingActive() == true
-        if (!ctrlLatched && !altLatched && !isMouseActive) {
+        val isMouseMode = summary.connection.mouseMode.value.isMouseTrackingActive
+        val isAltBuffer = emulator?.isAlternateBufferActive() == true
+        if (!ctrlLatched && !altLatched && !isMouseMode && !isAltBuffer) {
             if (keyCode == KeyEvent.KEYCODE_PAGE_UP) {
                 val maxScrollback = emulator?.screen?.activeTranscriptRows ?: 0
                 transcriptRows = maxScrollback
@@ -1235,16 +1260,46 @@ internal fun SessionTabBody(
         emulator.sendMouseEvent(TerminalEmulator.MOUSE_LEFT_BUTTON, column, row, false)
     }
 
-    fun sendWheelLines(notches: Int, col: Int = 1, row: Int = 1) {
+    fun sendWheelLines(notches: Int, col: Int? = null, row: Int? = null) {
         val emulator = terminalEmulator ?: return
-        val button = if (notches > 0) TerminalEmulator.MOUSE_WHEELUP_BUTTON else TerminalEmulator.MOUSE_WHEELDOWN_BUTTON
+        val (defaultCol, defaultRow) = defaultMouseWheelCell(emulator.mColumns, emulator.mRows)
+        val targetCol = (col ?: defaultCol).coerceIn(1, emulator.mColumns.coerceAtLeast(1))
+        val targetRow = (row ?: defaultRow).coerceIn(1, emulator.mRows.coerceAtLeast(1))
+        val button = wheelButton(notches)
         repeat(abs(notches)) {
-            emulator.sendMouseEvent(button, col, row, true)
+            emulator.sendMouseEvent(button, targetCol, targetRow, true)
         }
         if (notches > 0) {
             mouseScrolledLines += notches
         } else {
             mouseScrolledLines = (mouseScrolledLines + notches).coerceAtLeast(0)
+        }
+    }
+
+    fun sendAltScrollLines(notches: Int) {
+        val emulator = terminalEmulator ?: return
+        val keyCode = if (notches > 0) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
+        val code = KeyHandler.getCode(
+            keyCode,
+            0,
+            emulator.isCursorKeysApplicationMode,
+            emulator.isKeypadApplicationMode,
+        ) ?: return
+        repeat(abs(notches)) {
+            summary.connection.write(code)
+        }
+        if (notches > 0) {
+            mouseScrolledLines += notches
+        } else {
+            mouseScrolledLines = (mouseScrolledLines + notches).coerceAtLeast(0)
+        }
+    }
+
+    fun sendRemoteScrollLines(notches: Int, col: Int? = null, row: Int? = null) {
+        if (summary.connection.mouseMode.value.isMouseTrackingActive) {
+            sendWheelLines(notches, col, row)
+        } else {
+            sendAltScrollLines(notches)
         }
     }
 
@@ -1386,11 +1441,20 @@ internal fun SessionTabBody(
                     .terminalGestures(
                         onDrag = { dy ->
                             val cellHeightPx = measuredSize?.cellHeightPx ?: return@terminalGestures
-                            val maxScrollback = terminalEmulator?.screen?.activeTranscriptRows ?: 0
-                            transcriptRows = maxScrollback
                             val (rows, remainder) = dragRows(scrollDragRemainderPx + dy, cellHeightPx)
                             scrollDragRemainderPx = remainder
-                            if (rows != 0) topRow = (topRow - rows).coerceIn(-maxScrollback, 0)
+                            if (rows == 0) return@terminalGestures
+                            val mode = summary.connection.mouseMode.value
+                            if (!mode.isMouseTrackingActive &&
+                                terminalEmulator?.isAlternateBufferActive() == true &&
+                                mode.altScrollMode
+                            ) {
+                                sendAltScrollLines(rows)
+                            } else {
+                                val maxScrollback = terminalEmulator?.screen?.activeTranscriptRows ?: 0
+                                transcriptRows = maxScrollback
+                                topRow = (topRow - rows).coerceIn(-maxScrollback, 0)
+                            }
                         },
                         onPinch = { scale ->
                             fontSizeSp = (fontSizeSp.value * scale).coerceIn(
@@ -1446,7 +1510,7 @@ internal fun SessionTabBody(
                             }
                         },
                         isMouseReportingActive = {
-                            terminalEmulator?.isMouseTrackingActive() ?: false
+                            summary.connection.mouseMode.value.isMouseTrackingActive
                         },
                         onMouseClick = { offset ->
                             val emulator = terminalEmulator
@@ -1469,11 +1533,13 @@ internal fun SessionTabBody(
                             if (urlLink != null) {
                                 detectedLink = urlLink
                             } else {
+                                selectionState.clear()
                                 sendMouseClick(offset)
                             }
                         },
-                        onMouseWheel = ::sendMouseWheel,
+                        onMouseWheel = { offset, dy -> sendMouseWheel(offset, dy) },
                         excludeRightEdgePx = with(LocalDensity.current) { 48.dp.toPx() },
+                        gestureKey = summary.connection,
                     ),
             ) {
                 TerminalCanvas(
@@ -1623,9 +1689,8 @@ internal fun SessionTabBody(
                 }
             }
             // Interactive scrollbar for fast scrubbing through scrollback history
-            val isMouseActive = terminalEmulator?.isMouseTrackingActive() == true
-            val effectiveScrollback = if (isMouseActive) maxOf(mouseScrolledLines + 100, 500) else transcriptRows
-            val effectiveTopRow = if (isMouseActive) -mouseScrolledLines else topRow
+            val effectiveScrollback = if (isRemoteScrollActive) maxOf(mouseScrolledLines + 100, 500) else transcriptRows
+            val effectiveTopRow = if (isRemoteScrollActive) -mouseScrolledLines else topRow
 
             terminalEmulator?.let { emulator ->
                 TerminalScrollbar(
@@ -1633,12 +1698,12 @@ internal fun SessionTabBody(
                     maxScrollback = effectiveScrollback,
                     screenRows = emulator.mRows,
                     onScrollToRow = { newRow ->
-                        if (isMouseActive) {
+                        if (isRemoteScrollActive) {
                             val currentLines = mouseScrolledLines
                             val targetLines = -newRow
                             val delta = targetLines - currentLines
                             if (delta != 0) {
-                                sendWheelLines(delta)
+                                sendRemoteScrollLines(delta)
                             }
                         } else {
                             topRow = newRow
@@ -1651,30 +1716,33 @@ internal fun SessionTabBody(
             }
 
             // Scrollback position, line steppers, and jump-to-bottom pill:
-            val isScrolledBack = if (isMouseActive) mouseScrolledLines > 0 else topRow < 0
-            val linesBackCount = if (isMouseActive) mouseScrolledLines else -topRow
-            val canShowJumpPill = if (isMouseActive) true else transcriptRows > 0
+            val isScrolledBack = if (isRemoteScrollActive) mouseScrolledLines > 0 else topRow < 0
+            val linesBackCount = if (isRemoteScrollActive) mouseScrolledLines else -topRow
+            val canShowJumpPill = if (isRemoteScrollActive) true else transcriptRows > 0
 
             if (isScrolledBack) {
                 ScrollbackStepperPill(
                     linesBack = linesBackCount,
                     onStepUp = {
-                        if (isMouseActive) {
-                            sendWheelLines(10)
+                        if (isRemoteScrollActive) {
+                            sendRemoteScrollLines(10)
                         } else {
                             topRow = (topRow - 10).coerceIn(-transcriptRows, 0)
                         }
                     },
                     onStepDown = {
-                        if (isMouseActive) {
-                            sendWheelLines(-10)
+                        if (isRemoteScrollActive) {
+                            sendRemoteScrollLines(-10)
                         } else {
                             topRow = (topRow + 10).coerceIn(-transcriptRows, 0)
                         }
                     },
                     onJumpToBottom = {
-                        if (isMouseActive) {
-                            summary.connection.write("q")
+                        if (isRemoteScrollActive) {
+                            val downNotches = (mouseScrolledLines + (terminalEmulator?.mRows ?: 24)).coerceAtMost(200)
+                            if (downNotches > 0) {
+                                sendRemoteScrollLines(-downNotches)
+                            }
                             mouseScrolledLines = 0
                         } else {
                             topRow = 0
@@ -1693,8 +1761,8 @@ internal fun SessionTabBody(
             } else if (canShowJumpPill) {
                 ScrollbackJumpPill(
                     onJumpUp = {
-                        if (isMouseActive) {
-                            sendWheelLines(10)
+                        if (isRemoteScrollActive) {
+                            sendRemoteScrollLines(10)
                         } else {
                             topRow = (-10).coerceIn(-transcriptRows, 0)
                         }

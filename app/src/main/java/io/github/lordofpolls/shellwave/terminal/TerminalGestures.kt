@@ -46,8 +46,9 @@ fun Modifier.terminalGestures(
     onMouseClick: (Offset) -> Unit = {},
     onMouseWheel: (Offset, dy: Float) -> Unit = { _, _ -> },
     excludeRightEdgePx: Float = 0f,
+    gestureKey: Any? = Unit,
 ): Modifier =
-    pointerInput(excludeRightEdgePx) {
+    pointerInput(gestureKey, excludeRightEdgePx) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             if (excludeRightEdgePx > 0f && down.position.x >= size.width - excludeRightEdgePx) {
@@ -71,6 +72,7 @@ fun Modifier.terminalGestures(
             if (isMouseReportingActive()) {
                 var wheeling = false
                 var longPressed = false
+                var lastWheelY = down.position.y
                 while (true) {
                     val event = if (!wheeling && !longPressed) {
                         val remaining =
@@ -97,9 +99,16 @@ fun Modifier.terminalGestures(
                     }
                     val delta = change1.positionChange()
                     if (delta != Offset.Zero) {
-                        wheeling = wheeling ||
-                            distanceBetween(down.position, change1.position) > TOUCH_SLOP_PX
-                        if (wheeling && delta.y != 0f) onMouseWheel(change1.position, delta.y)
+                        if (!wheeling && distanceBetween(down.position, change1.position) > TOUCH_SLOP_PX) {
+                            wheeling = true
+                            val initialDy = change1.position.y - down.position.y
+                            lastWheelY = change1.position.y
+                            if (initialDy != 0f) onMouseWheel(down.position, initialDy)
+                        } else if (wheeling) {
+                            val stepDy = change1.position.y - lastWheelY
+                            lastWheelY = change1.position.y
+                            if (stepDy != 0f) onMouseWheel(down.position, stepDy)
+                        }
                         change1.consume()
                     }
                 }
@@ -207,3 +216,20 @@ fun dragRows(remainderPx: Float, cellHeightPx: Int): Pair<Int, Float> {
 /** Finger down (positive rows) shows older content, which is wheel up, as with the local scrollback. */
 fun wheelButton(rows: Int): Int =
     if (rows > 0) TerminalEmulator.MOUSE_WHEELUP_BUTTON else TerminalEmulator.MOUSE_WHEELDOWN_BUTTON
+
+/**
+ * Default 1-based `(col, row)` cell for viewport-level mouse wheel controls (thumb scrollbar,
+ * stepper pills) that have no pointer position over the terminal grid.
+ *
+ * Targets horizontal center and ~40% down (at least row 2 when `rows >= 3`) so hit-tested TUIs
+ * like OpenCode/OpenTUI land inside the transcript scrollbox rather than on top headers or
+ * bottom prompt input boxes.
+ */
+fun defaultMouseWheelCell(cols: Int, rows: Int): Pair<Int, Int> {
+    val safeCols = cols.coerceAtLeast(1)
+    val safeRows = rows.coerceAtLeast(1)
+    val col = (safeCols / 2).coerceIn(1, safeCols)
+    val minRow = if (safeRows >= 3) 2 else 1
+    val row = ((safeRows * 2) / 5).coerceIn(minRow, safeRows)
+    return col to row
+}

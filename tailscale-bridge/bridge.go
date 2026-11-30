@@ -284,6 +284,8 @@ func (n *Node) handleTsnetLog(format string, args ...any) {
 	}
 }
 
+const watchIPNBusMask = ipn.NotifyInitialState | ipn.NotifyInitialStatus | ipn.NotifyPeerChanges | ipn.NotifyPeerPatches
+
 func (n *Node) watchBus(ctx context.Context, lc *local.Client, hasAuthKey bool) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -292,7 +294,7 @@ func (n *Node) watchBus(ctx context.Context, lc *local.Client, hasAuthKey bool) 
 	}()
 	go n.pollAuthStatus(ctx, lc, hasAuthKey)
 
-	watcher, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialState|ipn.NotifyInitialNetMap)
+	watcher, err := lc.WatchIPNBus(ctx, watchIPNBusMask)
 	if err != nil {
 		if ctx.Err() == nil {
 			n.setError(err.Error())
@@ -331,30 +333,58 @@ func (n *Node) watchBus(ctx context.Context, lc *local.Client, hasAuthKey bool) 
 			n.authURL = *note.BrowseToURL
 			n.detail = ""
 		}
-		if note.NetMap != nil {
+		if note.InitialStatus != nil {
 			n.peersVersion++
-			if note.NetMap.SelfNode.Valid() {
-				addrs := note.NetMap.SelfNode.Addresses()
-				for i := range addrs.Len() {
-					a := addrs.At(i).Addr()
-					if a.Is4() {
-						n.selfIP = a.String()
+			st := note.InitialStatus
+			if len(st.TailscaleIPs) > 0 {
+				var selfIP string
+				for _, ip := range st.TailscaleIPs {
+					if ip.Is4() {
+						selfIP = ip.String()
 						break
 					}
-					if n.selfIP == "" {
-						n.selfIP = a.String()
-					}
 				}
-				if name := note.NetMap.SelfNode.ComputedName(); name != "" {
-					n.selfHostname = name
+				if selfIP == "" {
+					selfIP = st.TailscaleIPs[0].String()
+				}
+				n.selfIP = selfIP
+			}
+			if st.Self != nil && st.Self.HostName != "" {
+				n.selfHostname = st.Self.HostName
+			}
+			if st.CurrentTailnet != nil {
+				if st.CurrentTailnet.Name != "" {
+					n.tailnetName = st.CurrentTailnet.Name
+				}
+				if st.CurrentTailnet.MagicDNSSuffix != "" {
+					n.magicDNSSuffix = st.CurrentTailnet.MagicDNSSuffix
 				}
 			}
-			if note.NetMap.Domain != "" {
-				n.tailnetName = note.NetMap.Domain
+		}
+		if note.SelfChange != nil {
+			var selfIP string
+			for _, pfx := range note.SelfChange.Addresses {
+				a := pfx.Addr()
+				if a.Is4() {
+					selfIP = a.String()
+					break
+				}
+				if selfIP == "" {
+					selfIP = a.String()
+				}
 			}
-			if dns := note.NetMap.MagicDNSSuffix(); dns != "" {
-				n.magicDNSSuffix = dns
+			if selfIP != "" {
+				n.selfIP = selfIP
 			}
+			if note.SelfChange.ComputedName != "" {
+				n.selfHostname = note.SelfChange.ComputedName
+			}
+			if n.tailnetName == "" || n.magicDNSSuffix == "" {
+				refreshStatus = true
+			}
+		}
+		if len(note.PeersChanged) > 0 || len(note.PeerChangedPatch) > 0 || len(note.PeersRemoved) > 0 {
+			n.peersVersion++
 		}
 		if note.ErrMessage != nil && *note.ErrMessage != "" {
 			n.lastError = *note.ErrMessage
@@ -747,7 +777,7 @@ func (n *Node) PingPeerJSON(target string) (out string) {
 		Direct:         res.Endpoint != "" && res.DERPRegionID == 0 && res.PeerRelay == "",
 		Endpoint:       res.Endpoint,
 		DERPRegionCode: res.DERPRegionCode,
-		DERPRegionID:   res.DERPRegionID,
+		DERPRegionID:   int(res.DERPRegionID),
 		PeerRelay:      res.PeerRelay,
 		Error:          res.Err,
 	}

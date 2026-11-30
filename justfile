@@ -1,10 +1,11 @@
 # ShellSurge. `just` on its own lists what there is.
 #
-#   just hooks          install the pre-commit hook
-#   just update-gogh    refresh bundled Gogh terminal themes from upstream
-#   just bump 1.11.0    rewrite the version and CHANGELOG.md from commit history
-#   just notes          read what the release page will say
-#   just release        commit, tag and push what bump wrote
+#   just hooks              install the pre-commit hook
+#   just update-gogh        refresh bundled Gogh terminal themes from upstream
+#   just update-tailscale   bump embedded Tailscale to latest stable and rebuild AAR
+#   just bump 1.11.0        rewrite the version and CHANGELOG.md from commit history
+#   just notes              read what the release page will say
+#   just release            commit, tag and push what bump wrote
 #
 
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
@@ -21,6 +22,10 @@ hooks:
 # Refresh the bundled offline Gogh terminal themes catalog
 update-gogh:
     @tools/update-gogh-themes.py
+
+# Bump embedded Tailscale to the latest stable release and rebuild the local AAR
+update-tailscale *ARGS:
+    @tools/update-tailscale.sh {{ ARGS }}
 
 # Set the version and rewrite CHANGELOG.md
 bump VERSION:

@@ -1,0 +1,226 @@
+name: Update Tailscale
+
+on:
+  schedule:
+    # Weekly on Mondays at 09:17 UTC
+    - cron: '17 9 * * 1'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Target Tailscale version (e.g. v1.104.7). Leave empty for latest stable.'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-tailscale
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      current: ${{ steps.check.outputs.current }}
+      latest: ${{ steps.check.outputs.latest }}
+      needs_update: ${{ steps.check.outputs.needs_update }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check latest Tailscale stable release
+        id: check
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          args=(--check)
+          if [ -n "$INPUT_VERSION" ]; then
+            args+=(--version "$INPUT_VERSION")
+          fi
+          tools/update-tailscale.sh "${args[@]}" | tee -a "$GITHUB_OUTPUT"
+
+  update:
+    needs: check
+    if: needs.check.outputs.needs_update == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: tailscale-bridge/go.mod
+          cache-dependency-path: tailscale-bridge/go.sum
+
+      - name: Update tailscale-bridge Go module
+        id: mod
+        env:
+          TARGET_VERSION: ${{ needs.check.outputs.latest }}
+        run: |
+          export GOTOOLCHAIN=auto
+          tools/update-tailscale.sh --version "$TARGET_VERSION" --skip-tests --no-aar
+          if git diff --quiet -- tailscale-bridge/go.mod tailscale-bridge/go.sum; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Tailscale Go tests
+        id: go_test
+        if: steps.mod.outputs.changed == 'true'
+        continue-on-error: true
+        run: |
+          export GOTOOLCHAIN=auto
+          set -o pipefail
+          (cd tailscale-bridge && go test -v ./...) 2>&1 | tee "$RUNNER_TEMP/go-test.log"
+
+      - name: Set up JDK
+        if: steps.mod.outputs.changed == 'true' && steps.go_test.outcome == 'success'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Android SDK
+        if: steps.mod.outputs.changed == 'true' && steps.go_test.outcome == 'success'
+        uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '16111833'
+          packages: 'platforms;android-37.0 build-tools;36.0.0'
+
+      - name: Set up Gradle
+        if: steps.mod.outputs.changed == 'true' && steps.go_test.outcome == 'success'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Tailscale AAR and verify Android build
+        id: android_verify
+        if: steps.mod.outputs.changed == 'true' && steps.go_test.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          {
+            export GOTOOLCHAIN=auto
+            SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+            NDK_PATH=$(ls -d "$SDK_ROOT"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -z "$NDK_PATH" ]; then
+              sdkmanager --install "ndk;27.2.12479018"
+              NDK_PATH="$SDK_ROOT/ndk/27.2.12479018"
+            fi
+            export ANDROID_HOME="$SDK_ROOT"
+            export ANDROID_NDK_HOME="$NDK_PATH"
+            export CGO_LDFLAGS="-Wl,-z,max-page-size=16384"
+            go install golang.org/x/mobile/cmd/gomobile@latest
+            go install golang.org/x/mobile/cmd/gobind@latest
+            export PATH="$(go env GOPATH)/bin:$PATH"
+            gomobile init
+            mkdir -p app/libs
+            (
+              cd tailscale-bridge
+              gomobile bind -v \
+                -target=android/arm64,android/amd64 \
+                -androidapi 31 \
+                -javapkg=io.github.lordofpolls.shellwave.tailscale \
+                -ldflags="-s -w -extldflags=-Wl,-z,max-page-size=16384" \
+                -o ../app/libs/tailscale-bridge.aar \
+                .
+            )
+            test -s app/libs/tailscale-bridge.aar
+            ./gradlew --no-daemon :app:testFossDebugUnitTest :app:lintFossDebug :app:assembleFossRelease
+          } 2>&1 | tee "$RUNNER_TEMP/android-verify.log"
+
+      - name: Create or update Pull Request
+        if: steps.mod.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_VERSION: ${{ needs.check.outputs.current }}
+          LATEST_VERSION: ${{ needs.check.outputs.latest }}
+          GO_TEST_OUTCOME: ${{ steps.go_test.outcome }}
+          ANDROID_VERIFY_OUTCOME: ${{ steps.android_verify.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          BRANCH="automation/update-tailscale"
+          TITLE="build(tailscale): bump embedded Tailscale to $LATEST_VERSION"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tailscale-bridge/go.mod tailscale-bridge/go.sum
+          git commit -m "$TITLE"
+          git push --force origin HEAD:"refs/heads/$BRANCH"
+
+          VERIFIED=false
+          if [ "$GO_TEST_OUTCOME" = "success" ] && [ "$ANDROID_VERIFY_OUTCOME" = "success" ]; then
+            VERIFIED=true
+          fi
+
+          {
+            echo "Updates \`tailscale.com\` in \`tailscale-bridge/go.mod\` from \`$CURRENT_VERSION\` to \`$LATEST_VERSION\`."
+            echo
+            echo "- Upstream release: https://github.com/tailscale/tailscale/releases/tag/$LATEST_VERSION"
+            echo "- Tailscale changelog: https://tailscale.com/changelog"
+            echo "- Workflow run: $RUN_URL"
+            echo
+            echo "### Verification"
+            if [ "$GO_TEST_OUTCOME" = "success" ]; then
+              echo "- [x] \`cd tailscale-bridge && go test -v ./...\`"
+            else
+              echo "- [ ] \`cd tailscale-bridge && go test -v ./...\` ($GO_TEST_OUTCOME)"
+            fi
+            if [ "$ANDROID_VERIFY_OUTCOME" = "success" ]; then
+              echo "- [x] \`gomobile bind\` + \`:app:testFossDebugUnitTest\` + \`:app:lintFossDebug\` + \`:app:assembleFossRelease\`"
+            else
+              echo "- [ ] \`gomobile bind\` + \`:app:testFossDebugUnitTest\` + \`:app:lintFossDebug\` + \`:app:assembleFossRelease\` ($ANDROID_VERIFY_OUTCOME)"
+            fi
+
+            if [ "$VERIFIED" != "true" ]; then
+              echo
+              echo "> [!WARNING]"
+              echo "> Automated verification failed for \`$LATEST_VERSION\`. Upstream API or build adjustments in \`tailscale-bridge/\` are likely needed before merging."
+              if [ "$GO_TEST_OUTCOME" != "success" ] && [ -f "$RUNNER_TEMP/go-test.log" ]; then
+                echo
+                echo "<details><summary>Go test failure log (tail)</summary>"
+                echo
+                echo '```text'
+                tail -n 80 "$RUNNER_TEMP/go-test.log"
+                echo '```'
+                echo
+                echo "</details>"
+              elif [ "$ANDROID_VERIFY_OUTCOME" != "success" ] && [ -f "$RUNNER_TEMP/android-verify.log" ]; then
+                echo
+                echo "<details><summary>Android build/test failure log (tail)</summary>"
+                echo
+                echo '```text'
+                tail -n 80 "$RUNNER_TEMP/android-verify.log"
+                echo '```'
+                echo
+                echo "</details>"
+              fi
+            fi
+          } > "$RUNNER_TEMP/pr-body.md"
+
+          PR_NUM=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$PR_NUM" ]; then
+            gh pr edit "$PR_NUM" --title "$TITLE" --body-file "$RUNNER_TEMP/pr-body.md"
+            if [ "$VERIFIED" = "true" ]; then
+              gh pr ready "$PR_NUM" >/dev/null 2>&1 || true
+            fi
+          else
+            if [ "$VERIFIED" = "true" ]; then
+              gh pr create --base master --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/pr-body.md"
+            else
+              gh pr create --draft --base master --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/pr-body.md"
+            fi
+          fi
+
+      - name: Fail workflow if verification failed
+        if: steps.mod.outputs.changed == 'true' && !(steps.go_test.outcome == 'success' && steps.android_verify.outcome == 'success')
+        run: |
+          echo "Verification failed (go_test=${{ steps.go_test.outcome }}, android_verify=${{ steps.android_verify.outcome }}). See the draft PR for details." >&2
+          exit 1

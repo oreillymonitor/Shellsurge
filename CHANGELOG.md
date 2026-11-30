@@ -1,6 +1,13 @@
 # Changelog
 
 
+## 1.16.13 - 2026-11-30
+
+### Fixed
+- Harden tsnet backups, attachment uploads, notifications, and update URLs
+
+[Every commit in this release](https://github.com/oreillymonitor/Shellsurge/compare/1.16.12...1.16.13)
+
 ## 1.16.12 - 2026-11-29
 
 ### Fixed

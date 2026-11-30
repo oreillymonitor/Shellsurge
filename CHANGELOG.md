@@ -1,6 +1,14 @@
 # Changelog
 
 
+## 1.16.14 - 2026-11-30
+
+### Internal
+- Bump embedded Tailscale to v1.104.7
+- Automate weekly Tailscale stable updates
+
+[Every commit in this release](https://github.com/oreillymonitor/Shellsurge/compare/1.16.13...1.16.14)
+
 ## 1.16.13 - 2026-11-30
 
 ### Fixed

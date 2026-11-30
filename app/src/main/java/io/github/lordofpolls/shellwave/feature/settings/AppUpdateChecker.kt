@@ -5,9 +5,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
+import java.util.Locale
 
 internal const val RELEASES_PAGE_URL = "$SOURCE_REPOSITORY_URL/releases/latest"
+private const val TRUSTED_RELEASE_PREFIX = "/oreillymonitor/shellsurge/releases/"
 private const val LATEST_RELEASE_API_URL =
     "https://api.github.com/repos/oreillymonitor/Shellsurge/releases/latest"
 private const val GITHUB_API_VERSION = "2022-11-28"
@@ -80,6 +83,25 @@ internal fun shouldShowUpdateBanner(
     return true
 }
 
+internal fun isTrustedReleaseUrl(rawUrl: String): Boolean {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return false
+    val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+    if (!uri.scheme.equals("https", ignoreCase = true)) return false
+    if (uri.rawUserInfo != null || uri.userInfo != null) return false
+    if (uri.port != -1) return false
+    if (!uri.host.equals("github.com", ignoreCase = true)) return false
+
+    val rawPath = uri.rawPath ?: return false
+    val lowerPath = rawPath.lowercase(Locale.ROOT)
+    if (lowerPath.contains("%2e") || lowerPath.contains("%2f") || lowerPath.contains("%5c") || rawPath.contains('\\')) {
+        return false
+    }
+    if (rawPath.split('/').any { it == "." || it == ".." }) return false
+    if (!lowerPath.startsWith(TRUSTED_RELEASE_PREFIX)) return false
+    return rawPath.length > TRUSTED_RELEASE_PREFIX.length
+}
+
 internal fun parseLatestReleaseJson(jsonBody: String): AppReleaseInfo? =
     runCatching {
         val json = JSONObject(jsonBody)
@@ -88,7 +110,8 @@ internal fun parseLatestReleaseJson(jsonBody: String): AppReleaseInfo? =
 
         val versionName = normalizeVersion(tagName)
         val releaseName = json.optString("name", "").trim().ifEmpty { tagName }
-        val htmlUrl = json.optString("html_url", "").trim().ifEmpty { RELEASES_PAGE_URL }
+        val rawHtmlUrl = json.optString("html_url", "").trim()
+        val htmlUrl = rawHtmlUrl.takeIf(::isTrustedReleaseUrl) ?: RELEASES_PAGE_URL
 
         var apkUrl: String? = null
         val assets = json.optJSONArray("assets")
@@ -98,7 +121,7 @@ internal fun parseLatestReleaseJson(jsonBody: String): AppReleaseInfo? =
                 val assetName = asset.optString("name", "")
                 if (assetName.endsWith(".apk", ignoreCase = true)) {
                     val downloadUrl = asset.optString("browser_download_url", "").trim()
-                    if (downloadUrl.isNotEmpty()) {
+                    if (isTrustedReleaseUrl(downloadUrl)) {
                         apkUrl = downloadUrl
                         break
                     }

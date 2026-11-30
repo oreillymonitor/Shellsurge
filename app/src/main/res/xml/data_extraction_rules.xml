@@ -19,16 +19,25 @@
     which is both correct (catches -wal/-shm, and any future companion file the journal mode
     adds) and simple: this app has exactly one database, so excluding the domain is excluding
     the database, not a broader blast radius.
+    Matches `files/tsnet/` in `TailscaleManager.stateDir()`: the embedded userspace Tailscale
+    node stores its WireGuard node keys and tailnet identity (`tailscaled.state`) there, so it
+    must not leave the device via cloud backup or device-to-device transfer.
 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude
             domain="database"
             path="." />
+        <exclude
+            domain="file"
+            path="tsnet" />
     </cloud-backup>
     <device-transfer>
         <exclude
             domain="database"
             path="." />
+        <exclude
+            domain="file"
+            path="tsnet" />
     </device-transfer>
 </data-extraction-rules>

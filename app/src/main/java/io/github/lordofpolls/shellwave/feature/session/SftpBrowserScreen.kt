@@ -284,6 +284,10 @@ fun SftpBrowserScreen(
             opError = "\"${entry.name}\" has a name that can't be safely saved on this device."
             return
         }
+        openWithSizeError(entry)?.let {
+            opError = it
+            return
+        }
         if (fileTransferController.progress.value != null) {
             opError = "Wait for the current transfer to finish first."
             return
@@ -300,7 +304,13 @@ fun SftpBrowserScreen(
                 opError = "\"${entry.name}\" has a name that can't be safely saved on this device."
                 return@launch
             }
-            fileTransferController.startDownload(connection, entry.path, Uri.fromFile(file)) {
+            fileTransferController.startDownload(
+                connection = connection,
+                remotePath = entry.path,
+                destination = Uri.fromFile(file),
+                maxBytes = MAX_OPEN_WITH_BYTES,
+                onFailed = { scope.launch(Dispatchers.IO) { runCatching { file.delete() } } },
+            ) {
                 try {
                     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                     val view = Intent(Intent.ACTION_VIEW)
@@ -925,3 +935,15 @@ internal fun batchReport(failure: String?, conflicts: List<String>): String? =
 
 internal fun safeLocalName(name: String): String? =
     name.substringAfterLast('/').takeIf { it.isNotEmpty() && it != "." && it != ".." && it.none(Char::isISOControl) }
+
+internal const val MAX_OPEN_WITH_BYTES: Long = 100L * 1024L * 1024L
+
+internal fun openWithSizeError(
+    entry: RemoteEntry,
+    maxBytes: Long = MAX_OPEN_WITH_BYTES,
+): String? =
+    if (entry.size > maxBytes) {
+        "\"${entry.name}\" is ${formatByteCount(entry.size)}, which exceeds the ${formatByteCount(maxBytes)} Open-with limit. Use Download instead."
+    } else {
+        null
+    }

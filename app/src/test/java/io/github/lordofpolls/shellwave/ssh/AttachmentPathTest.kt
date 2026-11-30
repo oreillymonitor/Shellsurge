@@ -83,4 +83,38 @@ class AttachmentPathTest {
             buildRemoteAttachmentPath(".hidden", null, 5L),
         )
     }
+
+    @Test
+    fun `honors custom private remoteDir and falls back to tmp on invalid dirs`() {
+        assertEquals(
+            "/home/dev/.cache/shellsurge/attachments/shellsurge-7-shot.png",
+            buildRemoteAttachmentPath(
+                "shot.png",
+                "image/png",
+                7L,
+                remoteDir = "/home/dev/.cache/shellsurge/attachments",
+            ),
+        )
+        assertEquals(
+            "/home/dev/.cache/shellsurge/attachments/shellsurge-7-shot.png",
+            buildRemoteAttachmentPath(
+                "shot.png",
+                "image/png",
+                7L,
+                remoteDir = " /home/dev/.cache/shellsurge/attachments/ ",
+            ),
+        )
+        assertEquals(
+            "/tmp/shellsurge-7-shot.png",
+            buildRemoteAttachmentPath("shot.png", "image/png", 7L, remoteDir = "   "),
+        )
+        assertEquals(
+            "/tmp/shellsurge-7-shot.png",
+            buildRemoteAttachmentPath("shot.png", "image/png", 7L, remoteDir = "relative/dir"),
+        )
+        assertEquals(
+            "/tmp/shellsurge-7-shot.png",
+            buildRemoteAttachmentPath("shot.png", "image/png", 7L, remoteDir = "/home/dev/\nbad"),
+        )
+    }
 }

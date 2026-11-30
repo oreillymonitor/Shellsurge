@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalOutput
 import com.termux.terminal.TerminalSessionClient
+import io.github.lordofpolls.shellwave.BuildConfig
 import io.github.lordofpolls.shellwave.R
 import io.github.lordofpolls.shellwave.core.prefs.BellMode
 import io.github.lordofpolls.shellwave.core.prefs.BellPreferences
@@ -61,6 +62,7 @@ import javax.net.SocketFactory
 
 private const val LOG_TAG = "SshConnection"
 private const val READ_BUFFER_SIZE = 4096
+private const val POSIX_DIR_OWNER_ONLY_PERMISSIONS = 0b111_000_000
 
 /** See `SshConnection.onBell`. */
 private const val BELL_CHANNEL_ID = "bell"
@@ -295,6 +297,8 @@ open class SshConnection(
     @Volatile
     private var cursorStyleOverride: Int? = null
 
+    // Termux's TerminalEmulator can log unrecognized DCS or malformed OSC 52 payloads through
+    // these callbacks, so keep them out of logcat on release builds.
     private val sessionClient =
         object : TerminalSessionClient {
             override fun onTerminalCursorStateChange(state: Boolean) {}
@@ -302,23 +306,23 @@ open class SshConnection(
             override fun getTerminalCursorStyle(): Int? = cursorStyleOverride
 
             override fun logError(tag: String, message: String) {
-                Log.e(tag, message)
+                if (BuildConfig.DEBUG) Log.e(tag, message)
             }
 
             override fun logWarn(tag: String, message: String) {
-                Log.w(tag, message)
+                if (BuildConfig.DEBUG) Log.w(tag, message)
             }
 
             override fun logInfo(tag: String, message: String) {
-                Log.i(tag, message)
+                if (BuildConfig.DEBUG) Log.i(tag, message)
             }
 
             override fun logDebug(tag: String, message: String) {
-                Log.d(tag, message)
+                if (BuildConfig.DEBUG) Log.d(tag, message)
             }
 
             override fun logVerbose(tag: String, message: String) {
-                Log.v(tag, message)
+                if (BuildConfig.DEBUG) Log.v(tag, message)
             }
         }
 
@@ -607,6 +611,7 @@ open class SshConnection(
                 .setContentTitle("Terminal bell")
                 .setContentText("A connected session rang the bell.")
                 .setAutoCancel(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .build()
         manager.notify(BELL_NOTIFICATION_ID, notification)
@@ -1035,6 +1040,7 @@ open class SshConnection(
     suspend fun downloadFile(
         remotePath: String,
         destination: Uri,
+        maxBytes: Long? = null,
         onProgress: (bytesTransferred: Long, totalBytes: Long) -> Unit
     ): Result<Long> =
         withContext(Dispatchers.IO) {
@@ -1051,7 +1057,7 @@ open class SshConnection(
                 activeTransfer = closeable
                 try {
                     xfer.transferListener = listener
-                    xfer.download(remotePath, UriDestFile(context, destination))
+                    xfer.download(remotePath, UriDestFile(context, destination, maxBytes))
                 } finally {
                     runCatching { closeable?.close() }
                     activeTransfer = null
@@ -1082,6 +1088,7 @@ open class SshConnection(
     suspend fun uploadFile(
         remotePath: String,
         source: Uri,
+        permissions: Int = POSIX_FILE_DEFAULT_PERMISSIONS,
         onProgress: (bytesTransferred: Long, totalBytes: Long) -> Unit
     ): Result<Long> =
         withContext(Dispatchers.IO) {
@@ -1093,7 +1100,7 @@ open class SshConnection(
             )
             }
             try {
-                val localSource = UriSourceFile(context, source)
+                val localSource = UriSourceFile(context, source, permissions)
                 val expectedSize = localSource.length
                 val (xfer, closeable) = openFileTransfer()
                 activeTransfer = closeable
@@ -1120,8 +1127,32 @@ open class SshConnection(
         }
 
     /**
-     * Uploads an image from Android's photo picker to `/tmp/shellsurge-<timestamp>.<ext>` on the
-     * remote host and returns that remote path so the developer can reference it in a prompt.
+     * Resolves a private `0700` directory (`~/.cache/shellsurge/attachments`) on the remote host
+     * via SFTP, falling back to [DEFAULT_REMOTE_ATTACHMENT_DIR] (`/tmp`) if SFTP or home creation
+     * is unavailable.
+     */
+    private suspend fun resolvePrivateAttachmentDir(): String =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                ssh.newSFTPClient().use { sftp ->
+                    val home = sftp.canonicalize(".").trimEnd('/')
+                    if (home.isBlank() || !home.startsWith("/") || home.any(Char::isISOControl)) {
+                        return@use DEFAULT_REMOTE_ATTACHMENT_DIR
+                    }
+                    val baseDir = "$home/.cache/shellsurge"
+                    val attachDir = "$baseDir/attachments"
+                    sftp.mkdirs(attachDir)
+                    runCatching { sftp.chmod(baseDir, POSIX_DIR_OWNER_ONLY_PERMISSIONS) }
+                    runCatching { sftp.chmod(attachDir, POSIX_DIR_OWNER_ONLY_PERMISSIONS) }
+                    attachDir
+                }
+            }.getOrDefault(DEFAULT_REMOTE_ATTACHMENT_DIR)
+        }
+
+    /**
+     * Uploads an image from Android's photo picker to `~/.cache/shellsurge/attachments/` (`0700`,
+     * falling back to `/tmp`) with `0600` file permissions and returns that remote path so the
+     * developer can reference it in a prompt.
      */
     suspend fun uploadImageAttachment(uri: Uri): Result<String> {
         val ext = when (context.contentResolver.getType(uri)?.lowercase()) {
@@ -1130,14 +1161,20 @@ open class SshConnection(
             "image/gif" -> "gif"
             else -> "jpg"
         }
-        val remotePath = "/tmp/shellsurge-${System.currentTimeMillis()}.$ext"
-        return uploadFile(remotePath, uri) { _, _ -> }.map { remotePath }
+        val remoteDir = resolvePrivateAttachmentDir()
+        val remotePath = "$remoteDir/shellsurge-${System.currentTimeMillis()}.$ext"
+        return uploadFile(
+            remotePath = remotePath,
+            source = uri,
+            permissions = POSIX_FILE_OWNER_ONLY_PERMISSIONS,
+        ) { _, _ -> }.map { remotePath }
     }
 
     /**
      * Uploads an arbitrary file from Android's document picker or share sheet to
-     * `/tmp/shellsurge-<timestamp>-<sanitized-name>` on the remote host and returns that remote path
-     * so the developer can reference it in a prompt.
+     * `~/.cache/shellsurge/attachments/shellsurge-<timestamp>-<sanitized-name>` (`0700`, falling
+     * back to `/tmp`) with `0600` file permissions and returns that remote path so the developer
+     * can reference it in a prompt.
      */
     suspend fun uploadFileAttachment(
         uri: Uri,
@@ -1154,12 +1191,18 @@ open class SshConnection(
             ?.trim()
             ?.takeIf { it.isNotEmpty() && it != "*/*" }
         val mimeType = resolvedMime ?: fallbackMimeType?.trim()?.takeIf { it.isNotEmpty() && it != "*/*" }
+        val remoteDir = resolvePrivateAttachmentDir()
         val remotePath = buildRemoteAttachmentPath(
             displayName = displayName,
             mimeType = mimeType,
             timestampMs = timestampMs,
+            remoteDir = remoteDir,
         )
-        return uploadFile(remotePath, uri) { _, _ -> }.map { remotePath }
+        return uploadFile(
+            remotePath = remotePath,
+            source = uri,
+            permissions = POSIX_FILE_OWNER_ONLY_PERMISSIONS,
+        ) { _, _ -> }.map { remotePath }
     }
 
     suspend fun readRemoteText(path: String): Result<RemoteText> =

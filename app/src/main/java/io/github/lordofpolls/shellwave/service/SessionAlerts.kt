@@ -119,6 +119,17 @@ open class SessionAlerts @Inject constructor(@ApplicationContext private val con
                 COMPLETED_TURN_CHANNEL_ID
             }
             val id = outputNotificationId(sessionId)
+            val publicText = when {
+                isResponseNeeded -> "Session waiting for input"
+                isError -> "Session error"
+                else -> "Session update"
+            }
+            val publicNotification =
+                NotificationCompat.Builder(context, channelId)
+                    .setSmallIcon(R.drawable.ic_stat_shellwave)
+                    .setContentTitle("ShellSurge")
+                    .setContentText(publicText)
+                    .build()
             val builder =
                 NotificationCompat.Builder(context, channelId)
                     .setSmallIcon(R.drawable.ic_stat_shellwave)
@@ -133,6 +144,8 @@ open class SessionAlerts @Inject constructor(@ApplicationContext private val con
                     .setShowWhen(true)
                     .setOnlyAlertOnce(false)
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .setPublicVersion(publicNotification)
                     .setPriority(
                         if (urgent) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT,
                     )
@@ -152,6 +165,7 @@ open class SessionAlerts @Inject constructor(@ApplicationContext private val con
                         action.label,
                         quickReplyPendingIntent(id * 5 + idx + 1, sessionId, action.sendText, mutable = false),
                     )
+                        .setAuthenticationRequired(true)
                         .setShowsUserInterface(false)
                         .build()
                 )
@@ -173,6 +187,7 @@ open class SessionAlerts @Inject constructor(@ApplicationContext private val con
                 )
                     .addRemoteInput(remoteInput)
                     .setAllowGeneratedReplies(false)
+                    .setAuthenticationRequired(true)
                     .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
                     .setShowsUserInterface(false)
                     .build()
@@ -189,6 +204,12 @@ open class SessionAlerts @Inject constructor(@ApplicationContext private val con
             ensureBellChannel(manager)
             val id = bellNotificationId(sessionId)
             val body = preview?.takeIf { it.isNotBlank() } ?: "Terminal bell triggered."
+            val publicNotification =
+                NotificationCompat.Builder(context, BELL_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_stat_shellwave)
+                    .setContentTitle("Terminal bell")
+                    .setContentText("A connected session rang the bell.")
+                    .build()
             val notification =
                 NotificationCompat.Builder(context, BELL_CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_stat_shellwave)
@@ -197,6 +218,8 @@ open class SessionAlerts @Inject constructor(@ApplicationContext private val con
                     .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                     .setContentIntent(openSessions(id, sessionId))
                     .setAutoCancel(true)
+                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    .setPublicVersion(publicNotification)
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     .build()
             manager.notify(id, notification)
@@ -234,6 +257,7 @@ open class SessionAlerts @Inject constructor(@ApplicationContext private val con
                 .setContentText(body)
                 .setContentIntent(openSessions(id, sessionId))
                 .setAutoCancel(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .build()
             manager.notify(id, notification)
@@ -289,6 +313,7 @@ open class SessionAlerts @Inject constructor(@ApplicationContext private val con
             .setContentIntent(openSessions(id, sessionId))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .apply { autoDismissMs?.let { setTimeoutAfter(it) } }
             .build()

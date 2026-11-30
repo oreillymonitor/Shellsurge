@@ -1,5 +1,6 @@
 package io.github.lordofpolls.shellwave.ssh
 
+internal const val DEFAULT_REMOTE_ATTACHMENT_DIR = "/tmp"
 private const val MAX_ATTACHMENT_FILENAME_CHARS = 64
 private const val MAX_EXTENSION_CHARS = 16
 
@@ -27,14 +28,22 @@ private val MIME_EXTENSION_MAP = mapOf(
 )
 
 /**
- * Builds a shell-safe remote path under `/tmp/` for an uploaded prompt attachment, preserving the
- * sanitized filename and extension (or falling back to [mimeType] when needed).
+ * Builds a shell-safe remote path under [remoteDir] (defaulting to `/tmp`) for an uploaded
+ * prompt attachment, preserving the sanitized filename and extension (or falling back to
+ * [mimeType] when needed).
  */
 internal fun buildRemoteAttachmentPath(
     displayName: String?,
     mimeType: String?,
     timestampMs: Long,
+    remoteDir: String = DEFAULT_REMOTE_ATTACHMENT_DIR,
 ): String {
+    val normalizedDir = remoteDir
+        .trim()
+        .trimEnd('/')
+        .takeIf { it.startsWith("/") && it.none(Char::isISOControl) }
+        ?: DEFAULT_REMOTE_ATTACHMENT_DIR
+
     val baseName = displayName
         ?.substringAfterLast('/')
         ?.substringAfterLast('\\')
@@ -66,7 +75,7 @@ internal fun buildRemoteAttachmentPath(
         .trimEnd('_', '-')
         .ifEmpty { "file" }
 
-    return "/tmp/shellsurge-$timestampMs-$boundedStem$extSuffix"
+    return "$normalizedDir/shellsurge-$timestampMs-$boundedStem$extSuffix"
 }
 
 private fun sanitizeStem(rawStem: String): String =

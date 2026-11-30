@@ -269,6 +269,8 @@ internal class FileTransferController internal constructor(private val scope: Co
         connection: SshConnection,
         remotePath: String,
         destination: Uri,
+        maxBytes: Long? = null,
+        onFailed: (() -> Unit)? = null,
         onDownloaded: (() -> Unit)? = null,
     ) {
         val label = remotePath.substringAfterLast('/').ifEmpty { remotePath }
@@ -278,7 +280,7 @@ internal class FileTransferController internal constructor(private val scope: Co
         activeJob =
             scope.launch {
                 val outcome =
-                    connection.downloadFile(remotePath, destination) { transferred, total ->
+                    connection.downloadFile(remotePath, destination, maxBytes = maxBytes) { transferred, total ->
                         _progress.value =
                             TransferProgress(label, transferred, total.takeIf { it >= 0 })
                     }
@@ -287,6 +289,7 @@ internal class FileTransferController internal constructor(private val scope: Co
                     activeConnection = null
                     onDownloaded()
                 } else {
+                    if (outcome.isFailure) onFailed?.invoke()
                     finish(label, "Downloaded", SftpOp.Download, remotePath, outcome)
                 }
             }

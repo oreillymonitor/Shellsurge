@@ -9,13 +9,20 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
+internal const val POSIX_FILE_DEFAULT_PERMISSIONS = 0b110_100_100
+internal const val POSIX_FILE_OWNER_ONLY_PERMISSIONS = 0b110_000_000
+
 /**
  * Lets [SshConnection.uploadFile] hand a picked document straight to sshj instead of copying it
- * through a temp file. [InMemorySourceFile]'s defaults (0644, no atime/mtime) are right: a SAF
- * document has no POSIX permissions of its own to preserve.
+ * through a temp file. [InMemorySourceFile]'s defaults (no atime/mtime) are right: a SAF document
+ * has no POSIX permissions of its own to preserve, and callers can override [permissions] (e.g.
+ * `0600` for private prompt attachments).
  */
-internal class UriSourceFile(private val context: Context, private val uri: Uri) :
-    InMemorySourceFile() {
+internal class UriSourceFile(
+    private val context: Context,
+    private val uri: Uri,
+    private val permissions: Int = POSIX_FILE_DEFAULT_PERMISSIONS,
+) : InMemorySourceFile() {
     private val displayName: String? by lazy { queryDisplayName(context, uri) }
     private val size: Long by lazy { queryLength(context, uri) }
 
@@ -25,21 +32,63 @@ internal class UriSourceFile(private val context: Context, private val uri: Uri)
     /** -1 when the provider reports no size; `SshConnection.uploadFile` reads that as unknown. */
     override fun getLength(): Long = size
 
+    override fun getPermissions(): Int = permissions
+
     override fun getInputStream(): InputStream =
         context.contentResolver.openInputStream(uri)
             ?: throw IOException("Could not open $uri for reading")
 }
 
-internal class UriDestFile(private val context: Context, private val uri: Uri) :
-    InMemoryDestFile() {
+internal class UriDestFile(
+    private val context: Context,
+    private val uri: Uri,
+    private val maxBytes: Long? = null,
+) : InMemoryDestFile() {
     /** Present only because [net.schmizz.sshj.xfer.LocalDestFile] requires it. */
     override fun getLength(): Long = 0L
 
     override fun getOutputStream(): OutputStream = getOutputStream(false)
 
-    override fun getOutputStream(append: Boolean): OutputStream =
-        context.contentResolver.openOutputStream(uri, openMode(append))
+    override fun getOutputStream(append: Boolean): OutputStream {
+        val stream = context.contentResolver.openOutputStream(uri, openMode(append))
             ?: throw IOException("Could not open $uri for writing")
+        return if (maxBytes != null) BoundedOutputStream(stream, maxBytes) else stream
+    }
+}
+
+/**
+ * Wraps [delegate] and aborts with [IOException] before writing past [maxBytes] bytes, protecting
+ * internal cache destinations from oversized or unbounded remote streams.
+ */
+internal class BoundedOutputStream(
+    private val delegate: OutputStream,
+    private val maxBytes: Long,
+) : OutputStream() {
+    private var written = 0L
+
+    override fun write(b: Int) {
+        if (written >= maxBytes) {
+            throw IOException("Download exceeded the $maxBytes-byte limit")
+        }
+        delegate.write(b)
+        written += 1L
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        if (off < 0 || len < 0 || off + len > b.size) {
+            throw IndexOutOfBoundsException("Invalid offset/length ($off, $len) for ${b.size}-byte array")
+        }
+        if (len == 0) return
+        if (written > maxBytes - len) {
+            throw IOException("Download exceeded the $maxBytes-byte limit")
+        }
+        delegate.write(b, off, len)
+        written += len.toLong()
+    }
+
+    override fun flush() = delegate.flush()
+
+    override fun close() = delegate.close()
 }
 
 /**

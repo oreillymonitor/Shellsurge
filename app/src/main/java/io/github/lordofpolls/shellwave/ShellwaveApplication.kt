@@ -8,6 +8,7 @@ import dagger.hilt.android.HiltAndroidApp
 import io.github.lordofpolls.shellwave.core.net.HostReachabilityProbe
 import io.github.lordofpolls.shellwave.core.net.TailscaleCrashDiagnostics
 import org.bouncycastle.jce.provider.BouncyCastleProvider
+import java.io.File
 import java.security.Security
 import javax.inject.Inject
 
@@ -36,6 +37,9 @@ class ShellwaveApplication : Application() {
         }
         Security.removeProvider("BC")
         Security.insertProviderAt(BouncyCastleProvider(), 1)
+        Thread({ runCatching { File(cacheDir, "open-with").deleteRecursively() } }, "open-with-cleanup")
+            .apply { isDaemon = true }
+            .start()
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {

@@ -121,4 +121,15 @@ class SftpRemoteCommandTest {
             batchDownloadSummary(1, listOf("b (nope)"), listOf("d")),
         )
     }
+
+    @Test
+    fun `openWithSizeError allows files up to cap or unknown size and rejects oversized files`() {
+        assertNull(openWithSizeError(RemoteEntry("small.txt", "/a/small.txt", false, 1024L)))
+        assertNull(openWithSizeError(RemoteEntry("exact.bin", "/a/exact.bin", false, MAX_OPEN_WITH_BYTES)))
+        assertNull(openWithSizeError(RemoteEntry("unknown.bin", "/a/unknown.bin", false, -1L)))
+
+        val err = openWithSizeError(RemoteEntry("huge.iso", "/a/huge.iso", false, MAX_OPEN_WITH_BYTES + 1L))
+        assertEquals(true, err?.contains("huge.iso"))
+        assertEquals(true, err?.contains("Open-with limit"))
+    }
 }

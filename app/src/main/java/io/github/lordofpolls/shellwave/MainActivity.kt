@@ -68,6 +68,8 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.lordofpolls.shellwave.core.billing.SupporterBilling
 import io.github.lordofpolls.shellwave.core.billing.SupporterState
@@ -162,6 +164,7 @@ import io.github.lordofpolls.shellwave.ssh.KeyboardInteractiveGate
 import io.github.lordofpolls.shellwave.ssh.ScriptRunner
 import io.github.lordofpolls.shellwave.ssh.SessionManager
 import io.github.lordofpolls.shellwave.ssh.SessionStatus
+import io.github.lordofpolls.shellwave.ssh.SignatureGate
 import io.github.lordofpolls.shellwave.ssh.resolveAgentKeys
 import io.github.lordofpolls.shellwave.ssh.resolveConnectionSpec
 import io.github.lordofpolls.shellwave.terminal.DEFAULT_COLOR_SCHEME
@@ -341,11 +344,12 @@ class MainActivity : FragmentActivity() {
 
     @Inject lateinit var sessionAlerts: SessionAlerts
 
+    @Inject lateinit var signatureGate: SignatureGate
+
     @Inject lateinit var biometricGate: BiometricGate
 
     private val appLocked = mutableStateOf(false)
     private var backgroundedAtElapsedMs: Long? = null
-
     private val requestLocalNetworkPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     private var notificationsGranted = mutableStateOf(true)
@@ -385,6 +389,22 @@ class MainActivity : FragmentActivity() {
         }
         enableEdgeToEdge()
         handleIntent(intent)
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                signatureGate.serve { p ->
+                    runCatching {
+                        biometricGate.authenticate(
+                            this@MainActivity,
+                            p.title,
+                            p.subtitle,
+                            description = p.description,
+                            negativeLabel = p.negativeLabel,
+                        )
+                    }.isSuccess
+                }
+            }
+        }
 
         // API 36+ Local Network Protection: without this runtime grant, connects to
         // RFC1918/link-local addresses - every host this app talks to - silently time out instead
@@ -1419,6 +1439,7 @@ class MainActivity : FragmentActivity() {
                                             credentialDao = credentialDao,
                                             credentialVault = credentialVault,
                                             hostDao = hostDao,
+                                            biometricGate = biometricGate,
                                             modifier = Modifier.weight(1f),
                                         )
                                     }

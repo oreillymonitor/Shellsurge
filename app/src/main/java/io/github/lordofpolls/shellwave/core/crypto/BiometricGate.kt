@@ -67,8 +67,14 @@ class BiometricGate @Inject constructor() {
      * requiring `BIOMETRIC_STRONG`, so the operation that just failed can simply be retried. Throws
      * [BiometricAuthException] on cancellation or failure, exactly like the other.
      */
-    suspend fun authenticate(activity: FragmentActivity, title: String, subtitle: String? = null) {
-        prompt(activity, crypto = null, title = title, subtitle = subtitle)
+    suspend fun authenticate(
+        activity: FragmentActivity,
+        title: String,
+        subtitle: String? = null,
+        description: String? = null,
+        negativeLabel: String = "Cancel",
+    ) {
+        prompt(activity, crypto = null, title = title, subtitle = subtitle, description = description, negativeLabel = negativeLabel)
     }
 
     /** True when the device has biometrics or a PIN/pattern/password enrolled for app lock. */
@@ -102,6 +108,8 @@ class BiometricGate @Inject constructor() {
         subtitle: String?,
         allowedAuthenticators: Int = BIOMETRIC_STRONG,
         includeNegativeButton: Boolean = true,
+        description: String? = null,
+        negativeLabel: String = "Cancel",
     ): BiometricPrompt.CryptoObject? =
         suspendCancellableCoroutine { cont ->
             val executor = ContextCompat.getMainExecutor(activity)
@@ -139,8 +147,9 @@ class BiometricGate @Inject constructor() {
                     .setTitle(title)
                     .apply { if (subtitle != null) setSubtitle(subtitle) }
                     .setAllowedAuthenticators(allowedAuthenticators)
+                    .apply { if (description != null) setDescription(description) }
             if (includeNegativeButton) {
-                infoBuilder.setNegativeButtonText("Cancel")
+                infoBuilder.setNegativeButtonText(negativeLabel)
             }
             val info = infoBuilder.build()
             cont.invokeOnCancellation { prompt.cancelAuthentication() }

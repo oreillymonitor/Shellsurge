@@ -54,7 +54,9 @@ internal fun connectChainAndAuthenticate(
     targetAuthMethod: AuthMethod,
     hostKeyVerifier: HostKeyVerifier,
     socketFactory: SocketFactory? = null,
+    signOwner: Any = Any(),
 ): ProxyChainResources {
+    val targetSign = SignTarget(signOwner, "$targetUsername@$targetHost:$targetPort")
     if (hops.isEmpty()) {
         connectAndAuthenticate(
             finalSsh,
@@ -64,6 +66,7 @@ internal fun connectChainAndAuthenticate(
             targetAuthMethod,
             hostKeyVerifier,
             socketFactory = socketFactory,
+            signTarget = targetSign,
         )
         return ProxyChainResources(emptyList(), emptyList())
     }
@@ -76,6 +79,7 @@ internal fun connectChainAndAuthenticate(
         for (hop in hops) {
             val client = newSshClient()
             val prev = previous
+            val hopSign = SignTarget(signOwner, "jump host ${hop.username}@${hop.hostname}")
             if (prev == null) {
                 connectAndAuthenticate(
                     client,
@@ -85,6 +89,7 @@ internal fun connectChainAndAuthenticate(
                     hop.authMethod,
                     hostKeyVerifier,
                     socketFactory = socketFactory,
+                    signTarget = hopSign,
                 )
             } else {
                 val channel = prev.newDirectConnection(hop.hostname, hop.port)
@@ -94,7 +99,8 @@ internal fun connectChainAndAuthenticate(
                     channel,
                     hop.username,
                     hop.authMethod,
-                    hostKeyVerifier
+                    hostKeyVerifier,
+                    hopSign
                 )
             }
             clients += client
@@ -107,7 +113,8 @@ internal fun connectChainAndAuthenticate(
             finalChannel,
             targetUsername,
             targetAuthMethod,
-            hostKeyVerifier
+            hostKeyVerifier,
+            targetSign
         )
         return ProxyChainResources(clients, channels)
     } catch (e: Exception) {

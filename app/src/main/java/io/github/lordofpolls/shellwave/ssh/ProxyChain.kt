@@ -74,7 +74,7 @@ internal fun connectChainAndAuthenticate(
     try {
         var previous: SSHClient? = null
         for (hop in hops) {
-            val client: SSHClient = ShellwaveSshClient()
+            val client = newSshClient()
             val prev = previous
             if (prev == null) {
                 connectAndAuthenticate(

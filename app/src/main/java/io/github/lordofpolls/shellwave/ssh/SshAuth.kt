@@ -16,7 +16,7 @@ import javax.net.SocketFactory
  * whenever [TailscaleSocketFactory] is active, passing unresolved MagicDNS hostnames directly
  * through to the embedded `tsnet` SOCKS5 proxy.
  */
-internal class ShellwaveSshClient : SSHClient() {
+internal class ShellwaveSshClient(config: net.schmizz.sshj.DefaultConfig = sshConfig()) : SSHClient(config) {
     public override fun makeInetSocketAddress(hostname: String, port: Int): InetSocketAddress =
         if (socketFactory is TailscaleSocketFactory) {
             InetSocketAddress.createUnresolved(hostname.trim().removeSuffix("."), port)
@@ -96,6 +96,7 @@ private fun authenticate(ssh: SSHClient, username: String, authMethod: AuthMetho
     when (authMethod) {
         is AuthMethod.Password -> ssh.authPassword(username, authMethod.password)
         is AuthMethod.PrivateKey -> ssh.authPublickey(username, keyProviderFor(authMethod))
+        is AuthMethod.HardwareKey -> ssh.authPublickey(username, keyProviderFor(authMethod))
         // TODO: this path is broken. sshj throws NullPointerException inside `UserAuthImpl.handle`
         // and reports it as "Exhausted available authentication methods". Reproduces identically on
         // an unoptimized debug build, so it is not R8. Not yet root-caused past that.

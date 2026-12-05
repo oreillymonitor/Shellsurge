@@ -188,7 +188,7 @@ open class SshConnection(
     private val onBellNotify: (() -> Unit)? = null,
 ) : TerminalOutput() {
 
-    private val ssh: SSHClient = ShellwaveSshClient()
+    private val ssh = newSshClient()
     private var session: Session? = null
     @Volatile
     private var shell: Session.Shell? = null

@@ -79,8 +79,8 @@ android {
         applicationId = "io.github.oreillymonitor.shellsurge"
         minSdk = 31
         targetSdk = 37
-        versionCode = 11615
-        versionName = "1.16.15"
+        versionCode = 11616
+        versionName = "1.16.16"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -1,6 +1,18 @@
 # Changelog
 
 
+## 1.16.16 - 2026-12-21
+
+### New
+- Generate hardware-backed SSH keys in Android Keystore
+- Require biometric confirmation for each key signature
+
+### Fixed
+- Reseal only the sealed columns so concurrent key settings survive
+- Handle Tailscale SSH auth correctly in key resolution and signature prompts
+
+[Every commit in this release](https://github.com/oreillymonitor/Shellsurge/compare/1.16.15...1.16.16)
+
 ## 1.16.15 - 2026-12-21
 
 ### Fixed

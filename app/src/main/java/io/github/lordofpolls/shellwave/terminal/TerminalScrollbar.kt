@@ -48,6 +48,25 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
+ * Thumb height for a track of [trackHeightPx]: the visible fraction of the track, at least
+ * [minThumbHeightPx] and at most 75% of the track.
+ *
+ * The minimum is clamped into the range first: a short track (landscape with the IME up, or
+ * mid-rotation) can be shorter than the 48dp minimum thumb, which would otherwise construct
+ * an empty range and throw from `coerceIn` during composition - the reported landscape crash
+ * (minimum 126px vs maximum 114px on a 152px track).
+ */
+internal fun scrollbarThumbHeightPx(
+    trackHeightPx: Float,
+    visibleRatio: Float,
+    minThumbHeightPx: Float,
+): Float {
+    val maxThumbHeightPx = trackHeightPx * 0.75f
+    return (trackHeightPx * visibleRatio)
+        .coerceIn(minThumbHeightPx.coerceAtMost(maxThumbHeightPx), maxThumbHeightPx)
+}
+
+/**
  * An interactive, draggable vertical scrollbar for the terminal viewport.
  *
  * Provides calibrated, comfortable scrubbing through scrollback history with
@@ -95,7 +114,7 @@ fun TerminalScrollbar(
         val visibleRatio = if (hasScrollback) (screenRows.toFloat() / totalRows.toFloat()).coerceIn(0.04f, 1f) else 1f
         val minThumbHeightPx = with(density) { 48.dp.toPx() }
         val thumbHeightPx = if (hasScrollback) {
-            (trackHeightPx * visibleRatio).coerceIn(minThumbHeightPx, trackHeightPx * 0.75f)
+            scrollbarThumbHeightPx(trackHeightPx, visibleRatio, minThumbHeightPx)
         } else {
             trackHeightPx * 0.4f
         }

@@ -14,9 +14,6 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Which stored credentials this is - kept as a plain string column in CredentialEntity, see its KDoc. */
-enum class CredentialType { PASSWORD, PRIVATE_KEY, KEYBOARD_INTERACTIVE, HARDWARE_KEY }
-
 /** Ciphertext plus the GCM IV it was sealed with. Never reuse an IV - see `VaultCrypto.seal`. */
 data class SealedBox(val iv: ByteArray, val ciphertext: ByteArray)
 

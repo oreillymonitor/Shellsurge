@@ -219,12 +219,14 @@ constructor(
                 val alias = credential.keystoreAlias!!
                 val pem =
                     decrypt(alias, credential.secretIv!!, credential.secretCiphertext!!, activity)
+                val passphraseIv = credential.passphraseIv
+                val passphraseCiphertext = credential.passphraseCiphertext
                 val passphrase =
-                    if (credential.passphraseIv != null && credential.passphraseCiphertext != null) {
+                    if (passphraseIv != null && passphraseCiphertext != null) {
                         decrypt(
                             alias,
-                            credential.passphraseIv,
-                            credential.passphraseCiphertext,
+                            passphraseIv,
+                            passphraseCiphertext,
                             activity
                         )
                     } else {

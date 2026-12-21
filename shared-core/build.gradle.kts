@@ -50,3 +50,10 @@ dependencies {
     add("kspAndroid", libs.androidx.room.compiler)
     add("kspDesktop", libs.androidx.room.compiler)
 }
+
+// Single exported-schema location for both platforms (moved from app/schemas with the
+// database in T008). Android MigrationTestHelper reads these JSONs from test assets -
+// see the androidTest assets wiring in app/build.gradle.kts.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}

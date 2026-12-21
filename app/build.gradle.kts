@@ -133,7 +133,8 @@ android {
 
     sourceSets {
         // MigrationTestHelper reads exported schema JSON out of assets at test time.
-        getByName("androidTest").assets.directories.add("$projectDir/schemas")
+        // The schemas moved with the database into :shared-core (T008).
+        getByName("androidTest").assets.directories.add("$projectDir/../shared-core/schemas")
 
         // Ordering comes from the preBuild hook above, not from a builtBy: `directories` takes
         // plain paths and cannot carry a task dependency.
@@ -177,10 +178,6 @@ android {
     }
 }
 
-ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
-}
-
 configurations.all {
     resolutionStrategy {
         force("org.slf4j:slf4j-api:${libs.versions.slf4jAndroid.get()}")
@@ -193,6 +190,9 @@ configurations.all {
 
 dependencies {
     implementation(project(":terminal-core"))
+    // Room v12 database/entities/DAOs/migrations live in :shared-core (T008).
+    // :app must never depend on :desktop or :terminal-core-jvm-shim.
+    implementation(project(":shared-core"))
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
 
     implementation(platform(libs.androidx.compose.bom))
@@ -212,7 +212,7 @@ dependencies {
 
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
-    ksp(libs.androidx.room.compiler)
+    // Room compiler runs in :shared-core now (T008); :app has no @Database of its own.
 
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.fragment.ktx)

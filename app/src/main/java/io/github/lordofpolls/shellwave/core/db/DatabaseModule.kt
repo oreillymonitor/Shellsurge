@@ -1,7 +1,6 @@
 package io.github.lordofpolls.shellwave.core.db
 
 import android.content.Context
-import androidx.room.Room
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -14,26 +13,10 @@ import javax.inject.Singleton
 object DatabaseModule {
     @Provides
     @Singleton
+    // The database class, entities, DAOs and migrations now live in :shared-core
+    // (T008); this module only adapts its Android builder to Hilt.
     fun provideDatabase(@ApplicationContext context: Context): ShellwaveDatabase =
-        Room.databaseBuilder(
-            context,
-            ShellwaveDatabase::class.java,
-            ShellwaveDatabase.DATABASE_NAME
-        )
-            .addMigrations(
-                MIGRATION_1_2,
-                MIGRATION_2_3,
-                MIGRATION_3_4,
-                MIGRATION_4_5,
-                MIGRATION_5_6,
-                MIGRATION_6_7,
-                MIGRATION_7_8,
-                MIGRATION_8_9,
-                MIGRATION_9_10,
-                MIGRATION_10_11,
-                MIGRATION_11_12
-            )
-            .build()
+        createShellwaveDatabase(context)
 
     @Provides
     fun provideHostDao(db: ShellwaveDatabase) = db.hostDao()

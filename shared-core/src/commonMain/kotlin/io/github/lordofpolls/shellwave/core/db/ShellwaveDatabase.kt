@@ -23,8 +23,8 @@ import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
 
 /**
  * `exportSchema = true` from the very first version: the schema JSON this generates (under
- * `app/schemas/`, wired via `room.schemaLocation`) is committed to git and is what
- * [androidx.room.testing.MigrationTestHelper] migrates from in every future version bump.
+ * `shared-core/schemas/`, wired via `room.schemaLocation` in :shared-core) is committed to git
+ * and is what [androidx.room.testing.MigrationTestHelper] migrates from in every future version bump.
  * `fallbackToDestructiveMigration` is never used - every bump ships a tested migration instead.
  */
 @Database(

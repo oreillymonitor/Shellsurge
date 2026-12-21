@@ -60,8 +60,8 @@ data class CredentialEntity(
     }
 }
 
-internal fun credentialLabel(entity: CredentialEntity): String =
+fun credentialLabel(entity: CredentialEntity): String =
     entity.label ?: "${entity.type.lowercase().replace('_', ' ')} credential #${entity.id}"
 
-internal fun CredentialEntity.isSshKey(): Boolean =
+fun CredentialEntity.isSshKey(): Boolean =
     type == CredentialType.PRIVATE_KEY.name || type == CredentialType.HARDWARE_KEY.name

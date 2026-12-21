@@ -1,6 +1,13 @@
 # Changelog
 
 
+## 1.16.15 - 2026-12-21
+
+### Fixed
+- Clamp scrollbar thumb minimum so short tracks don't crash on rotation
+
+[Every commit in this release](https://github.com/oreillymonitor/Shellsurge/compare/1.16.14...1.16.15)
+
 ## 1.16.14 - 2026-11-30
 
 ### Internal

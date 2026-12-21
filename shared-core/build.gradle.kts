@@ -25,7 +25,6 @@ kotlin {
         commonMain {
             dependencies {
                 implementation(libs.androidx.room.runtime)
-                implementation(libs.androidx.sqlite.bundled)
                 implementation(libs.bouncycastle.bcprov)
                 implementation(libs.sshj)
                 implementation(libs.slf4j.api)
@@ -35,6 +34,7 @@ kotlin {
         getByName("desktopMain") {
             dependencies {
                 implementation(libs.kotlinx.coroutines.swing)
+                // Desktop-only so Android keeps framework SQLite without bundling ~2.7 MB of native JNI .so libs.
                 implementation(libs.androidx.sqlite.bundled)
             }
         }

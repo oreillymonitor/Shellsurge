@@ -21,7 +21,7 @@ Use this guide to validate each milestone end-to-end against [spec.md](file:///h
    ```
 2. Verify `:shared-core` JVM tests (including Room `2.8.5` + `sqlite-bundled` migrations and pure parsers):
    ```bash
-   ./gradlew --no-daemon :shared-core:jvmTest
+   ./gradlew --no-daemon :shared-core:desktopTest
    ```
 3. Verify Android remains 100% green (`SC-008`):
    ```bash

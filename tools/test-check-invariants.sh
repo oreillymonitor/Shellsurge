@@ -43,6 +43,20 @@ check "banned call under app/src/foss" 1 --cached
 git reset -q
 rm -f app/src/foss/java/B.kt
 
+mkdir -p shared-core/src/commonMain/kotlin
+echo 'db.fallbackToDestructiveMigration()' > shared-core/src/commonMain/kotlin/Db.kt
+git add shared-core/src/commonMain/kotlin/Db.kt
+check "banned call under shared-core/src/commonMain" 1 --cached
+git reset -q
+rm -rf shared-core
+
+mkdir -p desktop/src/desktopMain/kotlin
+echo 'PromiscuousVerifier()' > desktop/src/desktopMain/kotlin/Ssh.kt
+git add desktop/src/desktopMain/kotlin/Ssh.kt
+check "banned call under desktop/src/desktopMain" 1 --cached
+git reset -q
+rm -rf desktop
+
 base=$(git rev-parse HEAD)
 echo 'class Unrelated' > app/src/main/java/C.kt
 git add -A && git commit -qm "normal commit, no terminal-core change"

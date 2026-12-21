@@ -20,7 +20,23 @@ if grep -q '^terminal-core/' <<<"$changed"; then
     exit 1
 fi
 
-if grep -rnE 'fallbackToDestructiveMigration|PromiscuousVerifier' app/src/main app/src/foss \
+scan_dirs=()
+for dir in \
+    app/src/main \
+    app/src/foss \
+    shared-core/src/commonMain \
+    shared-core/src/androidMain \
+    shared-core/src/desktopMain \
+    shared-ui/src/commonMain \
+    shared-ui/src/androidMain \
+    shared-ui/src/desktopMain \
+    desktop/src/desktopMain; do
+    if [[ -d "$dir" ]]; then
+        scan_dirs+=("$dir")
+    fi
+done
+
+if ((${#scan_dirs[@]} > 0)) && grep -rnE 'fallbackToDestructiveMigration|PromiscuousVerifier' "${scan_dirs[@]}" \
     | grep -vE '^[^:]*:[0-9]+:\s*(\*|//|/\*.*\*/\s*$)'; then
     echo "banned API above: destroys the vault on a schema bump or accepts any host key" >&2
     exit 1

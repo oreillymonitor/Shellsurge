@@ -86,6 +86,9 @@ jobs:
       - name: Test and lint
         run: ./gradlew --no-daemon testFossDebugUnitTest lintFossDebug
 
+      - name: Test desktop and shared KMP modules
+        run: ./gradlew --no-daemon :terminal-core-jvm-shim:compileJava :shared-core:desktopTest :desktop:compileKotlinDesktop
+
       - name: Build Debug APK
         run: ./gradlew --no-daemon assembleFossDebug
 

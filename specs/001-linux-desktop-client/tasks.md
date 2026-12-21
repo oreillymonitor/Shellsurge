@@ -49,7 +49,7 @@ description: "Dependency-ordered implementation tasks for ShellSurge Linux Deskt
 - [ ] T013 [P] Move shared vector drawables, fonts, `gogh_themes.json`, `textmate/`, `NOTICE`, and `license_gplv3.txt` into `shared-ui/src/commonMain/composeResources/` and update `copyNoticeToRes` in `app/build.gradle.kts` and `tools/update-gogh-themes.py`
 - [ ] T014 [P] Replace `Blend.harmonize` (`google-material`) in `SchemeHarmonizer.kt` with pure-Kotlin HCT/CAM16 hue shifting and move `ui/design/` into `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/ui/design/`
 - [ ] T015 Wire `:app` to depend strictly on `:shared-core`, `:shared-ui`, and `:terminal-core` (never `:desktop` or `:terminal-core-jvm-shim`) in `app/build.gradle.kts`
-- [ ] T016 Verify foundational build integrity by running `bash tools/check-invariants.sh`, `:shared-core:jvmTest`, and `:app:testFossDebugUnitTest :app:lintFossDebug :app:assembleFossRelease`
+- [ ] T016 Verify foundational build integrity by running `bash tools/check-invariants.sh`, `:shared-core:desktopTest`, and `:app:testFossDebugUnitTest :app:lintFossDebug :app:assembleFossRelease`
 
 **Checkpoint**: Foundation ready — `:shared-core` and `:shared-ui` build on both targets and Android CI remains 100% green
 
@@ -76,7 +76,7 @@ description: "Dependency-ordered implementation tasks for ShellSurge Linux Deskt
 - [ ] T024 [US1] Move shared host list, host editor, group management, and session screens (`feature/home/`, `feature/host/`, `feature/session/`) into `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/feature/` with desktop-first density (`32–36dp` controls, thin scrollbars, hairline dividers, pointer hover highlights, shortcut tooltips, system UI sans-serif font, and centered dialogs instead of mobile bottom sheets/FABs)
 - [ ] T025 [US1] Implement single main Compose `Window`, collapsible left host sidebar + compact top tab bar + split-pane layout, `DesktopWindowState` persistence (`DesktopWindowState.widthDp`, `DesktopWindowState.heightDp`, `DesktopWindowState.posX`, `DesktopWindowState.posY`, `DesktopWindowState.isMaximized` per `data-model.md`), PTY-preserving key capture (`Ctrl+Shift+C/V/T/W/F`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, `Ctrl+=/−/0`), and active-session close confirmation dialog (no tray) in `desktop/src/main/kotlin/io/github/lordofpolls/shellwave/desktop/Main.kt`
 - [ ] T026 [US1] Implement single-instance & `ssh://` URI listener/client (`instance.sock` mode `0600` per `contracts/tsbridge-ipc.md`) raising the main window on duplicate launch in `desktop/src/main/kotlin/io/github/lordofpolls/shellwave/desktop/SingleInstanceGuard.kt`
-- [ ] T027 [US1] Verify Android `TerminalCanvas` parity, test fractional HiDPI scaling on GNOME/KDE (XWayland vs. JDK 25 `WLToolkit`), and run `:shared-core:jvmTest`, `:desktop:test`, and `:app:testFossDebugUnitTest :app:lintFossDebug`
+- [ ] T027 [US1] Verify Android `TerminalCanvas` parity, test fractional HiDPI scaling on GNOME/KDE (XWayland vs. JDK 25 `WLToolkit`), and run `:shared-core:desktopTest`, `:desktop:desktopTest`, and `:app:testFossDebugUnitTest :app:lintFossDebug`
 
 **Checkpoint**: User Story 1 is fully functional as a standalone SSH Linux Desktop MVP
 
@@ -141,7 +141,7 @@ description: "Dependency-ordered implementation tasks for ShellSurge Linux Deskt
 - [ ] T044 [US4] Move saved script management and run-output UI (`feature/scripts/`) and port-forward UI (`TunnelsSection.kt`) into `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/feature/`
 - [ ] T045 [US4] Extract `RemoteTextEditor` platform slot so Android keeps Sora Editor in `app/src/main/java/io/github/lordofpolls/shellwave/feature/session/AndroidCodeEditorSlot.kt` while `shared-ui` provides a lightweight built-in Compose monospace editor (line numbers, search, direct SFTP save) in `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/feature/session/RemoteTextEditorScreen.kt`
 - [ ] T046 [US4] Wire `SessionAlerts` / `TerminalNotificationScanner` through `PlatformNotifier` with desktop window-focus suppression in `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/ssh/TerminalNotificationScanner.kt`
-- [ ] T047 [US4] Verify `:shared-core:jvmTest`, `:desktop:test`, and `:app:testFossDebugUnitTest :app:lintFossDebug`
+- [ ] T047 [US4] Verify `:shared-core:desktopTest`, `:desktop:desktopTest`, and `:app:testFossDebugUnitTest :app:lintFossDebug`
 
 **Checkpoint**: User Story 4 delivers full SFTP, tunnel, script, built-in remote editor, and notification parity
 
@@ -175,7 +175,7 @@ description: "Dependency-ordered implementation tasks for ShellSurge Linux Deskt
 
 - [ ] T054 [P] Create Flatpak manifest (`org.freedesktop.Platform//26.08`, minimal `finish-args` per `contracts/flatpak-sandbox.md`), launcher script, desktop entry (`MimeType=x-scheme-handler/ssh;`), and AppStream metadata in `flatpak/io.github.oreillymonitor.shellsurge.yml`, `flatpak/shellsurge-launcher.sh`, `flatpak/io.github.oreillymonitor.shellsurge.desktop`, and `flatpak/io.github.oreillymonitor.shellsurge.metainfo.xml`
 - [ ] T055 [P] Add desktop keyboard shortcut cheatsheet / About & GPLv3 attribution (`NOTICE` / `license_gplv3.txt`) verification in `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/feature/settings/LicenseScreen.kt`
-- [ ] T056 Add Linux desktop CI job (`:shared-core:jvmTest`, `:desktop:test`, `tailscale-bridge/cmd/tsbridge` Go build/test, `flatpak-builder-lint`) to `.github/workflows/ci.yml`
+- [ ] T056 Add Linux desktop CI job (`:shared-core:desktopTest`, `:desktop:desktopTest`, `tailscale-bridge/cmd/tsbridge` Go build/test, `flatpak-builder-lint`) to `.github/workflows/ci.yml`
 - [ ] T057 Add Flatpak release job building `shellsurge-<tag>-x86_64.flatpak` alongside `shellsurge-<tag>.apk` in `.github/workflows/release.yml`
 - [ ] T058 Run full `specs/001-linux-desktop-client/quickstart.md` validation (including local `flatpak-builder`, `flatpak info --show-permissions`, and `:app:testFossDebugUnitTest :app:lintFossDebug :app:assembleFossRelease` + `bash tools/check-invariants.sh`)
 

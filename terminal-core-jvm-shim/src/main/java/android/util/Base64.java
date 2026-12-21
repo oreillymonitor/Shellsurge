@@ -19,7 +19,7 @@ public final class Base64 {
     }
 
     public static byte[] decode(String str, int flags) {
-        String compact = str.replaceAll("\s", "");
+        String compact = str.replaceAll("\\s", "");
         java.util.Base64.Decoder decoder = (flags & URL_SAFE) != 0
                 ? java.util.Base64.getUrlDecoder()
                 : java.util.Base64.getMimeDecoder();

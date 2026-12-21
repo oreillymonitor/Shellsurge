@@ -257,7 +257,7 @@ Flathub's `flatpak-builder` runs with **network disabled** during module builds:
 - **Gradle (`:desktop`):** For GitHub Release `.flatpak` builds on GitHub Actions, Gradle can download dependencies cleanly before invoking `flatpak-builder` (or build the app image + bundle inside `flatpak-builder` using a generated Maven repo / Gradle offline cache script such as `flatpak-gradle-generator` for Flathub submission).
 
 ### 6.4 CI & Release Integration
-- Add a Linux job in `.github/workflows/ci.yml` running `:desktop:jvmTest`, `go build` for `tailscale-bridge/cmd/tsbridge`, and `flatpak-builder-lint` on the Flatpak manifest and AppStream `metainfo.xml`.
+- Add a Linux job in `.github/workflows/ci.yml` running `:desktop:desktopTest`, `go build` for `tailscale-bridge/cmd/tsbridge`, and `flatpak-builder-lint` on the Flatpak manifest and AppStream `metainfo.xml`.
 - Add a `flatpak` job in `.github/workflows/release.yml` on tag pushes (`[0-9]+.[0-9]+.[0-9]+`) that builds and attaches `shellsurge-<tag>-x86_64.flatpak` (keeping the manifest ready to enable `aarch64` later) to the GitHub Release alongside `shellsurge-<tag>.apk`.
 
 ### 6.5 Pre-Flight Verification & Cross-Platform Testing Strategy

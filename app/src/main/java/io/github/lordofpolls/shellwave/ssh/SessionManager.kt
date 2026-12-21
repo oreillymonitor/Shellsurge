@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.ssh
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
@@ -221,11 +223,11 @@ constructor(
         if (tailscaleManager.isRunning()) {
             return TailscalePreferences.looksLikeTailscaleHost(spec.hostname) ||
                 tailscaleManager.matchesKnownPeer(spec.hostname) ||
-                (TailscalePreferences.isAutoRouteSubnetsEnabled(context) &&
+                (TailscalePreferences.isAutoRouteSubnetsEnabled(context.keyValueStore()) &&
                     tailscaleManager.matchesSubnetRoute(spec.hostname))
         }
-        return TailscalePreferences.isEnabled(context) &&
-            TailscalePreferences.isAutoStartEnabled(context) &&
+        return TailscalePreferences.isEnabled(context.keyValueStore()) &&
+            TailscalePreferences.isAutoStartEnabled(context.keyValueStore()) &&
             TailscalePreferences.looksLikeTailscaleHost(spec.hostname)
     }
 
@@ -256,7 +258,7 @@ constructor(
     }
 
     private fun isTailscaleEntry(entry: Entry): Boolean {
-        val hostTs = entry.spec.hostId?.let { TailscalePreferences.getHostConfig(context, it) }
+        val hostTs = entry.spec.hostId?.let { TailscalePreferences.getHostConfig(context.keyValueStore(), it) }
         return shouldUseTailscaleFor(entry.spec, hostTs)
     }
 
@@ -357,7 +359,7 @@ constructor(
                 size.cellHeightPx
             )
         }
-        SupportPreferences.recordUse(context)
+        SupportPreferences.recordUse(context.keyValueStore())
         return id
     }
 
@@ -519,7 +521,7 @@ constructor(
     }
 
     private fun isOutputAlertsEnabled(entry: Entry): Boolean =
-        entry.outputAlertsOverride ?: NotificationPreferences.isCommandNotifyEnabled(context)
+        entry.outputAlertsOverride ?: NotificationPreferences.isCommandNotifyEnabled(context.keyValueStore())
 
     /** The persistent notification's "disconnect all" action, and used when the user explicitly wants a clean slate. */
     fun disconnectAll() {
@@ -551,7 +553,7 @@ constructor(
         SchemeHarmonizer.resolve(
             scheme,
             dynamicAccentArgb,
-            AppearancePreferences.getExactSchemeColours(context)
+            AppearancePreferences.getExactSchemeColours(context.keyValueStore())
         )
 
     /**
@@ -609,7 +611,7 @@ constructor(
                     entry.status == SessionStatus.CONNECTED &&
                     isOutputAlertsEnabled(entry)
             },
-            idleDelayMs = { NotificationPreferences.getIdleDelay(context).seconds * 1000L },
+            idleDelayMs = { NotificationPreferences.getIdleDelay(context.keyValueStore()).seconds * 1000L },
             readTail = {
                 withContext(Dispatchers.Main) {
                     entry.connection.emulatorOrNull?.let {
@@ -641,8 +643,8 @@ constructor(
                 if (entries[entry.id] === entry && isOutputAlertsEnabled(entry)) {
                     val isActiveTab = foregroundSessionId == entry.id
                     val appForeground = sessionAlerts.isAppForeground()
-                    val notifyOnActiveTab = NotificationPreferences.isNotifyOnActiveTab(context)
-                    val autoDigestOnReturn = NotificationPreferences.isAutoDigestOnReturn(context)
+                    val notifyOnActiveTab = NotificationPreferences.isNotifyOnActiveTab(context.keyValueStore())
+                    val autoDigestOnReturn = NotificationPreferences.isAutoDigestOnReturn(context.keyValueStore())
                     val willPostNotification = !appForeground || !isActiveTab || notifyOnActiveTab
                     val wasAway = !isActiveTab || !appForeground
                     val isResponseNeeded = kind == OutputPromptKind.RESPONSE_NEEDED
@@ -683,7 +685,7 @@ constructor(
                             )
                             publish()
 
-                            val filter = NotificationPreferences.getNotificationFilter(context)
+                            val filter = NotificationPreferences.getNotificationFilter(context.keyValueStore())
                             val passesFilter = NotificationPreferences.shouldNotifyForOutcome(
                                 filter = filter,
                                 isResponseNeeded = effectiveResponseNeeded,
@@ -895,8 +897,8 @@ constructor(
         // the wrong colours; it only affects how correct the very first rendered frame looks before
         // that live override lands.
         applyColorSchemeAsDefault(scheme)
-        val startup = entry.spec.hostId?.let { HostStartupPreferences.get(context, it) }
-        val hostTs = entry.spec.hostId?.let { TailscalePreferences.getHostConfig(context, it) }
+        val startup = entry.spec.hostId?.let { HostStartupPreferences.get(context.keyValueStore(), it) }
+        val hostTs = entry.spec.hostId?.let { TailscalePreferences.getHostConfig(context.keyValueStore(), it) }
         val shouldUseTailscale = shouldUseTailscaleFor(entry.spec, hostTs)
         val effectiveAuth = if (entry.spec.useTailscaleSsh ||
             (hostTs?.useTailscale == true && hostTs.useTailscaleSsh)
@@ -909,7 +911,7 @@ constructor(
             val socketFactory: SocketFactory? = if (shouldUseTailscale) {
                 if (tailscaleManager.isRunning()) {
                     tailscaleManager.socketFactory()
-                } else if (TailscalePreferences.isAutoStartEnabled(context)) {
+                } else if (TailscalePreferences.isAutoStartEnabled(context.keyValueStore())) {
                     tailscaleManager.ensureRunning().getOrThrow()
                 } else {
                     throw IOException("Embedded Tailscale is not connected. Enable or start it in Settings → Tailscale.")

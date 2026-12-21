@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.scripts
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.content.ClipData
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
@@ -288,7 +290,7 @@ private fun AutomationOptIn(scriptId: Long, allowed: Boolean, onAllowedChange: (
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     // A reminder rather than a control; Settings is unreachable from a half-edited form anyway.
-    val appWideEnabled = remember { AutomationPreferences.isEnabled(context) }
+    val appWideEnabled = remember { AutomationPreferences.isEnabled(context.keyValueStore()) }
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SettingsSwitch(

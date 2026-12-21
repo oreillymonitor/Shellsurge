@@ -1,7 +1,8 @@
 package io.github.lordofpolls.shellwave.core.prefs
 
-import android.content.Context
-import androidx.core.content.edit
+import io.github.lordofpolls.shellwave.platform.KeyValueStore
+import io.github.lordofpolls.shellwave.platform.edit
+
 
 private const val PREFIX_DIR = "host_startup_dir_"
 private const val PREFIX_PRESET = "host_startup_preset_"
@@ -51,8 +52,8 @@ data class HostStartupConfig(
  * Stores per-host startup directory and auto-launch preferences keyed by saved `hostId`.
  */
 object HostStartupPreferences {
-    fun get(context: Context, hostId: Long): HostStartupConfig {
-        val prefs = sharedPrefs(context)
+    fun get(store: KeyValueStore, hostId: Long): HostStartupConfig {
+        val prefs = store
         val dir = prefs.getString("$PREFIX_DIR$hostId", null)?.trim()?.takeIf { it.isNotEmpty() }
         val preset = HostAutoLaunchPreset.fromId(prefs.getString("$PREFIX_PRESET$hostId", null))
         val customCmd = prefs.getString("$PREFIX_CMD$hostId", null)?.trim()?.takeIf { it.isNotEmpty() }
@@ -63,10 +64,10 @@ object HostStartupPreferences {
         )
     }
 
-    fun save(context: Context, hostId: Long, config: HostStartupConfig) {
+    fun save(store: KeyValueStore, hostId: Long, config: HostStartupConfig) {
         val dir = config.startupDirectory?.trim()?.takeIf { it.isNotEmpty() }
         val customCmd = config.customCommand?.trim()?.takeIf { it.isNotEmpty() }
-        sharedPrefs(context).edit {
+        store.edit {
             if (dir != null) putString("$PREFIX_DIR$hostId", dir) else remove("$PREFIX_DIR$hostId")
             if (config.autoLaunchPreset != HostAutoLaunchPreset.NONE) {
                 putString("$PREFIX_PRESET$hostId", config.autoLaunchPreset.id)
@@ -81,18 +82,18 @@ object HostStartupPreferences {
         }
     }
 
-    fun clear(context: Context, hostId: Long) {
-        sharedPrefs(context).edit {
+    fun clear(store: KeyValueStore, hostId: Long) {
+        store.edit {
             remove("$PREFIX_DIR$hostId")
             remove("$PREFIX_PRESET$hostId")
             remove("$PREFIX_CMD$hostId")
         }
     }
 
-    fun copy(context: Context, fromHostId: Long, toHostId: Long) {
-        val existing = get(context, fromHostId)
+    fun copy(store: KeyValueStore, fromHostId: Long, toHostId: Long) {
+        val existing = get(store, fromHostId)
         if (!existing.isEmpty) {
-            save(context, toHostId, existing)
+            save(store, toHostId, existing)
         }
     }
 }

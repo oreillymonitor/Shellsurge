@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.ssh
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.lordofpolls.shellwave.core.prefs.SupportPreferences
@@ -148,7 +150,7 @@ constructor(
         hops: List<ProxyHop> = emptyList(),
     ): CaptureResult =
         withContext(Dispatchers.IO) {
-            SupportPreferences.recordUse(context)
+            SupportPreferences.recordUse(context.keyValueStore())
             val ssh = newSshClient()
             var chainResources: ProxyChainResources = ProxyChainResources(emptyList(), emptyList())
             var timedOut = false

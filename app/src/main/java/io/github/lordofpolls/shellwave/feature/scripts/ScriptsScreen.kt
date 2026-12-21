@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.scripts
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.app.StatusBarManager
 import android.content.ComponentName
 import android.graphics.drawable.Icon
@@ -152,10 +154,10 @@ fun ScriptsScreen(
                                 val capture = isCapture(script.mode)
                                 val runnableInBackground = capture && script.targetHostId != null
                                 val pinned = remember(script.id, pinChanges) {
-                                    WidgetPreferences.isPinned(context, script.id)
+                                    WidgetPreferences.isPinned(context.keyValueStore(), script.id)
                                 }
                                 val isQsTile = remember(script.id, pinChanges) {
-                                    WidgetPreferences.qsTileScriptId(context) == script.id
+                                    WidgetPreferences.qsTileScriptId(context.keyValueStore()) == script.id
                                 }
 
                                 ScriptCard(
@@ -173,7 +175,7 @@ fun ScriptsScreen(
                                             null
                                         } else {
                                             {
-                                                WidgetPreferences.setPinned(context, script.id, !pinned)
+                                                WidgetPreferences.setPinned(context.keyValueStore(), script.id, !pinned)
                                                 pinChanges++
                                                 scope.launch { ScriptWidget().updateAll(context) }
                                             }
@@ -183,8 +185,7 @@ fun ScriptsScreen(
                                             null
                                         } else {
                                             {
-                                                WidgetPreferences.setQsTileScriptId(
-                                                    context,
+                                                WidgetPreferences.setQsTileScriptId(context.keyValueStore(),
                                                     if (isQsTile) null else script.id,
                                                 )
                                                 pinChanges++

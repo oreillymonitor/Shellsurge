@@ -1,7 +1,8 @@
 package io.github.lordofpolls.shellwave.core.prefs
 
-import android.content.Context
-import androidx.core.content.edit
+import io.github.lordofpolls.shellwave.platform.KeyValueStore
+import io.github.lordofpolls.shellwave.platform.edit
+
 
 private const val KEY_TS_ENABLED = "tailscale_enabled"
 private const val KEY_TS_AUTO_START = "tailscale_auto_start"
@@ -21,58 +22,58 @@ data class HostTailscaleConfig(
  * Global and per-host preferences for ShellSurge's embedded userspace Tailscale (`tsnet`) node.
  */
 object TailscalePreferences {
-    fun isEnabled(context: Context): Boolean =
-        sharedPrefs(context).getBoolean(KEY_TS_ENABLED, false)
+    fun isEnabled(store: KeyValueStore): Boolean =
+        store.getBoolean(KEY_TS_ENABLED, false)
 
-    fun setEnabled(context: Context, enabled: Boolean) {
-        sharedPrefs(context).edit { putBoolean(KEY_TS_ENABLED, enabled) }
+    fun setEnabled(store: KeyValueStore, enabled: Boolean) {
+        store.edit { putBoolean(KEY_TS_ENABLED, enabled) }
     }
 
-    fun isAutoStartEnabled(context: Context): Boolean =
-        sharedPrefs(context).getBoolean(KEY_TS_AUTO_START, true)
+    fun isAutoStartEnabled(store: KeyValueStore): Boolean =
+        store.getBoolean(KEY_TS_AUTO_START, true)
 
-    fun setAutoStartEnabled(context: Context, enabled: Boolean) {
-        sharedPrefs(context).edit { putBoolean(KEY_TS_AUTO_START, enabled) }
+    fun setAutoStartEnabled(store: KeyValueStore, enabled: Boolean) {
+        store.edit { putBoolean(KEY_TS_AUTO_START, enabled) }
     }
 
-    fun isAutoRouteSubnetsEnabled(context: Context): Boolean =
-        sharedPrefs(context).getBoolean(KEY_TS_AUTO_ROUTE_SUBNETS, true)
+    fun isAutoRouteSubnetsEnabled(store: KeyValueStore): Boolean =
+        store.getBoolean(KEY_TS_AUTO_ROUTE_SUBNETS, true)
 
-    fun setAutoRouteSubnetsEnabled(context: Context, enabled: Boolean) {
-        sharedPrefs(context).edit { putBoolean(KEY_TS_AUTO_ROUTE_SUBNETS, enabled) }
+    fun setAutoRouteSubnetsEnabled(store: KeyValueStore, enabled: Boolean) {
+        store.edit { putBoolean(KEY_TS_AUTO_ROUTE_SUBNETS, enabled) }
     }
 
-    fun getHostname(context: Context): String =
-        sharedPrefs(context).getString(KEY_TS_HOSTNAME, null)?.trim()?.takeIf { it.isNotEmpty() }
+    fun getHostname(store: KeyValueStore): String =
+        store.getString(KEY_TS_HOSTNAME, null)?.trim()?.takeIf { it.isNotEmpty() }
             ?: "shellsurge"
 
-    fun setHostname(context: Context, hostname: String) {
+    fun setHostname(store: KeyValueStore, hostname: String) {
         val clean = hostname.trim()
-        sharedPrefs(context).edit {
+        store.edit {
             if (clean.isEmpty()) remove(KEY_TS_HOSTNAME) else putString(KEY_TS_HOSTNAME, clean)
         }
     }
 
-    fun getControlUrl(context: Context): String =
-        sharedPrefs(context).getString(KEY_TS_CONTROL_URL, null)?.trim().orEmpty()
+    fun getControlUrl(store: KeyValueStore): String =
+        store.getString(KEY_TS_CONTROL_URL, null)?.trim().orEmpty()
 
-    fun setControlUrl(context: Context, url: String) {
+    fun setControlUrl(store: KeyValueStore, url: String) {
         val clean = url.trim()
-        sharedPrefs(context).edit {
+        store.edit {
             if (clean.isEmpty()) remove(KEY_TS_CONTROL_URL) else putString(KEY_TS_CONTROL_URL, clean)
         }
     }
 
-    fun getHostConfig(context: Context, hostId: Long): HostTailscaleConfig {
-        val prefs = sharedPrefs(context)
+    fun getHostConfig(store: KeyValueStore, hostId: Long): HostTailscaleConfig {
+        val prefs = store
         return HostTailscaleConfig(
             useTailscale = prefs.getBoolean("$PREFIX_HOST_USE_TS$hostId", false),
             useTailscaleSsh = prefs.getBoolean("$PREFIX_HOST_TS_SSH$hostId", false),
         )
     }
 
-    fun saveHostConfig(context: Context, hostId: Long, config: HostTailscaleConfig) {
-        sharedPrefs(context).edit {
+    fun saveHostConfig(store: KeyValueStore, hostId: Long, config: HostTailscaleConfig) {
+        store.edit {
             if (config.useTailscale) {
                 putBoolean("$PREFIX_HOST_USE_TS$hostId", true)
             } else {
@@ -86,17 +87,17 @@ object TailscalePreferences {
         }
     }
 
-    fun clearHostConfig(context: Context, hostId: Long) {
-        sharedPrefs(context).edit {
+    fun clearHostConfig(store: KeyValueStore, hostId: Long) {
+        store.edit {
             remove("$PREFIX_HOST_USE_TS$hostId")
             remove("$PREFIX_HOST_TS_SSH$hostId")
         }
     }
 
-    fun copyHostConfig(context: Context, fromHostId: Long, toHostId: Long) {
-        val existing = getHostConfig(context, fromHostId)
+    fun copyHostConfig(store: KeyValueStore, fromHostId: Long, toHostId: Long) {
+        val existing = getHostConfig(store, fromHostId)
         if (existing.useTailscale) {
-            saveHostConfig(context, toHostId, existing)
+            saveHostConfig(store, toHostId, existing)
         }
     }
 

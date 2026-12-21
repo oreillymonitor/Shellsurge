@@ -1,8 +1,7 @@
 package io.github.lordofpolls.shellwave.core.prefs
 
-import android.content.Context
-import android.content.ContextWrapper
-import android.content.SharedPreferences
+import io.github.lordofpolls.shellwave.platform.AndroidKeyValueStore
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -11,32 +10,30 @@ import org.junit.Test
 class NotificationPreferencesTest {
 
     private val prefs = FakeSharedPreferences()
-    private val context: Context = object : ContextWrapper(null) {
-        override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
-    }
+    private val store = AndroidKeyValueStore(prefs)
 
     @Test
     fun `defaults match expected initial settings`() {
-        assertTrue(NotificationPreferences.isCommandNotifyEnabled(context))
-        assertEquals(NotificationFilter.ALL, NotificationPreferences.getNotificationFilter(context))
-        assertEquals(OutputIdleDelay.NORMAL_5S, NotificationPreferences.getIdleDelay(context))
-        assertFalse(NotificationPreferences.isNotifyOnActiveTab(context))
-        assertTrue(NotificationPreferences.isAutoDigestOnReturn(context))
+        assertTrue(NotificationPreferences.isCommandNotifyEnabled(store))
+        assertEquals(NotificationFilter.ALL, NotificationPreferences.getNotificationFilter(store))
+        assertEquals(OutputIdleDelay.NORMAL_5S, NotificationPreferences.getIdleDelay(store))
+        assertFalse(NotificationPreferences.isNotifyOnActiveTab(store))
+        assertTrue(NotificationPreferences.isAutoDigestOnReturn(store))
     }
 
     @Test
     fun `round trips persisted notification preferences`() {
-        NotificationPreferences.setCommandNotifyEnabled(context, false)
-        NotificationPreferences.setNotificationFilter(context, NotificationFilter.IMPORTANT_ONLY)
-        NotificationPreferences.setIdleDelay(context, OutputIdleDelay.EXPLICIT_ONLY)
-        NotificationPreferences.setNotifyOnActiveTab(context, true)
-        NotificationPreferences.setAutoDigestOnReturn(context, false)
+        NotificationPreferences.setCommandNotifyEnabled(store, false)
+        NotificationPreferences.setNotificationFilter(store, NotificationFilter.IMPORTANT_ONLY)
+        NotificationPreferences.setIdleDelay(store, OutputIdleDelay.EXPLICIT_ONLY)
+        NotificationPreferences.setNotifyOnActiveTab(store, true)
+        NotificationPreferences.setAutoDigestOnReturn(store, false)
 
-        assertFalse(NotificationPreferences.isCommandNotifyEnabled(context))
-        assertEquals(NotificationFilter.IMPORTANT_ONLY, NotificationPreferences.getNotificationFilter(context))
-        assertEquals(OutputIdleDelay.EXPLICIT_ONLY, NotificationPreferences.getIdleDelay(context))
-        assertTrue(NotificationPreferences.isNotifyOnActiveTab(context))
-        assertFalse(NotificationPreferences.isAutoDigestOnReturn(context))
+        assertFalse(NotificationPreferences.isCommandNotifyEnabled(store))
+        assertEquals(NotificationFilter.IMPORTANT_ONLY, NotificationPreferences.getNotificationFilter(store))
+        assertEquals(OutputIdleDelay.EXPLICIT_ONLY, NotificationPreferences.getIdleDelay(store))
+        assertTrue(NotificationPreferences.isNotifyOnActiveTab(store))
+        assertFalse(NotificationPreferences.isAutoDigestOnReturn(store))
     }
 
     @Test

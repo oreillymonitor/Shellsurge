@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.glance
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import dagger.hilt.android.AndroidEntryPoint
@@ -34,7 +36,7 @@ class ScriptTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val scriptId = WidgetPreferences.qsTileScriptId(this) ?: return
+        val scriptId = WidgetPreferences.qsTileScriptId(this.keyValueStore()) ?: return
         unlockAndRun {
             ScriptTriggerService.start(this, scriptId)
         }
@@ -42,7 +44,7 @@ class ScriptTileService : TileService() {
 
     private fun refreshTile() {
         val tile = qsTile ?: return
-        val scriptId = WidgetPreferences.qsTileScriptId(this)
+        val scriptId = WidgetPreferences.qsTileScriptId(this.keyValueStore())
         if (scriptId == null) {
             tile.label = "ShellSurge"
             tile.subtitle = "No script chosen"

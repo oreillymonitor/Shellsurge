@@ -9,6 +9,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 
+/** The single app-wide prefs file. Core logic lives in :shared-core behind KeyValueStore (T011);
+ * this Android helper remains for Compose observation glue that needs the raw SharedPreferences. */
+internal fun sharedPrefs(context: Context): SharedPreferences =
+    context.getSharedPreferences("shellwave_prefs", Context.MODE_PRIVATE)
+
 /**
  * SharedPreferences has no change notification Compose can observe, so re-read [read] on any change.
  * Comparing keys isn't worth the code. [read] is captured once, so it must not close over state.

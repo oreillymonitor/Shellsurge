@@ -54,6 +54,17 @@ class DesktopKeyValueStore(
         map[key] = JsonPrimitive(value)
     }
 
+    override fun getStringSet(key: String, default: Set<String>): Set<String> =
+        synchronized(lock) {
+            val arr = read()[key] as? kotlinx.serialization.json.JsonArray
+                ?: return@synchronized default
+            arr.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.toSet()
+        }
+
+    override fun putStringSet(key: String, value: Set<String>) = mutate { map ->
+        map[key] = kotlinx.serialization.json.JsonArray(value.map { JsonPrimitive(it) })
+    }
+
     override fun remove(key: String) = mutate { map -> map.remove(key) }
 
     override fun clear() = mutate { map -> map.clear() }

@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.session
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.content.Context
 import io.github.lordofpolls.shellwave.core.prefs.AgentCli
 import io.github.lordofpolls.shellwave.core.prefs.NanoModelPreferences
@@ -217,8 +219,8 @@ internal object PromptRefiner {
             val modelTag = if (context != null) {
                 formatModelLabel(
                     outcome.baseModelName,
-                    NanoModelPreferences.getModelTier(context),
-                    NanoModelPreferences.getReleaseChannel(context),
+                    NanoModelPreferences.getModelTier(context.keyValueStore()),
+                    NanoModelPreferences.getReleaseChannel(context.keyValueStore()),
                 )
             } else {
                 outcome.baseModelName ?: "Gemini Nano"

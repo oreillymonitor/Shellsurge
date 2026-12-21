@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.session
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
@@ -266,7 +268,7 @@ fun SessionsScreen(
     }
 
     val bellContext = LocalContext.current
-    val bellMode by rememberPrefState { BellPreferences.get(it) }
+    val bellMode by rememberPrefState { BellPreferences.get(it.keyValueStore()) }
 
     // WindowInfoTracker reports per-Activity window metrics. Degrades to Flat rather than crashing
     // without one, e.g. in a @Preview.
@@ -274,7 +276,7 @@ fun SessionsScreen(
     val posture = if (activity != null) rememberFoldPosture(activity).value else FoldPosture.Flat
 
     val layoutContext = LocalContext.current
-    val fullWidthTerminal by rememberPrefState { SessionLayoutPreferences.getFullWidthTerminal(it) }
+    val fullWidthTerminal by rememberPrefState { SessionLayoutPreferences.getFullWidthTerminal(it.keyValueStore()) }
 
     // On a narrow window there is no second pane to collapse, so the full-width toggle must be
     // absent rather than present-but-inert.
@@ -650,7 +652,7 @@ fun SessionsScreen(
                 isWide = isWide,
                 fullWidthTerminal = fullWidthTerminal,
                 onToggleFullWidth = {
-                    SessionLayoutPreferences.setFullWidthTerminal(layoutContext, !fullWidthTerminal)
+                    SessionLayoutPreferences.setFullWidthTerminal(layoutContext.keyValueStore(), !fullWidthTerminal)
                 },
                 navigator = navigator,
                 selectedId = selectedId,
@@ -680,7 +682,7 @@ fun SessionsScreen(
                 expanded = sessionTrayOpen,
                 connection = trayConnection,
                 bellMode = bellMode,
-                onBellMode = { mode -> BellPreferences.set(bellContext, mode) },
+                onBellMode = { mode -> BellPreferences.set(bellContext.keyValueStore(), mode) },
                 outputAlertsEnabled = current?.outputAlertsEnabled ?: true,
                 onToggleOutputAlerts = current?.let { s ->
                     { sessionManager.setSessionOutputAlerts(s.id, !s.outputAlertsEnabled) }
@@ -809,7 +811,7 @@ internal fun SessionTabBody(
     var tabComposerVoiceTick by remember(sessionId) { mutableIntStateOf(0) }
     var isComposerVoiceListening by remember(sessionId) { mutableStateOf(false) }
     var tabGitDiffOpen by remember(sessionId) { mutableStateOf(false) }
-    val autoDigestOnReturn by rememberPrefState { NotificationPreferences.isAutoDigestOnReturn(it) }
+    val autoDigestOnReturn by rememberPrefState { NotificationPreferences.isAutoDigestOnReturn(it.keyValueStore()) }
 
     var terminalEmulator by remember { mutableStateOf<TerminalEmulator?>(null) }
 
@@ -914,19 +916,19 @@ internal fun SessionTabBody(
     var measuredSize by remember { mutableStateOf<TerminalSize?>(null) }
     var ctrlLatched by remember { mutableStateOf(false) }
     var altLatched by remember { mutableStateOf(false) }
-    val keyboardEnhancedInput by rememberPrefState { TerminalInputPreferences.getKeyboardEnhancedInput(it) }
+    val keyboardEnhancedInput by rememberPrefState { TerminalInputPreferences.getKeyboardEnhancedInput(it.keyValueStore()) }
     var tabQuickResponseOpen by remember { mutableStateOf(false) }
     var tabReadableOutputOpen by remember(sessionId) { mutableStateOf(false) }
     var tabReadableRefreshTick by remember(sessionId) { mutableIntStateOf(0) }
     var agentDeckActive by remember(sessionId) {
         mutableStateOf(
             summary.keyBarLayoutId == null &&
-                SessionLayoutPreferences.getDefaultKeyBarDeck(localContext) == DefaultKeyBarDeck.AGENT,
+                SessionLayoutPreferences.getDefaultKeyBarDeck(localContext.keyValueStore()) == DefaultKeyBarDeck.AGENT,
         )
     }
     var agentBarContext by remember(sessionId) { mutableStateOf<AgentBarContext>(AgentBarContext.Default) }
-    val hideKeyBarPref by rememberPrefState { SessionLayoutPreferences.getHideKeyBarWithKeyboard(it) }
-    val composerRawTipDismissed by rememberPrefState { SessionLayoutPreferences.isComposerRawTipDismissed(it) }
+    val hideKeyBarPref by rememberPrefState { SessionLayoutPreferences.getHideKeyBarWithKeyboard(it.keyValueStore()) }
+    val composerRawTipDismissed by rememberPrefState { SessionLayoutPreferences.isComposerRawTipDismissed(it.keyValueStore()) }
     val configuration = LocalConfiguration.current
     val keyBarHidden = shouldHideKeyBar(
         hideKeyBarPref,
@@ -1360,7 +1362,7 @@ internal fun SessionTabBody(
 
     val toggleRawKeyboard: () -> Unit = {
         if (!composerRawTipDismissed) {
-            SessionLayoutPreferences.setComposerRawTipDismissed(localContext, true)
+            SessionLayoutPreferences.setComposerRawTipDismissed(localContext.keyValueStore(), true)
         }
         tabComposerExpanded = false
         tabPromptComposerOpen = false
@@ -1938,7 +1940,7 @@ internal fun SessionTabBody(
             agentDeckActive = agentDeckActive,
             onToggleDeck = {
                 if (!composerRawTipDismissed) {
-                    SessionLayoutPreferences.setComposerRawTipDismissed(localContext, true)
+                    SessionLayoutPreferences.setComposerRawTipDismissed(localContext.keyValueStore(), true)
                 }
                 agentDeckActive = !agentDeckActive
             },
@@ -1975,7 +1977,7 @@ internal fun SessionTabBody(
                     },
                     showRawTypingTip = !composerRawTipDismissed,
                     onDismissRawTypingTip = {
-                        SessionLayoutPreferences.setComposerRawTipDismissed(localContext, true)
+                        SessionLayoutPreferences.setComposerRawTipDismissed(localContext.keyValueStore(), true)
                     },
                     onSend = { prompt, enter ->
                         sendQuickText(prompt, enter)

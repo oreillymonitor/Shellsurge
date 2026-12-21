@@ -1,9 +1,9 @@
 package io.github.lordofpolls.shellwave.core.prefs
 
-import android.content.Context
-import androidx.core.content.edit
+import io.github.lordofpolls.shellwave.platform.KeyValueStore
+import io.github.lordofpolls.shellwave.platform.edit
 
-private const val PREFS_NAME = "shellwave_prefs"
+
 private const val KEY_KEYBOARD_ENHANCED_INPUT = "keyboard_enhanced_input"
 
 /**
@@ -14,12 +14,12 @@ private const val KEY_KEYBOARD_ENHANCED_INPUT = "keyboard_enhanced_input"
  * from learning or offering suggestions. Defaults to true.
  */
 object TerminalInputPreferences {
-    fun getKeyboardEnhancedInput(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    fun getKeyboardEnhancedInput(store: KeyValueStore): Boolean =
+        store
             .getBoolean(KEY_KEYBOARD_ENHANCED_INPUT, true)
 
-    fun setKeyboardEnhancedInput(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+    fun setKeyboardEnhancedInput(store: KeyValueStore, enabled: Boolean) {
+        store.edit {
             putBoolean(KEY_KEYBOARD_ENHANCED_INPUT, enabled)
         }
     }

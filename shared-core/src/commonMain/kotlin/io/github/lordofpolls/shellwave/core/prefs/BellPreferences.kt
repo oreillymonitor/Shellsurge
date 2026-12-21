@@ -1,11 +1,11 @@
 package io.github.lordofpolls.shellwave.core.prefs
 
-import android.content.Context
+import io.github.lordofpolls.shellwave.platform.KeyValueStore
+
 import io.github.lordofpolls.shellwave.core.prefs.BellPreferences.label
 
 enum class BellMode { SILENT, VIBRATE, NOTIFY }
 
-private const val PREFS_NAME = "shellwave_prefs"
 private const val KEY_BELL_MODE = "bell_mode"
 
 /**
@@ -14,15 +14,15 @@ private const val KEY_BELL_MODE = "bell_mode"
  * fake one.
  */
 object BellPreferences {
-    fun get(context: Context): BellMode {
-        val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    fun get(store: KeyValueStore): BellMode {
+        val stored = store
             .getString(KEY_BELL_MODE, null)
         return stored?.let { runCatching { BellMode.valueOf(it) }.getOrNull() } ?: BellMode.VIBRATE
     }
 
-    fun set(context: Context, mode: BellMode) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putString(KEY_BELL_MODE, mode.name).apply()
+    fun set(store: KeyValueStore, mode: BellMode) {
+        store
+            .putString(KEY_BELL_MODE, mode.name)
     }
 
     /**

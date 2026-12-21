@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.core.net
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -70,12 +72,12 @@ constructor(
     /** Restarts cleanly, so it serves as both the `ON_START` hook and a settings-changed callback. */
     fun start() {
         stop()
-        if (!ReachabilityPreferences.isEnabled(context)) return
+        if (!ReachabilityPreferences.isEnabled(context.keyValueStore())) return
         job =
             scope.launch {
                 while (isActive) {
                     probeOnce()
-                    delay(ReachabilityPreferences.interval(context).millis)
+                    delay(ReachabilityPreferences.interval(context.keyValueStore()).millis)
                 }
             }
     }
@@ -117,7 +119,7 @@ constructor(
      * did not agree to; a wrong `false` costs an indicator that says `-`.
      */
     private fun networkAllowed(): Boolean {
-        if (ReachabilityPreferences.allowsMetered(context)) return true
+        if (ReachabilityPreferences.allowsMetered(context.keyValueStore())) return true
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
         val capabilities = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)

@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.glance
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import dagger.hilt.android.AndroidEntryPoint
@@ -33,13 +35,13 @@ class WolTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val hostId = WidgetPreferences.wolTileHostId(this) ?: return
+        val hostId = WidgetPreferences.wolTileHostId(this.keyValueStore()) ?: return
         scope.launch { wakeHostWithToast(this@WolTileService, hostId) }
     }
 
     private fun refreshTile() {
         val tile = qsTile ?: return
-        val hostId = WidgetPreferences.wolTileHostId(this)
+        val hostId = WidgetPreferences.wolTileHostId(this.keyValueStore())
         if (hostId == null) {
             tile.label = "Wake on LAN"
             tile.subtitle = "No host chosen"

@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.settings
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.content.Context
 import android.net.Uri
 import androidx.glance.appwidget.updateAll
@@ -381,28 +383,28 @@ constructor(
         scriptIds: Map<Long, Long>,
         notes: MutableList<String>,
     ) {
-        settings.themeMode?.let { AppearancePreferences.setThemeMode(context, it) }
-        settings.colourTheme?.let { AppearancePreferences.setColourTheme(context, it) }
-        settings.exactSchemeColours?.let { AppearancePreferences.setExactSchemeColours(context, it) }
-        settings.bellMode?.let { BellPreferences.set(context, it) }
+        settings.themeMode?.let { AppearancePreferences.setThemeMode(context.keyValueStore(), it) }
+        settings.colourTheme?.let { AppearancePreferences.setColourTheme(context.keyValueStore(), it) }
+        settings.exactSchemeColours?.let { AppearancePreferences.setExactSchemeColours(context.keyValueStore(), it) }
+        settings.bellMode?.let { BellPreferences.set(context.keyValueStore(), it) }
         settings.fullWidthTerminal?.let {
-            SessionLayoutPreferences.setFullWidthTerminal(context, it)
+            SessionLayoutPreferences.setFullWidthTerminal(context.keyValueStore(), it)
         }
         settings.hideKeyBarWithKeyboard?.let {
-            SessionLayoutPreferences.setHideKeyBarWithKeyboard(context, it)
+            SessionLayoutPreferences.setHideKeyBarWithKeyboard(context.keyValueStore(), it)
         }
-        settings.reachabilityEnabled?.let { ReachabilityPreferences.setEnabled(context, it) }
-        settings.reachabilityInterval?.let { ReachabilityPreferences.setInterval(context, it) }
+        settings.reachabilityEnabled?.let { ReachabilityPreferences.setEnabled(context.keyValueStore(), it) }
+        settings.reachabilityInterval?.let { ReachabilityPreferences.setInterval(context.keyValueStore(), it) }
         settings.reachabilityAllowsMetered?.let {
-            ReachabilityPreferences.setAllowsMetered(context, it)
+            ReachabilityPreferences.setAllowsMetered(context.keyValueStore(), it)
         }
 
         settings.widgetPinnedScriptIds
             .mapNotNull { scriptIds[it] }
-            .forEach { WidgetPreferences.setPinned(context, it, pinned = true) }
+            .forEach { WidgetPreferences.setPinned(context.keyValueStore(), it, pinned = true) }
         settings.quickSettingsTileScriptId
             ?.let { scriptIds[it] }
-            ?.let { WidgetPreferences.setQsTileScriptId(context, it) }
+            ?.let { WidgetPreferences.setQsTileScriptId(context.keyValueStore(), it) }
 
         if (settings.automationWasEnabled == true) {
             notes +=

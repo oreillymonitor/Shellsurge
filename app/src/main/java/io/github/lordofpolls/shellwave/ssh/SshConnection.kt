@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.ssh
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ClipData
@@ -594,7 +596,7 @@ open class SshConnection(
 
     // A plain SharedPreferences read, so no dispatcher hop despite running on Main.
     override fun onBell() {
-        when (BellPreferences.get(context)) {
+        when (BellPreferences.get(context.keyValueStore())) {
             BellMode.SILENT -> {}
             BellMode.VIBRATE -> vibrateForBell()
             BellMode.NOTIFY -> onBellNotify?.invoke() ?: notifyForBell()

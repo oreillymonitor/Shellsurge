@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.settings
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.content.Context
 import android.net.Uri
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -202,17 +204,17 @@ constructor(
      */
     private fun settings(): Map<String, Any?> =
         mapOf(
-            "themeMode" to AppearancePreferences.getThemeMode(context).name,
-            "colourTheme" to AppearancePreferences.getColourTheme(context).name,
-            "exactSchemeColours" to AppearancePreferences.getExactSchemeColours(context),
-            "bellMode" to BellPreferences.get(context).name,
-            "fullWidthTerminal" to SessionLayoutPreferences.getFullWidthTerminal(context),
-            "hideKeyBarWithKeyboard" to SessionLayoutPreferences.getHideKeyBarWithKeyboard(context),
-            "reachabilityEnabled" to ReachabilityPreferences.isEnabled(context),
-            "reachabilityInterval" to ReachabilityPreferences.interval(context).name,
-            "reachabilityAllowsMetered" to ReachabilityPreferences.allowsMetered(context),
-            "automationEnabled" to AutomationPreferences.isEnabled(context),
-            "widgetPinnedScriptIds" to WidgetPreferences.pinnedScriptIds(context).sorted(),
-            "quickSettingsTileScriptId" to WidgetPreferences.qsTileScriptId(context),
+            "themeMode" to AppearancePreferences.getThemeMode(context.keyValueStore()).name,
+            "colourTheme" to AppearancePreferences.getColourTheme(context.keyValueStore()).name,
+            "exactSchemeColours" to AppearancePreferences.getExactSchemeColours(context.keyValueStore()),
+            "bellMode" to BellPreferences.get(context.keyValueStore()).name,
+            "fullWidthTerminal" to SessionLayoutPreferences.getFullWidthTerminal(context.keyValueStore()),
+            "hideKeyBarWithKeyboard" to SessionLayoutPreferences.getHideKeyBarWithKeyboard(context.keyValueStore()),
+            "reachabilityEnabled" to ReachabilityPreferences.isEnabled(context.keyValueStore()),
+            "reachabilityInterval" to ReachabilityPreferences.interval(context.keyValueStore()).name,
+            "reachabilityAllowsMetered" to ReachabilityPreferences.allowsMetered(context.keyValueStore()),
+            "automationEnabled" to AutomationPreferences.isEnabled(context.keyValueStore()),
+            "widgetPinnedScriptIds" to WidgetPreferences.pinnedScriptIds(context.keyValueStore()).sorted(),
+            "quickSettingsTileScriptId" to WidgetPreferences.qsTileScriptId(context.keyValueStore()),
         )
 }

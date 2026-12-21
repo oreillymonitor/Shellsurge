@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.settings
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -177,20 +179,20 @@ fun SettingsScreen(
 ) {
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
-    val commandNotifyEnabled by rememberPrefState { NotificationPreferences.isCommandNotifyEnabled(it) }
-    val notificationFilter by rememberPrefState { NotificationPreferences.getNotificationFilter(it) }
-    val outputIdleDelay by rememberPrefState { NotificationPreferences.getIdleDelay(it) }
-    val notifyOnActiveTab by rememberPrefState { NotificationPreferences.isNotifyOnActiveTab(it) }
-    val autoDigestOnReturn by rememberPrefState { NotificationPreferences.isAutoDigestOnReturn(it) }
-    val bellMode by rememberPrefState { BellPreferences.get(it) }
-    val enabledAgents by rememberPrefState { AgentCliPreferences.getEnabledAgents(it) }
-    val nanoTier by rememberPrefState { NanoModelPreferences.getModelTier(it) }
-    val nanoChannel by rememberPrefState { NanoModelPreferences.getReleaseChannel(it) }
-    val nanoThinking by rememberPrefState { NanoModelPreferences.isThinkingModeEnabled(it) }
-    val nanoWarmup by rememberPrefState { NanoModelPreferences.isWarmupEnabled(it) }
-    val hideInRecents by rememberPrefState { SecurityPreferences.isHideInRecentsEnabled(it) }
-    val appLockEnabled by rememberPrefState { SecurityPreferences.isAppLockEnabled(it) }
-    val appLockTimeout by rememberPrefState { SecurityPreferences.getAppLockTimeout(it) }
+    val commandNotifyEnabled by rememberPrefState { NotificationPreferences.isCommandNotifyEnabled(it.keyValueStore()) }
+    val notificationFilter by rememberPrefState { NotificationPreferences.getNotificationFilter(it.keyValueStore()) }
+    val outputIdleDelay by rememberPrefState { NotificationPreferences.getIdleDelay(it.keyValueStore()) }
+    val notifyOnActiveTab by rememberPrefState { NotificationPreferences.isNotifyOnActiveTab(it.keyValueStore()) }
+    val autoDigestOnReturn by rememberPrefState { NotificationPreferences.isAutoDigestOnReturn(it.keyValueStore()) }
+    val bellMode by rememberPrefState { BellPreferences.get(it.keyValueStore()) }
+    val enabledAgents by rememberPrefState { AgentCliPreferences.getEnabledAgents(it.keyValueStore()) }
+    val nanoTier by rememberPrefState { NanoModelPreferences.getModelTier(it.keyValueStore()) }
+    val nanoChannel by rememberPrefState { NanoModelPreferences.getReleaseChannel(it.keyValueStore()) }
+    val nanoThinking by rememberPrefState { NanoModelPreferences.isThinkingModeEnabled(it.keyValueStore()) }
+    val nanoWarmup by rememberPrefState { NanoModelPreferences.isWarmupEnabled(it.keyValueStore()) }
+    val hideInRecents by rememberPrefState { SecurityPreferences.isHideInRecentsEnabled(it.keyValueStore()) }
+    val appLockEnabled by rememberPrefState { SecurityPreferences.isAppLockEnabled(it.keyValueStore()) }
+    val appLockTimeout by rememberPrefState { SecurityPreferences.getAppLockTimeout(it.keyValueStore()) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var expandedSectionNames by rememberSaveable {
         mutableStateOf(listOf(SettingsSection.APPEARANCE.name))
@@ -384,7 +386,7 @@ fun SettingsScreen(
                     title = "Command & output alerts",
                     description = "Alert when a command finishes or needs input while you're away.",
                     checked = commandNotifyEnabled,
-                    onCheckedChange = { NotificationPreferences.setCommandNotifyEnabled(context, it) },
+                    onCheckedChange = { NotificationPreferences.setCommandNotifyEnabled(context.keyValueStore(), it) },
                 )
 
                 AnimatedVisibility(visible = commandNotifyEnabled) {
@@ -398,7 +400,7 @@ fun SettingsScreen(
                             options = NotificationFilter.entries,
                             selected = notificationFilter,
                             labelOf = { it.label },
-                            onSelect = { NotificationPreferences.setNotificationFilter(context, it) },
+                            onSelect = { NotificationPreferences.setNotificationFilter(context.keyValueStore(), it) },
                         )
 
                         SettingsSegmentedGroup(
@@ -407,14 +409,14 @@ fun SettingsScreen(
                             options = OutputIdleDelay.entries,
                             selected = outputIdleDelay,
                             labelOf = { it.label },
-                            onSelect = { NotificationPreferences.setIdleDelay(context, it) },
+                            onSelect = { NotificationPreferences.setIdleDelay(context.keyValueStore(), it) },
                         )
 
                         SettingsSwitch(
                             title = "Alert on active tab too",
                             description = "Also notify while the session is visible on screen.",
                             checked = notifyOnActiveTab,
-                            onCheckedChange = { NotificationPreferences.setNotifyOnActiveTab(context, it) },
+                            onCheckedChange = { NotificationPreferences.setNotifyOnActiveTab(context.keyValueStore(), it) },
                         )
 
                         Surface(
@@ -438,7 +440,7 @@ fun SettingsScreen(
                     title = "Auto-summarize completed tabs",
                     description = "Show a summary capsule automatically when returning to a finished tab.",
                     checked = autoDigestOnReturn,
-                    onCheckedChange = { NotificationPreferences.setAutoDigestOnReturn(context, it) },
+                    onCheckedChange = { NotificationPreferences.setAutoDigestOnReturn(context.keyValueStore(), it) },
                 )
 
                 SettingsCardDivider()
@@ -448,7 +450,7 @@ fun SettingsScreen(
                     options = BellMode.entries,
                     selected = bellMode,
                     labelOf = BellPreferences::modeName,
-                    onSelect = { BellPreferences.set(context, it) },
+                    onSelect = { BellPreferences.set(context.keyValueStore(), it) },
                 )
                     }
                 }
@@ -479,7 +481,7 @@ fun SettingsScreen(
                         description = agent.description,
                         checked = agent in enabledAgents,
                         onCheckedChange = { enabled ->
-                            AgentCliPreferences.setAgentEnabled(context, agent, enabled)
+                            AgentCliPreferences.setAgentEnabled(context.keyValueStore(), agent, enabled)
                         },
                     )
                 }
@@ -636,7 +638,7 @@ fun SettingsScreen(
                     selected = nanoTier,
                     labelOf = { it.label },
                     onSelect = {
-                        NanoModelPreferences.setModelTier(context, it)
+                        NanoModelPreferences.setModelTier(context.keyValueStore(), it)
                         NanoClientManager.invalidate()
                         nanoActionStatus = null
                     },
@@ -649,7 +651,7 @@ fun SettingsScreen(
                     selected = nanoChannel,
                     labelOf = { it.label },
                     onSelect = {
-                        NanoModelPreferences.setReleaseChannel(context, it)
+                        NanoModelPreferences.setReleaseChannel(context.keyValueStore(), it)
                         NanoClientManager.invalidate()
                         nanoActionStatus = null
                     },
@@ -665,7 +667,7 @@ fun SettingsScreen(
                         "Available when supported by your device's AICore model."
                     },
                     checked = nanoThinking,
-                    onCheckedChange = { NanoModelPreferences.setThinkingModeEnabled(context, it) },
+                    onCheckedChange = { NanoModelPreferences.setThinkingModeEnabled(context.keyValueStore(), it) },
                 )
 
                 SettingsCardDivider()
@@ -674,7 +676,7 @@ fun SettingsScreen(
                     title = "Pre-warm on session open",
                     description = "Preload Gemini Nano when opening a session or composer.",
                     checked = nanoWarmup,
-                    onCheckedChange = { NanoModelPreferences.setWarmupEnabled(context, it) },
+                    onCheckedChange = { NanoModelPreferences.setWarmupEnabled(context.keyValueStore(), it) },
                 )
                     }
                 }
@@ -757,7 +759,7 @@ fun SettingsScreen(
                     title = "Hide screen in app switcher",
                     description = "Masks terminal content in Android Recents and blocks screenshots.",
                     checked = hideInRecents,
-                    onCheckedChange = { SecurityPreferences.setHideInRecentsEnabled(context, it) },
+                    onCheckedChange = { SecurityPreferences.setHideInRecentsEnabled(context.keyValueStore(), it) },
                 )
 
                 SettingsCardDivider()
@@ -768,13 +770,13 @@ fun SettingsScreen(
                     checked = appLockEnabled,
                     onCheckedChange = { enabled ->
                         if (!enabled) {
-                            SecurityPreferences.setAppLockEnabled(context, false)
+                            SecurityPreferences.setAppLockEnabled(context.keyValueStore(), false)
                         } else {
                             val canAuth = BiometricManager.from(context).canAuthenticate(
                                 BIOMETRIC_STRONG or BIOMETRIC_WEAK or DEVICE_CREDENTIAL,
                             ) == BiometricManager.BIOMETRIC_SUCCESS
                             if (canAuth) {
-                                SecurityPreferences.setAppLockEnabled(context, true)
+                                SecurityPreferences.setAppLockEnabled(context.keyValueStore(), true)
                             } else {
                                 Toast.makeText(
                                     context,
@@ -793,7 +795,7 @@ fun SettingsScreen(
                             options = AppLockTimeout.entries,
                             selected = appLockTimeout,
                             labelOf = { it.label },
-                            onSelect = { SecurityPreferences.setAppLockTimeout(context, it) },
+                            onSelect = { SecurityPreferences.setAppLockTimeout(context.keyValueStore(), it) },
                         )
                     }
                 }
@@ -925,7 +927,7 @@ private fun AppUpdateSection(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val autoCheckEnabled by rememberPrefState { UpdatePreferences.isAutoCheckEnabled(it) }
+    val autoCheckEnabled by rememberPrefState { UpdatePreferences.isAutoCheckEnabled(it.keyValueStore()) }
     var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
 
     val rowTitle = when (updateState) {
@@ -955,7 +957,7 @@ private fun AppUpdateSection(
             title = "Check for updates automatically",
             description = "Check GitHub Releases at most every 12 hours and show a banner on Hosts when a newer APK is available.",
             checked = autoCheckEnabled,
-            onCheckedChange = { UpdatePreferences.setAutoCheckEnabled(context, it) },
+            onCheckedChange = { UpdatePreferences.setAutoCheckEnabled(context.keyValueStore(), it) },
         )
         SettingsCardDivider()
         SettingsRow(
@@ -968,14 +970,14 @@ private fun AppUpdateSection(
                     updateState = UpdateCheckState.Checking
                     scope.launch {
                         val result = checkForUpdate(BuildConfig.VERSION_NAME)
-                        UpdatePreferences.setLastCheckAtMs(context, System.currentTimeMillis())
+                        UpdatePreferences.setLastCheckAtMs(context.keyValueStore(), System.currentTimeMillis())
                         when (result) {
                             is UpdateCheckState.UpdateAvailable -> {
-                                UpdatePreferences.saveCachedRelease(context, result.release)
-                                UpdatePreferences.setDismissedVersion(context, null)
+                                UpdatePreferences.saveCachedRelease(context.keyValueStore(), result.release)
+                                UpdatePreferences.setDismissedVersion(context.keyValueStore(), null)
                             }
                             is UpdateCheckState.UpToDate -> {
-                                UpdatePreferences.clearCachedRelease(context)
+                                UpdatePreferences.clearCachedRelease(context.keyValueStore())
                             }
                             else -> {}
                         }
@@ -1313,10 +1315,10 @@ private fun TailscaleSettingsCard(
     val status by tailscaleManager.status.collectAsState()
     val peers by tailscaleManager.peers.collectAsState()
     val webForwards by tailscaleManager.webForwards.collectAsState()
-    val autoStart by rememberPrefState { TailscalePreferences.isAutoStartEnabled(it) }
-    val autoRouteSubnets by rememberPrefState { TailscalePreferences.isAutoRouteSubnetsEnabled(it) }
-    val savedHostname by rememberPrefState { TailscalePreferences.getHostname(it) }
-    val savedControlUrl by rememberPrefState { TailscalePreferences.getControlUrl(it) }
+    val autoStart by rememberPrefState { TailscalePreferences.isAutoStartEnabled(it.keyValueStore()) }
+    val autoRouteSubnets by rememberPrefState { TailscalePreferences.isAutoRouteSubnetsEnabled(it.keyValueStore()) }
+    val savedHostname by rememberPrefState { TailscalePreferences.getHostname(it.keyValueStore()) }
+    val savedControlUrl by rememberPrefState { TailscalePreferences.getControlUrl(it.keyValueStore()) }
 
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
     var hostnameInput by remember(savedHostname) { mutableStateOf(savedHostname) }
@@ -1594,13 +1596,13 @@ private fun TailscaleSettingsCard(
             title = "Auto-start on Tailscale hosts",
             description = "Starts embedded Tailscale automatically for Tailscale hosts and *.ts.net addresses.",
             checked = autoStart,
-            onCheckedChange = { TailscalePreferences.setAutoStartEnabled(context, it) },
+            onCheckedChange = { TailscalePreferences.setAutoStartEnabled(context.keyValueStore(), it) },
         )
         SettingsSwitch(
             title = "Auto-route advertised subnets",
             description = "Automatically route LAN/subnet IPs advertised by online Tailscale subnet routers through tsnet when connected.",
             checked = autoRouteSubnets,
-            onCheckedChange = { TailscalePreferences.setAutoRouteSubnetsEnabled(context, it) },
+            onCheckedChange = { TailscalePreferences.setAutoRouteSubnetsEnabled(context.keyValueStore(), it) },
         )
 
         Row(
@@ -1610,7 +1612,7 @@ private fun TailscaleSettingsCard(
             if (!status.isActive) {
                 Button(
                     onClick = {
-                        TailscalePreferences.setEnabled(context, true)
+                        TailscalePreferences.setEnabled(context.keyValueStore(), true)
                         pendingBrowserSignIn = authKeyInput.isBlank()
                         lastAutoOpenedUrl = null
                         browserLaunchError = null
@@ -1622,7 +1624,7 @@ private fun TailscaleSettingsCard(
             } else {
                 OutlinedButton(
                     onClick = {
-                        TailscalePreferences.setEnabled(context, false)
+                        TailscalePreferences.setEnabled(context.keyValueStore(), false)
                         pendingBrowserSignIn = false
                         lastAutoOpenedUrl = null
                         browserLaunchError = null
@@ -1667,7 +1669,7 @@ private fun TailscaleSettingsCard(
                     value = hostnameInput,
                     onValueChange = {
                         hostnameInput = it
-                        TailscalePreferences.setHostname(context, it)
+                        TailscalePreferences.setHostname(context.keyValueStore(), it)
                     },
                     label = { Text("Device hostname") },
                     placeholder = { Text("shellsurge") },
@@ -1682,7 +1684,7 @@ private fun TailscaleSettingsCard(
                     value = controlUrlInput,
                     onValueChange = {
                         controlUrlInput = it
-                        TailscalePreferences.setControlUrl(context, it)
+                        TailscalePreferences.setControlUrl(context.keyValueStore(), it)
                     },
                     label = { Text("Custom Control URL (Headscale, optional)") },
                     placeholder = { Text("https://headscale.example.com") },

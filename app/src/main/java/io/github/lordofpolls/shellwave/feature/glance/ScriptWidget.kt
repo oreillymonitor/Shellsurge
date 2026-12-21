@@ -1,5 +1,9 @@
 package io.github.lordofpolls.shellwave.feature.glance
 
+import io.github.lordofpolls.shellwave.core.prefs.pinnedScriptIdsFlow
+
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.content.Context
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -37,7 +41,7 @@ class ScriptWidget : GlanceAppWidget() {
         val scriptDao =
             EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java).scriptDao()
         val pinnedScripts =
-            scriptDao.observeAll().combine(WidgetPreferences.pinnedScriptIdsFlow(context)) {
+            scriptDao.observeAll().combine(pinnedScriptIdsFlow(context)) {
                     scripts,
                     pinnedIds,
                 ->

@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.core.net
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.content.Context
 import android.net.ConnectivityManager
 import android.util.Log
@@ -394,7 +396,7 @@ constructor(
             }
 
             return@withContext runCatching {
-                TailscalePreferences.setEnabled(context, true)
+                TailscalePreferences.setEnabled(context.keyValueStore(), true)
                 _status.value = _status.value.copy(
                     state = "Starting",
                     lastError = null,
@@ -403,8 +405,8 @@ constructor(
                 )
                 TailscaleCrashDiagnostics.recordStage(context, "6:collect_and_update_network")
                 pushNetworkSnapshot(node)
-                val hostname = TailscalePreferences.getHostname(context)
-                val controlUrl = TailscalePreferences.getControlUrl(context)
+                val hostname = TailscalePreferences.getHostname(context.keyValueStore())
+                val controlUrl = TailscalePreferences.getControlUrl(context.keyValueStore())
                 TailscaleCrashDiagnostics.recordStage(context, "7:node_start")
                 node.start(stateDir().absolutePath, hostname, authKey.trim(), controlUrl)
                 activeNode = node
@@ -448,7 +450,7 @@ constructor(
             runCatching { activeNode?.logout() }
             activeNode = null
             runCatching { stateDir().deleteRecursively() }
-            TailscalePreferences.setEnabled(context, false)
+            TailscalePreferences.setEnabled(context.keyValueStore(), false)
             _peers.value = emptyList()
             _status.value = TailscaleStatus(state = "Stopped", libraryAvailable = _status.value.libraryAvailable)
         }
@@ -526,7 +528,7 @@ constructor(
         if (TailscalePreferences.looksLikeTailscaleHost(hostname) || matchesKnownPeer(hostname)) {
             return true
         }
-        return TailscalePreferences.isAutoRouteSubnetsEnabled(context) && matchesSubnetRoute(hostname)
+        return TailscalePreferences.isAutoRouteSubnetsEnabled(context.keyValueStore()) && matchesSubnetRoute(hostname)
     }
 
     open fun advertisedSubnets(): List<Pair<String, TailscalePeer>> {

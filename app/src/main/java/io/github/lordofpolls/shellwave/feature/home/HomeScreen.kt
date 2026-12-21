@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.home
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -172,10 +174,10 @@ fun HomeScreen(
     var sortBarOpen by rememberSaveable { mutableStateOf(false) }
     var groupBeingEdited by remember { mutableStateOf<GroupEntity?>(null) }
     var groupPendingDelete by remember { mutableStateOf<GroupEntity?>(null) }
-    val sort by rememberPrefState { HostListPreferences.sort(it) }
-    val autoCheckUpdates by rememberPrefState { UpdatePreferences.isAutoCheckEnabled(it) }
-    val cachedUpdate by rememberPrefState { UpdatePreferences.getCachedRelease(it) }
-    val dismissedUpdateVersion by rememberPrefState { UpdatePreferences.getDismissedVersion(it) }
+    val sort by rememberPrefState { HostListPreferences.sort(it.keyValueStore()) }
+    val autoCheckUpdates by rememberPrefState { UpdatePreferences.isAutoCheckEnabled(it.keyValueStore()) }
+    val cachedUpdate by rememberPrefState { UpdatePreferences.getCachedRelease(it.keyValueStore()) }
+    val dismissedUpdateVersion by rememberPrefState { UpdatePreferences.getDismissedVersion(it.keyValueStore()) }
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
@@ -184,14 +186,14 @@ fun HomeScreen(
 
     LaunchedEffect(autoCheckUpdates) {
         val now = System.currentTimeMillis()
-        if (!shouldAutoCheckForUpdates(autoCheckUpdates, UpdatePreferences.getLastCheckAtMs(context), now)) {
+        if (!shouldAutoCheckForUpdates(autoCheckUpdates, UpdatePreferences.getLastCheckAtMs(context.keyValueStore()), now)) {
             return@LaunchedEffect
         }
         val result = checkForUpdate(BuildConfig.VERSION_NAME)
-        UpdatePreferences.setLastCheckAtMs(context, System.currentTimeMillis())
+        UpdatePreferences.setLastCheckAtMs(context.keyValueStore(), System.currentTimeMillis())
         when (result) {
-            is UpdateCheckState.UpdateAvailable -> UpdatePreferences.saveCachedRelease(context, result.release)
-            is UpdateCheckState.UpToDate -> UpdatePreferences.clearCachedRelease(context)
+            is UpdateCheckState.UpdateAvailable -> UpdatePreferences.saveCachedRelease(context.keyValueStore(), result.release)
+            is UpdateCheckState.UpToDate -> UpdatePreferences.clearCachedRelease(context.keyValueStore())
             else -> {}
         }
     }
@@ -291,10 +293,10 @@ fun HomeScreen(
                                                 val shown = buildSections(hosts, groups, sort)
                                                 onSetGroupPositions(positionsFor(shown.mapNotNull { it.group?.id }))
                                                 shown.forEach { onSetHostPositions(positionsFor(it.hosts.map { h -> h.id })) }
-                                                HostListPreferences.setSort(context, mode)
+                                                HostListPreferences.setSort(context.keyValueStore(), mode)
                                             }
                                         } else {
-                                            HostListPreferences.setSort(context, mode)
+                                            HostListPreferences.setSort(context.keyValueStore(), mode)
                                         }
                                     },
                                 )
@@ -329,7 +331,7 @@ fun HomeScreen(
                         },
                         onNotes = { runCatching { uriHandler.openUri(bannerRelease.htmlUrl) } },
                         onDismiss = {
-                            UpdatePreferences.setDismissedVersion(context, bannerRelease.versionName)
+                            UpdatePreferences.setDismissedVersion(context.keyValueStore(), bannerRelease.versionName)
                         },
                     )
                 }
@@ -468,7 +470,7 @@ fun HomeScreen(
                     itemsIndexed(section.hosts, key = { _, host -> "host-${host.id}" }) { index, host ->
                         val session = liveSessions.firstOrNull { it.hostId == host.id }
                         val isWolTile = remember(host.id, wolTileChanges) {
-                            WidgetPreferences.wolTileHostId(context) == host.id
+                            WidgetPreferences.wolTileHostId(context.keyValueStore()) == host.id
                         }
                         HostCard(
                             displayName = host.label ?: host.hostname,
@@ -492,8 +494,7 @@ fun HomeScreen(
                             isWolTile = isWolTile,
                             onUseForWolTile = host.macAddress?.let {
                                 {
-                                    WidgetPreferences.setWolTileHostId(
-                                        context,
+                                    WidgetPreferences.setWolTileHostId(context.keyValueStore(),
                                         if (isWolTile) null else host.id
                                     )
                                     wolTileChanges++

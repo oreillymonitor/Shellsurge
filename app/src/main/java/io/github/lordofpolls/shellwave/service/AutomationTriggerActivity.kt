@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.service
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -52,7 +54,7 @@ class AutomationTriggerActivity : Activity() {
         if (intent == null || intent.action != ACTION_RUN_SCRIPT) {
             return "Unrecognised request. Use the action $ACTION_RUN_SCRIPT."
         }
-        AutomationPreferences.refusalFor(this, intent.getStringExtra(EXTRA_TOKEN))
+        AutomationPreferences.refusalFor(this.keyValueStore(), intent.getStringExtra(EXTRA_TOKEN))
             ?.let { return it }
         val scriptId = scriptIdFrom(intent)
             ?: return "No script id given. Add a \"$EXTRA_SCRIPT_ID\" extra with the script's id (shown when you edit it)."

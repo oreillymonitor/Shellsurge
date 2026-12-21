@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.session
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -117,7 +119,7 @@ internal fun InlinePromptComposer(
     var uploadingKind by remember { mutableStateOf<ComposerUploadKind?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
-    val activeAgent by rememberPrefState { AgentCliPreferences.getSelectedAgent(it) }
+    val activeAgent by rememberPrefState { AgentCliPreferences.getSelectedAgent(it.keyValueStore()) }
 
     LaunchedEffect(Unit) {
         NanoClientManager.warmupIfEnabled(context)

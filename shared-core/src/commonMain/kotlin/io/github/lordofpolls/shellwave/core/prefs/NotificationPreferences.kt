@@ -1,7 +1,8 @@
 package io.github.lordofpolls.shellwave.core.prefs
 
-import android.content.Context
-import androidx.core.content.edit
+import io.github.lordofpolls.shellwave.platform.KeyValueStore
+import io.github.lordofpolls.shellwave.platform.edit
+
 
 enum class OutputIdleDelay(val seconds: Int, val label: String) {
     FAST_3S(3, "3s"),
@@ -27,45 +28,45 @@ private const val KEY_NOTIFICATION_FILTER = "notify_output_filter"
  * SSH reader threads and Compose settings stay in lockstep via [sharedPrefs] and [rememberPrefState].
  */
 object NotificationPreferences {
-    fun isCommandNotifyEnabled(context: Context): Boolean =
-        sharedPrefs(context).getBoolean(KEY_COMMAND_NOTIFY_ENABLED, true)
+    fun isCommandNotifyEnabled(store: KeyValueStore): Boolean =
+        store.getBoolean(KEY_COMMAND_NOTIFY_ENABLED, true)
 
-    fun setCommandNotifyEnabled(context: Context, enabled: Boolean) {
-        sharedPrefs(context).edit { putBoolean(KEY_COMMAND_NOTIFY_ENABLED, enabled) }
+    fun setCommandNotifyEnabled(store: KeyValueStore, enabled: Boolean) {
+        store.edit { putBoolean(KEY_COMMAND_NOTIFY_ENABLED, enabled) }
     }
 
-    fun getIdleDelay(context: Context): OutputIdleDelay {
-        val stored = sharedPrefs(context).getString(KEY_OUTPUT_IDLE_DELAY, null)
+    fun getIdleDelay(store: KeyValueStore): OutputIdleDelay {
+        val stored = store.getString(KEY_OUTPUT_IDLE_DELAY, null)
         return stored?.let { runCatching { OutputIdleDelay.valueOf(it) }.getOrNull() }
             ?: OutputIdleDelay.NORMAL_5S
     }
 
-    fun setIdleDelay(context: Context, delay: OutputIdleDelay) {
-        sharedPrefs(context).edit { putString(KEY_OUTPUT_IDLE_DELAY, delay.name) }
+    fun setIdleDelay(store: KeyValueStore, delay: OutputIdleDelay) {
+        store.edit { putString(KEY_OUTPUT_IDLE_DELAY, delay.name) }
     }
 
-    fun isNotifyOnActiveTab(context: Context): Boolean =
-        sharedPrefs(context).getBoolean(KEY_NOTIFY_ACTIVE_TAB, false)
+    fun isNotifyOnActiveTab(store: KeyValueStore): Boolean =
+        store.getBoolean(KEY_NOTIFY_ACTIVE_TAB, false)
 
-    fun setNotifyOnActiveTab(context: Context, enabled: Boolean) {
-        sharedPrefs(context).edit { putBoolean(KEY_NOTIFY_ACTIVE_TAB, enabled) }
+    fun setNotifyOnActiveTab(store: KeyValueStore, enabled: Boolean) {
+        store.edit { putBoolean(KEY_NOTIFY_ACTIVE_TAB, enabled) }
     }
 
-    fun isAutoDigestOnReturn(context: Context): Boolean =
-        sharedPrefs(context).getBoolean(KEY_AUTO_DIGEST_ON_RETURN, true)
+    fun isAutoDigestOnReturn(store: KeyValueStore): Boolean =
+        store.getBoolean(KEY_AUTO_DIGEST_ON_RETURN, true)
 
-    fun setAutoDigestOnReturn(context: Context, enabled: Boolean) {
-        sharedPrefs(context).edit { putBoolean(KEY_AUTO_DIGEST_ON_RETURN, enabled) }
+    fun setAutoDigestOnReturn(store: KeyValueStore, enabled: Boolean) {
+        store.edit { putBoolean(KEY_AUTO_DIGEST_ON_RETURN, enabled) }
     }
 
-    fun getNotificationFilter(context: Context): NotificationFilter {
-        val stored = sharedPrefs(context).getString(KEY_NOTIFICATION_FILTER, null)
+    fun getNotificationFilter(store: KeyValueStore): NotificationFilter {
+        val stored = store.getString(KEY_NOTIFICATION_FILTER, null)
         return stored?.let { runCatching { NotificationFilter.valueOf(it) }.getOrNull() }
             ?: NotificationFilter.ALL
     }
 
-    fun setNotificationFilter(context: Context, filter: NotificationFilter) {
-        sharedPrefs(context).edit { putString(KEY_NOTIFICATION_FILTER, filter.name) }
+    fun setNotificationFilter(store: KeyValueStore, filter: NotificationFilter) {
+        store.edit { putString(KEY_NOTIFICATION_FILTER, filter.name) }
     }
 
     fun shouldNotifyForOutcome(

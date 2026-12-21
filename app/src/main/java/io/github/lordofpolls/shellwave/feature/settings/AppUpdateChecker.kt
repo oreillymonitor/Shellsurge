@@ -17,16 +17,6 @@ private const val GITHUB_API_VERSION = "2022-11-28"
 private const val HTTP_TIMEOUT_MS = 8_000
 internal const val AUTO_UPDATE_CHECK_INTERVAL_MS: Long = 12L * 60L * 60L * 1000L
 
-/** Parsed metadata for the latest GitHub Release of this repository. */
-data class AppReleaseInfo(
-    val tagName: String,
-    val versionName: String,
-    val releaseName: String,
-    val htmlUrl: String,
-    val apkDownloadUrl: String?,
-    val notesPreview: String?,
-)
-
 /** UI state for checking GitHub Releases from Settings. */
 sealed interface UpdateCheckState {
     data object Idle : UpdateCheckState

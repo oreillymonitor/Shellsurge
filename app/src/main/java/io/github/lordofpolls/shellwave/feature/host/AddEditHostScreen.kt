@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.host
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.content.ClipData
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.BackHandler
@@ -253,13 +255,13 @@ fun AddEditHostScreen(
     var requireBiometric by rememberFormState(existingId) { false }
     var resilientSession by rememberFormState(existingId) { existing?.resilientSession ?: false }
     val initialStartup = remember(existingId) {
-        if (existingId != null) HostStartupPreferences.get(activity, existingId) else HostStartupConfig()
+        if (existingId != null) HostStartupPreferences.get(activity.keyValueStore(), existingId) else HostStartupConfig()
     }
     var startupDirectory by rememberFormState(existingId) { initialStartup.startupDirectory.orEmpty() }
     var autoLaunchPreset by rememberFormState(existingId) { initialStartup.autoLaunchPreset }
     var customAutoLaunchCommand by rememberFormState(existingId) { initialStartup.customCommand.orEmpty() }
     val initialTailscale = remember(existingId) {
-        if (existingId != null) TailscalePreferences.getHostConfig(activity, existingId) else HostTailscaleConfig()
+        if (existingId != null) TailscalePreferences.getHostConfig(activity.keyValueStore(), existingId) else HostTailscaleConfig()
     }
     var useTailscale by rememberFormState(existingId) { initialTailscale.useTailscale }
     var useTailscaleSsh by rememberFormState(existingId) { initialTailscale.useTailscaleSsh }
@@ -716,8 +718,7 @@ fun AddEditHostScreen(
                     )
                     existing.id
                 }
-                HostStartupPreferences.save(
-                    activity,
+                HostStartupPreferences.save(activity.keyValueStore(),
                     savedHostId,
                     HostStartupConfig(
                         startupDirectory = startupDirectory.trim().ifBlank { null },
@@ -725,8 +726,7 @@ fun AddEditHostScreen(
                         customCommand = customAutoLaunchCommand.trim().ifBlank { null },
                     ),
                 )
-                TailscalePreferences.saveHostConfig(
-                    activity,
+                TailscalePreferences.saveHostConfig(activity.keyValueStore(),
                     savedHostId,
                     HostTailscaleConfig(
                         useTailscale = useTailscale,

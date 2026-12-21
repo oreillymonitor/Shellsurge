@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.settings
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -69,11 +71,11 @@ fun TerminalSettingsScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val bellMode by rememberPrefState { BellPreferences.get(it) }
-    val fullWidthTerminal by rememberPrefState { SessionLayoutPreferences.getFullWidthTerminal(it) }
-    val keyboardEnhancedInput by rememberPrefState { TerminalInputPreferences.getKeyboardEnhancedInput(it) }
-    val hideKeyBarWithKeyboard by rememberPrefState { SessionLayoutPreferences.getHideKeyBarWithKeyboard(it) }
-    val defaultKeyBarDeck by rememberPrefState { SessionLayoutPreferences.getDefaultKeyBarDeck(it) }
+    val bellMode by rememberPrefState { BellPreferences.get(it.keyValueStore()) }
+    val fullWidthTerminal by rememberPrefState { SessionLayoutPreferences.getFullWidthTerminal(it.keyValueStore()) }
+    val keyboardEnhancedInput by rememberPrefState { TerminalInputPreferences.getKeyboardEnhancedInput(it.keyValueStore()) }
+    val hideKeyBarWithKeyboard by rememberPrefState { SessionLayoutPreferences.getHideKeyBarWithKeyboard(it.keyValueStore()) }
+    val defaultKeyBarDeck by rememberPrefState { SessionLayoutPreferences.getDefaultKeyBarDeck(it.keyValueStore()) }
     var selectedTab by rememberSaveable { mutableStateOf(TerminalSettingsTab.BEHAVIOR_INPUT) }
 
     var profile by remember { mutableStateOf(DEFAULT_TERMINAL_PROFILE) }
@@ -161,7 +163,7 @@ fun TerminalSettingsScreen(
                             options = DefaultKeyBarDeck.entries,
                             selected = defaultKeyBarDeck,
                             labelOf = { it.label },
-                            onSelect = { SessionLayoutPreferences.setDefaultKeyBarDeck(context, it) },
+                            onSelect = { SessionLayoutPreferences.setDefaultKeyBarDeck(context.keyValueStore(), it) },
                         )
 
                         SettingsCardDivider()
@@ -180,7 +182,7 @@ fun TerminalSettingsScreen(
                             title = "Hide with a physical keyboard",
                             description = "Hide the key bar while a hardware keyboard is attached.",
                             checked = hideKeyBarWithKeyboard,
-                            onCheckedChange = { SessionLayoutPreferences.setHideKeyBarWithKeyboard(context, it) },
+                            onCheckedChange = { SessionLayoutPreferences.setHideKeyBarWithKeyboard(context.keyValueStore(), it) },
                         )
                     }
 
@@ -189,7 +191,7 @@ fun TerminalSettingsScreen(
                             title = "Keyboard suggestions & voice typing",
                             description = "Allow native keyboard autocorrect, predictive text, swipe typing, and speech-to-text voice dictation in the terminal. When disabled, the keyboard operates in password mode.",
                             checked = keyboardEnhancedInput,
-                            onCheckedChange = { TerminalInputPreferences.setKeyboardEnhancedInput(context, it) },
+                            onCheckedChange = { TerminalInputPreferences.setKeyboardEnhancedInput(context.keyValueStore(), it) },
                         )
                     }
 
@@ -199,7 +201,7 @@ fun TerminalSettingsScreen(
                             options = BellMode.entries,
                             selected = bellMode,
                             labelOf = BellPreferences::modeName,
-                            onSelect = { BellPreferences.set(context, it) },
+                            onSelect = { BellPreferences.set(context.keyValueStore(), it) },
                         )
 
                         SettingsCardDivider()
@@ -208,7 +210,7 @@ fun TerminalSettingsScreen(
                             title = "Full-width terminal",
                             description = "On a wide or unfolded screen, give the terminal the whole window instead of splitting it with the session list.",
                             checked = fullWidthTerminal,
-                            onCheckedChange = { SessionLayoutPreferences.setFullWidthTerminal(context, it) },
+                            onCheckedChange = { SessionLayoutPreferences.setFullWidthTerminal(context.keyValueStore(), it) },
                         )
                     }
                 }

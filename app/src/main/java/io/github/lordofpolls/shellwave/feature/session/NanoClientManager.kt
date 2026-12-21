@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.session
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import android.content.Context
 import android.util.Log
 import com.google.mlkit.genai.common.DownloadStatus
@@ -126,8 +128,8 @@ internal object NanoClientManager {
     private fun readKey(context: Context?): NanoConfigKey =
         if (context != null) {
             NanoConfigKey(
-                tier = NanoModelPreferences.getModelTier(context),
-                channel = NanoModelPreferences.getReleaseChannel(context),
+                tier = NanoModelPreferences.getModelTier(context.keyValueStore()),
+                channel = NanoModelPreferences.getReleaseChannel(context.keyValueStore()),
             )
         } else {
             NanoConfigKey(NanoModelTier.FULL, NanoReleaseChannel.STABLE)
@@ -222,7 +224,7 @@ internal object NanoClientManager {
 
     suspend fun warmupIfEnabled(context: Context, force: Boolean = false): Result<Unit> =
         withContext(Dispatchers.IO) {
-            if (!force && !NanoModelPreferences.isWarmupEnabled(context)) {
+            if (!force && !NanoModelPreferences.isWarmupEnabled(context.keyValueStore())) {
                 return@withContext Result.success(Unit)
             }
             val key = readKey(context)
@@ -330,7 +332,7 @@ internal object NanoClientManager {
 
             val thinkingWanted = allowThinking &&
                 diag.supportsThinkingMode &&
-                (context?.let { NanoModelPreferences.isThinkingModeEnabled(it) } ?: false)
+                (context?.let { NanoModelPreferences.isThinkingModeEnabled(it.keyValueStore()) } ?: false)
 
             val maxInputTokens = computeMaxInputTokens(diag.tokenLimit, maxOutputTokens, DEFAULT_TOKEN_LIMIT)
             val initialCharBudget = computeMaxInputCharBudget(diag.tokenLimit, maxOutputTokens, DEFAULT_TOKEN_LIMIT)

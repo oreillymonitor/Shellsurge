@@ -6,7 +6,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.security.SecureRandom
 
 /**
  * The app-wide automation gate. An exported action means any installed app can open an SSH
@@ -138,15 +137,12 @@ class AutomationPreferencesTest {
             first.all { it.isLetterOrDigit() || it == '-' || it == '_' })
     }
 
-    /** [SecureRandom] is the contract, so the generator has to consume it, beyond merely accepting it. */
+    /** The injected bytes are the entropy source, so the generator has to consume them. */
     @Test
-    fun `the generator draws from the random source it is given`() {
-        val fixed =
-            object : SecureRandom() {
-                override fun nextBytes(bytes: ByteArray) = bytes.fill(7)
-            }
+    fun `the generator encodes the bytes it is given`() {
+        val fixed = ByteArray(24) { 7 }
 
-        assertEquals(newAutomationToken(fixed), newAutomationToken(fixed))
+        assertEquals(newAutomationToken(fixed), newAutomationToken(fixed.copyOf()))
         assertNotEquals(newAutomationToken(fixed), newAutomationToken())
     }
 }

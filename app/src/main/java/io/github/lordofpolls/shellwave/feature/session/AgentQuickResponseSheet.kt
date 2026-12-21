@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.session
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -86,11 +88,11 @@ internal fun AgentQuickResponseSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var autoDismiss by remember { mutableStateOf(true) }
-    val enabledAgents by rememberPrefState { AgentCliPreferences.getEnabledAgents(it) }
-    val activeAgent by rememberPrefState { AgentCliPreferences.getSelectedAgent(it) }
+    val enabledAgents by rememberPrefState { AgentCliPreferences.getEnabledAgents(it.keyValueStore()) }
+    val activeAgent by rememberPrefState { AgentCliPreferences.getSelectedAgent(it.keyValueStore()) }
 
     fun selectAgent(agent: AgentCli) {
-        AgentCliPreferences.setSelectedAgent(context, agent)
+        AgentCliPreferences.setSelectedAgent(context.keyValueStore(), agent)
     }
 
     fun execute(action: () -> Unit) {

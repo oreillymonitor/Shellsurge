@@ -22,6 +22,19 @@ interface KeyValueStore {
     fun getLong(key: String, default: Long): Long
     fun putLong(key: String, value: Long)
 
+    fun getStringSet(key: String, default: Set<String>): Set<String>
+    fun putStringSet(key: String, value: Set<String>)
+
     fun remove(key: String)
     fun clear()
+}
+
+/**
+ * Transitional editor-style DSL mirroring the old SharedPreferences `edit {}` blocks
+ * from the Android prefs classes (T011). Each call applies immediately through the
+ * store; there is no batching transaction. Remove once prefs call sites are fully
+ * expressed as direct store mutations.
+ */
+inline fun KeyValueStore.edit(block: KeyValueStore.() -> Unit) {
+    block()
 }

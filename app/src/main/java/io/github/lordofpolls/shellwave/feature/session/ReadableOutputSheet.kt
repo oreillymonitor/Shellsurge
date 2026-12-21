@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.session
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -124,7 +126,7 @@ internal fun ReadableOutputSheet(
     var copiedAll by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var fontSizeSp by remember { mutableIntStateOf(SessionLayoutPreferences.getReadableFontSizeSp(context)) }
+    var fontSizeSp by remember { mutableIntStateOf(SessionLayoutPreferences.getReadableFontSizeSp(context.keyValueStore())) }
     val listState = rememberLazyListState()
     val rawHorizontalScrollState = rememberScrollState()
     val blockSheetDragConnection = remember {
@@ -202,7 +204,7 @@ internal fun ReadableOutputSheet(
         val next = (fontSizeSp + delta).coerceIn(READABLE_FONT_SIZE_RANGE)
         if (next != fontSizeSp) {
             fontSizeSp = next
-            SessionLayoutPreferences.setReadableFontSizeSp(context, next)
+            SessionLayoutPreferences.setReadableFontSizeSp(context.keyValueStore(), next)
         }
     }
 

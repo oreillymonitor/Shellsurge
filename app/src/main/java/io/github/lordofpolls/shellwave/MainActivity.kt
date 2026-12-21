@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave
 
+import io.github.lordofpolls.shellwave.platform.keyValueStore
+
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import android.Manifest
@@ -378,11 +380,11 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (SecurityPreferences.isHideInRecentsEnabled(this)) {
+        if (SecurityPreferences.isHideInRecentsEnabled(this.keyValueStore())) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         if (savedInstanceState == null &&
-            SecurityPreferences.isAppLockEnabled(this) &&
+            SecurityPreferences.isAppLockEnabled(this.keyValueStore()) &&
             biometricGate.canAuthenticateAppLock(this)
         ) {
             appLocked.value = true
@@ -433,11 +435,11 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             // Disk stays the source of truth; rememberPrefState re-reads on any change.
-            val colourTheme by rememberPrefState { AppearancePreferences.getColourTheme(it) }
-            val themeMode by rememberPrefState { AppearancePreferences.getThemeMode(it) }
-            val exactSchemeColours by rememberPrefState { AppearancePreferences.getExactSchemeColours(it) }
-            val hideInRecents by rememberPrefState { SecurityPreferences.isHideInRecentsEnabled(it) }
-            val appLockEnabled by rememberPrefState { SecurityPreferences.isAppLockEnabled(it) }
+            val colourTheme by rememberPrefState { AppearancePreferences.getColourTheme(it.keyValueStore()) }
+            val themeMode by rememberPrefState { AppearancePreferences.getThemeMode(it.keyValueStore()) }
+            val exactSchemeColours by rememberPrefState { AppearancePreferences.getExactSchemeColours(it.keyValueStore()) }
+            val hideInRecents by rememberPrefState { SecurityPreferences.isHideInRecentsEnabled(it.keyValueStore()) }
+            val appLockEnabled by rememberPrefState { SecurityPreferences.isAppLockEnabled(it.keyValueStore()) }
 
             LaunchedEffect(appLockEnabled) {
                 if (!appLockEnabled) {
@@ -451,14 +453,14 @@ class MainActivity : FragmentActivity() {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
                         Lifecycle.Event.ON_STOP -> {
-                            if (!appLocked.value && SecurityPreferences.isAppLockEnabled(this@MainActivity)) {
+                            if (!appLocked.value && SecurityPreferences.isAppLockEnabled(this@MainActivity.keyValueStore())) {
                                 backgroundedAtElapsedMs = SystemClock.elapsedRealtime()
                             }
                         }
                         Lifecycle.Event.ON_START -> {
-                            val timeoutMs = SecurityPreferences.getAppLockTimeout(this@MainActivity).durationMs
+                            val timeoutMs = SecurityPreferences.getAppLockTimeout(this@MainActivity.keyValueStore()).durationMs
                             val lockNow = shouldLockApp(
-                                enabled = SecurityPreferences.isAppLockEnabled(this@MainActivity),
+                                enabled = SecurityPreferences.isAppLockEnabled(this@MainActivity.keyValueStore()),
                                 backgroundedAtMs = backgroundedAtElapsedMs,
                                 nowMs = SystemClock.elapsedRealtime(),
                                 timeoutMs = timeoutMs,
@@ -478,13 +480,13 @@ class MainActivity : FragmentActivity() {
             // These three exist only to render the Settings controls and gate the indicator: each
             // setter writes the pref and calls start(), and the probe re-reads all of them on
             // restart.
-            val reachabilityEnabled by rememberPrefState { ReachabilityPreferences.isEnabled(it) }
-            val reachabilityInterval by rememberPrefState { ReachabilityPreferences.interval(it) }
-            val reachabilityMetered by rememberPrefState { ReachabilityPreferences.allowsMetered(it) }
+            val reachabilityEnabled by rememberPrefState { ReachabilityPreferences.isEnabled(it.keyValueStore()) }
+            val reachabilityInterval by rememberPrefState { ReachabilityPreferences.interval(it.keyValueStore()) }
+            val reachabilityMetered by rememberPrefState { ReachabilityPreferences.allowsMetered(it.keyValueStore()) }
             val reachability by reachabilityProbe.states.collectAsState()
 
-            val automationEnabled by rememberPrefState { AutomationPreferences.isEnabled(it) }
-            val automationToken by rememberPrefState { AutomationPreferences.token(it) }
+            val automationEnabled by rememberPrefState { AutomationPreferences.isEnabled(it.keyValueStore()) }
+            val automationToken by rememberPrefState { AutomationPreferences.token(it.keyValueStore()) }
 
             val supporterState by supporterBilling.state.collectAsState()
             val tailscaleStatus by tailscaleManager.status.collectAsState()
@@ -567,7 +569,7 @@ class MainActivity : FragmentActivity() {
                 var pendingQuickConnect by remember { mutableStateOf<QuickConnectTarget?>(null) }
                 var showSupportPrompt by remember { mutableStateOf(false) }
                 LaunchedEffect(supporterState) {
-                    if (supporterState is SupporterState.Purchasable && SupportPreferences.shouldPrompt(this@MainActivity)) {
+                    if (supporterState is SupporterState.Purchasable && SupportPreferences.shouldPrompt(this@MainActivity.keyValueStore())) {
                         showSupportPrompt = true
                     }
                 }
@@ -1089,8 +1091,8 @@ class MainActivity : FragmentActivity() {
                                                     if (blocked != null) {
                                                         scriptRunController.reportError(blocked, title = "Couldn't delete host")
                                                     } else {
-                                                        HostStartupPreferences.clear(this@MainActivity, host.id)
-                                                        TailscalePreferences.clearHostConfig(this@MainActivity, host.id)
+                                                        HostStartupPreferences.clear(this@MainActivity.keyValueStore(), host.id)
+                                                        TailscalePreferences.clearHostConfig(this@MainActivity.keyValueStore(), host.id)
                                                     }
                                                 }
                                             },
@@ -1103,8 +1105,8 @@ class MainActivity : FragmentActivity() {
                                                         colorSchemeDao,
                                                         portForwardDao,
                                                     )
-                                                    HostStartupPreferences.copy(this@MainActivity, host.id, newHostId)
-                                                    TailscalePreferences.copyHostConfig(this@MainActivity, host.id, newHostId)
+                                                    HostStartupPreferences.copy(this@MainActivity.keyValueStore(), host.id, newHostId)
+                                                    TailscalePreferences.copyHostConfig(this@MainActivity.keyValueStore(), host.id, newHostId)
                                                 }
                                             },
                                             onWakeHost = { host ->
@@ -1306,22 +1308,19 @@ class MainActivity : FragmentActivity() {
                                         SettingsScreen(
                                             colourTheme = colourTheme,
                                             onColourThemeChange = {
-                                                AppearancePreferences.setColourTheme(
-                                                    this@MainActivity,
+                                                AppearancePreferences.setColourTheme(this@MainActivity.keyValueStore(),
                                                     it
                                                 )
                                             },
                                             themeMode = themeMode,
                                             onThemeModeChange = {
-                                                AppearancePreferences.setThemeMode(
-                                                    this@MainActivity,
+                                                AppearancePreferences.setThemeMode(this@MainActivity.keyValueStore(),
                                                     it
                                                 )
                                             },
                                             exactSchemeColours = exactSchemeColours,
                                             onExactSchemeColoursChange = {
-                                                AppearancePreferences.setExactSchemeColours(
-                                                    this@MainActivity,
+                                                AppearancePreferences.setExactSchemeColours(this@MainActivity.keyValueStore(),
                                                     it
                                                 )
                                             },
@@ -1329,35 +1328,32 @@ class MainActivity : FragmentActivity() {
                                             // re-reads all three.
                                             reachabilityEnabled = reachabilityEnabled,
                                             onReachabilityEnabledChange = {
-                                                ReachabilityPreferences.setEnabled(
-                                                    this@MainActivity,
+                                                ReachabilityPreferences.setEnabled(this@MainActivity.keyValueStore(),
                                                     it
                                                 )
                                                 reachabilityProbe.start()
                                             },
                                             reachabilityInterval = reachabilityInterval,
                                             onReachabilityIntervalChange = {
-                                                ReachabilityPreferences.setInterval(
-                                                    this@MainActivity,
+                                                ReachabilityPreferences.setInterval(this@MainActivity.keyValueStore(),
                                                     it
                                                 )
                                                 reachabilityProbe.start()
                                             },
                                             reachabilityMetered = reachabilityMetered,
                                             onReachabilityMeteredChange = {
-                                                ReachabilityPreferences.setAllowsMetered(
-                                                    this@MainActivity,
+                                                ReachabilityPreferences.setAllowsMetered(this@MainActivity.keyValueStore(),
                                                     it
                                                 )
                                                 reachabilityProbe.start()
                                             },
                                             automationEnabled = automationEnabled,
                                             onAutomationEnabledChange = {
-                                                AutomationPreferences.setEnabled(this@MainActivity, it)
+                                                AutomationPreferences.setEnabled(this@MainActivity.keyValueStore(), it)
                                             },
                                             automationToken = automationToken,
                                             onRegenerateAutomationToken = {
-                                                AutomationPreferences.regenerateToken(this@MainActivity)
+                                                AutomationPreferences.regenerateToken(this@MainActivity.keyValueStore())
                                             },
                                             onOpenTerminalSettings = { push("terminalSettings") },
                                             onOpenKnownHosts = { push("knownHosts") },
@@ -1529,12 +1525,12 @@ class MainActivity : FragmentActivity() {
                                 tiers = supportTiers,
                                 onBecomeSupporter = { purchaseOptionId ->
                                     showSupportPrompt = false
-                                    SupportPreferences.markPromptSettled(this@MainActivity)
+                                    SupportPreferences.markPromptSettled(this@MainActivity.keyValueStore())
                                     supporterBilling.launchPurchase(this@MainActivity, purchaseOptionId)
                                 },
                                 onDismiss = {
                                     showSupportPrompt = false
-                                    SupportPreferences.markPromptSettled(this@MainActivity)
+                                    SupportPreferences.markPromptSettled(this@MainActivity.keyValueStore())
                                 },
                             )
                         }
@@ -1614,8 +1610,7 @@ class MainActivity : FragmentActivity() {
                                                 createdAt = System.currentTimeMillis(),
                                             ),
                                         )
-                                        TailscalePreferences.saveHostConfig(
-                                            this@MainActivity,
+                                        TailscalePreferences.saveHostConfig(this@MainActivity.keyValueStore(),
                                             savedId,
                                             HostTailscaleConfig(useTailscale = true, useTailscaleSsh = useTsSsh),
                                         )

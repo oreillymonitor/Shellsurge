@@ -29,3 +29,9 @@ dependencyResolutionManagement {
 rootProject.name = "Shellwave"
 include(":app")
 include(":terminal-core")
+// Linux desktop port (specs/001-linux-desktop-client): :app must never depend on
+// :terminal-core-jvm-shim or :desktop, so F-Droid/Android builds stay unaffected.
+include(":terminal-core-jvm-shim")
+include(":shared-core")
+include(":shared-ui")
+include(":desktop")

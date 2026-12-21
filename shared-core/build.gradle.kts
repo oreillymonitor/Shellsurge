@@ -1,0 +1,52 @@
+@file:OptIn(org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class)
+
+plugins {
+    alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.android.kotlin.multiplatform.library)
+    alias(libs.plugins.ksp)
+}
+
+// KMP shared domain core (specs/001-linux-desktop-client, T004): sshj engine, Room v12
+// schema/DAOs/migrations, pure terminal parsers, and platform abstractions. Android
+// (:app) consumes the androidTarget; Linux Desktop consumes the jvm("desktop") target.
+kotlin {
+    android {
+        namespace = "io.github.lordofpolls.shellwave.shared.core"
+        compileSdk = 37
+        minSdk = 31
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
+        withHostTest {}
+    }
+    jvm("desktop")
+
+    sourceSets {
+        commonMain {
+            dependencies {
+                implementation(libs.androidx.room.runtime)
+                implementation(libs.androidx.sqlite.bundled)
+                implementation(libs.bouncycastle.bcprov)
+                implementation(libs.sshj)
+                implementation(libs.slf4j.api)
+                implementation(libs.kotlinx.serialization.json)
+            }
+        }
+        getByName("desktopMain") {
+            dependencies {
+                implementation(libs.kotlinx.coroutines.swing)
+                implementation(libs.androidx.sqlite.bundled)
+            }
+        }
+        commonTest {
+            dependencies {
+                implementation(libs.junit)
+            }
+        }
+    }
+}
+
+dependencies {
+    add("kspAndroid", libs.androidx.room.compiler)
+    add("kspDesktop", libs.androidx.room.compiler)
+}

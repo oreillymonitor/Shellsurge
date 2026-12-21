@@ -1,0 +1,238 @@
+---
+
+description: "Dependency-ordered implementation tasks for ShellSurge Linux Desktop Client"
+---
+
+# Tasks: ShellSurge Linux Desktop Client
+
+**Input**: Design documents from `/specs/001-linux-desktop-client/`
+
+**Prerequisites**: [plan.md](file:///home/morningbus/Documents/Projects/shellwave-fork/specs/001-linux-desktop-client/plan.md), [spec.md](file:///home/morningbus/Documents/Projects/shellwave-fork/specs/001-linux-desktop-client/spec.md), [research.md](file:///home/morningbus/Documents/Projects/shellwave-fork/specs/001-linux-desktop-client/research.md), [data-model.md](file:///home/morningbus/Documents/Projects/shellwave-fork/specs/001-linux-desktop-client/data-model.md), [quickstart.md](file:///home/morningbus/Documents/Projects/shellwave-fork/specs/001-linux-desktop-client/quickstart.md), and `contracts/`
+
+**Tests**: Included where specified by Constitution Quality Gates and `quickstart.md` (JVM Room migrations, `terminal-core` / pure parsers, `DrawScope` renderer, `tsbridge` Go tests, vault/AI security checks).
+
+**Organization**: Tasks are grouped by user story (`US1`–`US5`) to enable independent implementation and testing of each story.
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: Can run in parallel (different files, no dependencies on incomplete tasks)
+- **[Story]**: User story label (`US1`–`US5`) for user story phases only
+- Every task includes exact repository file paths
+
+---
+
+## Phase 1: Setup (Shared KMP & Module Scaffolding)
+
+**Purpose**: Initialize multi-module KMP Gradle layout without disturbing Android/F-Droid builds or `terminal-core/`
+
+- [x] T001 Add KMP (`2.4.21`), AGP KMP (`9.4.1`), Compose Multiplatform (`1.12.2` explicit coordinates: `material3 1.9.0`, `material-icons-extended 1.7.3`, `adaptive 1.3.0`), Room JVM (`2.8.5`), `sqlite-bundled` (`2.7.1`), and `kotlinx-coroutines-swing` (`1.11.0`) entries to `gradle/libs.versions.toml`
+- [x] T002 Register `:terminal-core-jvm-shim`, `:shared-core`, `:shared-ui`, and `:desktop` in `settings.gradle.kts` while keeping `foojay-resolver` absent
+- [x] T003 [P] Create JVM shim Gradle build configuration in `terminal-core-jvm-shim/build.gradle.kts` compiling `terminal-core/src/main/java` against JVM shims without modifying `terminal-core/`
+- [x] T004 [P] Create `:shared-core` KMP Gradle build configuration (`androidTarget` + `jvm("desktop")`) with Room KSP and `sqlite-bundled` in `shared-core/build.gradle.kts`
+- [x] T005 [P] Create `:shared-ui` Compose Multiplatform Gradle build configuration (`androidTarget` + `jvm("desktop")`) in `shared-ui/build.gradle.kts`
+- [x] T006 [P] Create `:desktop` Compose Desktop Gradle build configuration (`createDistributable`, `jlink` Java 25 runtime) in `desktop/build.gradle.kts`
+
+---
+
+## Phase 2: Foundational (Blocking Prerequisites)
+
+**Purpose**: Core infrastructure that MUST be complete before ANY user story can begin
+
+**⚠️ CRITICAL**: No user story work can begin until this phase is complete and Android CI checks stay green
+
+- [x] T007 Implement `android.view.KeyEvent`, `android.graphics.Color`, `android.util.Base64`, and `android.util.Log` JVM shims in `terminal-core-jvm-shim/src/main/java/android/`
+- [ ] T008 Migrate Room `v12` entities (`CredentialEntity.type`, `CredentialEntity.keystoreAlias`, `CredentialEntity.confirmEachSignature`, `HostEntity.proxyJumpHostId`, `HostEntity.agentKeyIdsJson`, `GroupEntity`, `PortForwardEntity.type`, `PortForwardEntity.bindAddress`, `PortForwardEntity.targetHost`, `PortForwardEntity.targetPort`, `ScriptEntity.paramsJson`, `ScriptEntity.allowAutomation`, `ScriptRunEntity.stdout`, `ScriptRunEntity.stderr`, `TerminalProfileEntity.cursorStyle`, `ColorSchemeEntity.isBuiltIn`, `ColorSchemeEntity.ansiColorsCsv`, `KeyBarLayoutEntity.rows` per `specs/001-linux-desktop-client/data-model.md`), DAOs, `Migrations.kt`, and `ShellwaveDatabase.kt` into `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/core/db/`
+- [ ] T009 [P] Add desktop Room `sqlite-bundled` database builder pointing to `$XDG_DATA_HOME/shellsurge/shellsurge.db` in `shared-core/src/desktopMain/kotlin/io/github/lordofpolls/shellwave/core/db/DesktopDatabaseFactory.kt` and JVM migration parity test in `shared-core/src/desktopTest/kotlin/io/github/lordofpolls/shellwave/core/db/RoomMigrationParityTest.kt`
+- [ ] T010 [P] Define `KeyValueStore` contract (`contracts/platform-interfaces.md`) in `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/platform/KeyValueStore.kt` with Android `SharedPreferences` adapter in `shared-core/src/androidMain/kotlin/io/github/lordofpolls/shellwave/platform/AndroidKeyValueStore.kt` and atomic `$XDG_CONFIG_HOME/shellsurge/prefs.json` implementation in `shared-core/src/desktopMain/kotlin/io/github/lordofpolls/shellwave/platform/DesktopKeyValueStore.kt`
+- [ ] T011 Refactor the 17 preference classes in `app/src/main/java/io/github/lordofpolls/shellwave/core/prefs/` to use `KeyValueStore` and move them into `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/core/prefs/`
+- [ ] T012 Replace Dagger/Hilt across the 23 annotated files in `app/src/main/java/` with manual compile-time `AppContainer` in `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/di/AppContainer.kt` and Android wiring in `app/src/main/java/io/github/lordofpolls/shellwave/ShellwaveApplication.kt`
+- [ ] T013 [P] Move shared vector drawables, fonts, `gogh_themes.json`, `textmate/`, `NOTICE`, and `license_gplv3.txt` into `shared-ui/src/commonMain/composeResources/` and update `copyNoticeToRes` in `app/build.gradle.kts` and `tools/update-gogh-themes.py`
+- [ ] T014 [P] Replace `Blend.harmonize` (`google-material`) in `SchemeHarmonizer.kt` with pure-Kotlin HCT/CAM16 hue shifting and move `ui/design/` into `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/ui/design/`
+- [ ] T015 Wire `:app` to depend strictly on `:shared-core`, `:shared-ui`, and `:terminal-core` (never `:desktop` or `:terminal-core-jvm-shim`) in `app/build.gradle.kts`
+- [ ] T016 Verify foundational build integrity by running `bash tools/check-invariants.sh`, `:shared-core:jvmTest`, and `:app:testFossDebugUnitTest :app:lintFossDebug :app:assembleFossRelease`
+
+**Checkpoint**: Foundation ready — `:shared-core` and `:shared-ui` build on both targets and Android CI remains 100% green
+
+---
+
+## Phase 3: User Story 1 - Manage Hosts & Run Interactive SSH Terminal Sessions on Linux Desktop (Priority: P1) 🎯 MVP
+
+**Goal**: Launch a single main Linux desktop Compose window with host management, SSH config import, multi-tab/split-pane interactive SSH terminals, Linux ergonomics, close confirmation, and system theme sync
+
+**Independent Test**: Launch `:desktop:run`, add or import an SSH host, open multiple terminal tabs/panes, run `vim`/`tmux`, test PTY keys vs. desktop `Ctrl+Shift+*` shortcuts, middle-click paste, `Ctrl+Click` link, close confirmation, and window geometry restore
+
+### Tests for User Story 1
+
+- [ ] T017 [P] [US1] Add headless `DrawScope` `TerminalRenderer` tests (wide chars, ANSI colors/attributes, cursor styles, selection highlights, OSC 8 underlines) in `shared-ui/src/desktopTest/kotlin/io/github/lordofpolls/shellwave/terminal/TerminalRendererTest.kt`
+- [ ] T018 [P] [US1] Add desktop keyboard shortcut vs. PTY passthrough (`Ctrl+C/D/Z/L/R`, `Alt+*`, `Tab`, `Esc`, `F1–F12`) unit tests in `desktop/src/test/kotlin/io/github/lordofpolls/shellwave/desktop/DesktopKeyCaptureTest.kt`
+
+### Implementation for User Story 1
+
+- [ ] T019 [P] [US1] Move pure terminal parsers (`Osc8LinkTracker`, `TerminalLinkDetector`, `TerminalMouseModeTracker`, `TerminalSearch`, `TerminalSelection`, `ReadableOutputParser`, `ColorSchemeImporter`, `GoghThemeCatalog`) into `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/terminal/`
+- [ ] T020 [P] [US1] Implement `PlatformClipboard` (including desktop `PRIMARY` selection), `PlatformLinkOpener` (`org.freedesktop.portal.OpenURI` / Android `Intent.ACTION_VIEW`), and `SystemAppearanceProvider` (`org.freedesktop.portal.Settings` `color-scheme`, optional `accent-color`, and host UI sans-serif font / Android UI mode) per `contracts/platform-interfaces.md` in `shared-core/src/desktopMain/kotlin/io/github/lordofpolls/shellwave/platform/` and `shared-core/src/androidMain/kotlin/io/github/lordofpolls/shellwave/platform/`
+- [ ] T021 [US1] Move core SSH connection, proxy jump resolution (`HostEntity.proxyJumpHostId` per `data-model.md`), `SshConfigParser.kt`, and `SessionManager.kt` into `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/ssh/` using `slf4j-api` and `Dispatchers.Main` confinement
+- [ ] T022 [US1] Rewrite `TerminalRenderer.kt` onto Compose `DrawScope` + `TextMeasurer` (Skia) and move `TerminalCanvas.kt` into `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/terminal/`
+- [ ] T023 [US1] Implement desktop mouse selection, double/triple-click selection, middle-click `PRIMARY` paste, `Ctrl+Click` link open, scroll routing, and right-click `DropdownMenu` in `shared-ui/src/desktopMain/kotlin/io/github/lordofpolls/shellwave/terminal/DesktopTerminalPointerOverlay.kt`
+- [ ] T024 [US1] Move shared host list, host editor, group management, and session screens (`feature/home/`, `feature/host/`, `feature/session/`) into `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/feature/` with desktop-first density (`32–36dp` controls, thin scrollbars, hairline dividers, pointer hover highlights, shortcut tooltips, system UI sans-serif font, and centered dialogs instead of mobile bottom sheets/FABs)
+- [ ] T025 [US1] Implement single main Compose `Window`, collapsible left host sidebar + compact top tab bar + split-pane layout, `DesktopWindowState` persistence (`DesktopWindowState.widthDp`, `DesktopWindowState.heightDp`, `DesktopWindowState.posX`, `DesktopWindowState.posY`, `DesktopWindowState.isMaximized` per `data-model.md`), PTY-preserving key capture (`Ctrl+Shift+C/V/T/W/F`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, `Ctrl+=/−/0`), and active-session close confirmation dialog (no tray) in `desktop/src/main/kotlin/io/github/lordofpolls/shellwave/desktop/Main.kt`
+- [ ] T026 [US1] Implement single-instance & `ssh://` URI listener/client (`instance.sock` mode `0600` per `contracts/tsbridge-ipc.md`) raising the main window on duplicate launch in `desktop/src/main/kotlin/io/github/lordofpolls/shellwave/desktop/SingleInstanceGuard.kt`
+- [ ] T027 [US1] Verify Android `TerminalCanvas` parity, test fractional HiDPI scaling on GNOME/KDE (XWayland vs. JDK 25 `WLToolkit`), and run `:shared-core:jvmTest`, `:desktop:test`, and `:app:testFossDebugUnitTest :app:lintFossDebug`
+
+**Checkpoint**: User Story 1 is fully functional as a standalone SSH Linux Desktop MVP
+
+---
+
+## Phase 4: User Story 2 - Protect Credentials & Authenticate Safely Inside a Strict Sandbox (Priority: P1)
+
+**Goal**: Enforce mandatory TOFU host verification, encrypt vault secrets via `org.freedesktop.portal.Secret` (auto-unlock) with Argon2id passphrase fallback (manual/quit/15-min idle lock), and support host SSH agent forwarding (`--socket=ssh-auth`)
+
+**Independent Test**: Trust a new host key, verify connection failure on key rotation across direct & jump hops, save and retrieve credentials under both portal and passphrase modes (verifying idle/manual lock), and connect using a key in `$SSH_AUTH_SOCK`
+
+### Tests for User Story 2
+
+- [ ] T028 [P] [US2] Add unit tests for `DesktopMasterKeyProvider` (`VaultLockState` transitions, Argon2id KDF sealing/unsealing, `vaultIdleLockMinutes` auto-lock, and refusal of plaintext fallback per `data-model.md`) in `shared-core/src/desktopTest/kotlin/io/github/lordofpolls/shellwave/core/crypto/DesktopMasterKeyProviderTest.kt`
+- [ ] T029 [P] [US2] Add unit tests for `TofuKnownHostsVerifier` persistence/revocation and `DesktopSshAgentProvider` (`SSH_AUTH_SOCK`) framing in `shared-core/src/desktopTest/kotlin/io/github/lordofpolls/shellwave/ssh/DesktopAuthSecurityTest.kt`
+
+### Implementation for User Story 2
+
+- [ ] T030 [US2] Define `MasterKeyProvider` and `HostSshAgentProvider` (`contracts/platform-interfaces.md`) and move `VaultCrypto.kt`, `CredentialVault.kt` (`CredentialEntity.type`, `CredentialEntity.keystoreAlias` per `data-model.md`), and `TofuKnownHostsVerifier` (`$XDG_DATA_HOME/shellsurge/known_hosts`) into `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/core/crypto/` and `ssh/`
+- [ ] T031 [US2] Implement `AndroidMasterKeyProvider` wrapping `AndroidKeyStore` and `BiometricGate` in `shared-core/src/androidMain/kotlin/io/github/lordofpolls/shellwave/core/crypto/AndroidMasterKeyProvider.kt`
+- [ ] T032 [US2] Implement `DesktopMasterKeyProvider` (`org.freedesktop.portal.Secret` `RetrieveSecret` auto-unlock with `"vault_portal"` plus Argon2id master-passphrase fallback with `"vault_passphrase"`, `VaultLockState`, and `vaultIdleLockMinutes` idle lock per `data-model.md`) in `shared-core/src/desktopMain/kotlin/io/github/lordofpolls/shellwave/core/crypto/DesktopMasterKeyProvider.kt`
+- [ ] T033 [US2] Implement `DesktopSshAgentProvider` speaking OpenSSH agent protocol over `$SSH_AUTH_SOCK` (`--socket=ssh-auth`) and wire `HostEntity.agentKeyIdsJson` (`data-model.md`) in `shared-core/src/desktopMain/kotlin/io/github/lordofpolls/shellwave/ssh/DesktopSshAgentProvider.kt`
+- [ ] T034 [US2] Add desktop master-passphrase unlock/lock dialogs, manual Lock Vault button, idle-timeout preference UI, and shared TOFU `HostVerificationDialog` wiring in `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/core/ui/` and `desktop/src/main/kotlin/io/github/lordofpolls/shellwave/desktop/Main.kt`
+
+**Checkpoint**: User Stories 1 and 2 deliver a secure, sandboxed SSH desktop client
+
+---
+
+## Phase 5: User Story 3 - Connect Over Built-In Private Tailnet Networking (Priority: P2)
+
+**Goal**: Embed userspace Tailscale networking on Linux via `/app/bin/shellsurge-tsbridge` over a private UDS with stdin-EOF cleanup, interactive auth, peer/subnet inspection, ping diagnostics, and SOCKS5 SSH/forward dialing
+
+**Independent Test**: Start embedded Tailscale in `:desktop:run`, complete interactive login via host browser, inspect online peers and subnet routes, ping a peer, open SSH over the tailnet, and kill parent JVM to confirm `shellsurge-tsbridge` exits cleanly within 2 seconds
+
+### Tests for User Story 3
+
+- [ ] T035 [P] [US3] Add Go unit tests for `tsbridge` HTTP-over-UDS handlers, socket `0600` permissions, and stdin-EOF shutdown (`contracts/tsbridge-ipc.md`) in `tailscale-bridge/cmd/tsbridge/main_test.go`
+
+### Implementation for User Story 3
+
+- [ ] T036 [US3] Implement native Linux daemon entrypoint (`--socket`, HTTP-over-UDS endpoints `/health`, `/start`, `/stop`, `/logout`, `/status`, `/proxy-auth`, `/peers`, `/ping`, `/forwards/*`, and stdin-EOF goroutine cleanup per `contracts/tsbridge-ipc.md`) in `tailscale-bridge/cmd/tsbridge/main.go`
+- [ ] T037 [US3] Define `TailscaleBackend` interface (`contracts/platform-interfaces.md`) and `TailscaleConfig` (`TailscaleConfig.authKeyPresent` sealed via vault per `data-model.md`) in `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/core/net/TailscaleBackend.kt`
+- [ ] T038 [US3] Refactor Android `TailscaleManager.kt` into `AndroidTailscaleBackend` implementing `TailscaleBackend` in `shared-core/src/androidMain/kotlin/io/github/lordofpolls/shellwave/core/net/AndroidTailscaleBackend.kt`
+- [ ] T039 [US3] Implement `DesktopTailscaleBackend` spawning `shellsurge-tsbridge` with open stdin pipe, sealing optional auth keys at `$XDG_DATA_HOME/shellsurge/tailscale_auth_key.sealed` (`TailscaleConfig.authKeyPresent` per `data-model.md`), communicating over `$XDG_RUNTIME_DIR/app/io.github.oreillymonitor.shellsurge/tsbridge.sock`, and routing `TailscaleSocketFactory` through the loopback SOCKS5 proxy in `shared-core/src/desktopMain/kotlin/io/github/lordofpolls/shellwave/core/net/DesktopTailscaleBackend.kt`
+- [ ] T040 [US3] Move Tailscale settings, peer drawer, subnet route badges, and ping diagnostic UI into `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/feature/settings/`
+
+**Checkpoint**: User Story 3 works end-to-end with zero root, TUN, or host `tailscaled` dependencies
+
+---
+
+## Phase 6: User Story 4 - Transfer Files, Forward Ports, Run Scripts & Edit Remote Text (Priority: P2)
+
+**Goal**: Provide SFTP uploads/downloads (native FileChooser portal + drag-and-drop), SSH port forwards, automation scripts with live output, lightweight built-in remote text editor, and desktop notifications
+
+**Independent Test**: Upload/download via SFTP dialog and drag-and-drop, toggle a local forward, run a script with a `SECRET` parameter (verifying redaction), edit & save a remote file in the built-in editor, and trigger an unfocused session notification
+
+### Implementation for User Story 4
+
+- [ ] T041 [P] [US4] Implement `PlatformFileTransfer` (Desktop `org.freedesktop.portal.FileChooser` + Swing drag-and-drop / Android SAF) and `PlatformNotifier` (Desktop `org.freedesktop.portal.Notification` / Android `NotificationManager`) per `contracts/platform-interfaces.md` in `shared-core/src/desktopMain/kotlin/io/github/lordofpolls/shellwave/platform/` and `shared-core/src/androidMain/kotlin/io/github/lordofpolls/shellwave/platform/`
+- [ ] T042 [P] [US4] Move port-forward manager (`PortForwardEntity.type`, `PortForwardEntity.bindAddress`, `PortForwardEntity.targetHost`, `PortForwardEntity.targetPort` per `data-model.md`) and `ScriptRunner.kt` (`ScriptEntity.paramsJson`, `ScriptEntity.allowAutomation`, `ScriptRunEntity.stdout`, `ScriptRunEntity.stderr` with secret redaction and stream caps per `data-model.md`) into `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/ssh/`
+- [ ] T043 [US4] Move SFTP browser/transfer sheets and drag-and-drop overlay (`UriFileTransfer` → `PlatformFileTransfer`) into `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/feature/session/`
+- [ ] T044 [US4] Move saved script management and run-output UI (`feature/scripts/`) and port-forward UI (`TunnelsSection.kt`) into `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/feature/`
+- [ ] T045 [US4] Extract `RemoteTextEditor` platform slot so Android keeps Sora Editor in `app/src/main/java/io/github/lordofpolls/shellwave/feature/session/AndroidCodeEditorSlot.kt` while `shared-ui` provides a lightweight built-in Compose monospace editor (line numbers, search, direct SFTP save) in `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/feature/session/RemoteTextEditorScreen.kt`
+- [ ] T046 [US4] Wire `SessionAlerts` / `TerminalNotificationScanner` through `PlatformNotifier` with desktop window-focus suppression in `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/ssh/TerminalNotificationScanner.kt`
+- [ ] T047 [US4] Verify `:shared-core:jvmTest`, `:desktop:test`, and `:app:testFossDebugUnitTest :app:lintFossDebug`
+
+**Checkpoint**: User Story 4 delivers full SFTP, tunnel, script, built-in remote editor, and notification parity
+
+---
+
+## Phase 7: User Story 5 - Move Configuration Between Android & Linux + Optional AI Assistance (Priority: P3)
+
+**Goal**: Support 100% compatible Android ↔ Linux `shellwave-config` export/import (secrets omitted) and opt-in OpenRouter/local AI prompt refinement + session digest summaries behind separate toggles, HTTPS validation, and vault-sealed API keys
+
+**Independent Test**: Import an Android export JSON on Linux (verifying zero secrets and full non-secret parity), reject plaintext HTTP for a remote AI URL, and configure an OpenRouter key sealed in the vault with independent prompt-refinement and automatic-digest toggles
+
+### Tests for User Story 5
+
+- [ ] T048 [P] [US5] Add cross-platform `ConfigExport`/`ConfigImport` schema parity tests (verifying Android `widgetPinnedScriptIds`/`quickSettingsTileScriptId` ignore cleanly on Linux and zero secrets export) in `shared-core/src/commonTest/kotlin/io/github/lordofpolls/shellwave/feature/settings/ConfigPortabilityTest.kt`
+- [ ] T049 [P] [US5] Add unit tests for `OpenAiCompatibleTextBackend` and `AiProviderConfig` (`AiProviderConfig.providerType`, `AiProviderConfig.baseUrl` HTTPS enforcement for non-loopback hosts, `AiProviderConfig.promptRefinementEnabled`, `AiProviderConfig.autoSessionDigestEnabled`, `AiProviderConfig.remoteDigestConfirmed` per `data-model.md`) in `shared-core/src/commonTest/kotlin/io/github/lordofpolls/shellwave/core/ai/OpenAiCompatibleTextBackendTest.kt`
+
+### Implementation for User Story 5
+
+- [ ] T050 [US5] Move `ConfigExport.kt` and `ConfigImport.kt` (`shellwave-config` JSON) into `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/feature/settings/` wired via `PlatformFileTransfer`
+- [ ] T051 [US5] Define `TextGenerationBackend` (`contracts/platform-interfaces.md`), migrate `PromptRefiner.kt` and `AgentDigestModel.kt` off static `NanoClientManager` into `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/core/ai/`, and wrap `AndroidGeminiNanoBackend` in `shared-core/src/androidMain/kotlin/io/github/lordofpolls/shellwave/core/ai/AndroidGeminiNanoBackend.kt`
+- [ ] T052 [US5] Implement `OpenAiCompatibleTextBackend` (JDK `HttpClient` + `kotlinx.serialization`, OpenRouter `https://openrouter.ai/api/v1/chat/completions` + local Ollama support, vault-sealed `$XDG_DATA_HOME/shellsurge/ai_api_key.sealed`, enforcing `AiProviderConfig.providerType`, `AiProviderConfig.baseUrl` HTTPS, and `AiProviderConfig.promptRefinementEnabled` / `AiProviderConfig.autoSessionDigestEnabled` / `AiProviderConfig.remoteDigestConfirmed` per `data-model.md`) in `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/core/ai/OpenAiCompatibleTextBackend.kt`
+- [ ] T053 [US5] Share Settings UI (`feature/settings/SettingsScreen.kt`) into `shared-ui` with desktop AI provider configuration (OpenRouter / local URL, model ID, sealed API key field, off-device privacy banner, and explicit confirmation dialog before enabling automatic digests on a remote endpoint)
+
+**Checkpoint**: All 5 user stories are independently complete and tested
+
+---
+
+## Phase 8: Polish, Flatpak Packaging & CI/Release Integration
+
+**Purpose**: Package `io.github.oreillymonitor.shellsurge` as a Flathub-ready Flatpak, wire Linux CI/Release jobs, and verify all invariants end-to-end
+
+- [ ] T054 [P] Create Flatpak manifest (`org.freedesktop.Platform//26.08`, minimal `finish-args` per `contracts/flatpak-sandbox.md`), launcher script, desktop entry (`MimeType=x-scheme-handler/ssh;`), and AppStream metadata in `flatpak/io.github.oreillymonitor.shellsurge.yml`, `flatpak/shellsurge-launcher.sh`, `flatpak/io.github.oreillymonitor.shellsurge.desktop`, and `flatpak/io.github.oreillymonitor.shellsurge.metainfo.xml`
+- [ ] T055 [P] Add desktop keyboard shortcut cheatsheet / About & GPLv3 attribution (`NOTICE` / `license_gplv3.txt`) verification in `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/feature/settings/LicenseScreen.kt`
+- [ ] T056 Add Linux desktop CI job (`:shared-core:jvmTest`, `:desktop:test`, `tailscale-bridge/cmd/tsbridge` Go build/test, `flatpak-builder-lint`) to `.github/workflows/ci.yml`
+- [ ] T057 Add Flatpak release job building `shellsurge-<tag>-x86_64.flatpak` alongside `shellsurge-<tag>.apk` in `.github/workflows/release.yml`
+- [ ] T058 Run full `specs/001-linux-desktop-client/quickstart.md` validation (including local `flatpak-builder`, `flatpak info --show-permissions`, and `:app:testFossDebugUnitTest :app:lintFossDebug :app:assembleFossRelease` + `bash tools/check-invariants.sh`)
+
+---
+
+## Dependencies & Execution Order
+
+### Phase Dependencies
+
+- **Setup (Phase 1)**: No dependencies — start immediately
+- **Foundational (Phase 2)**: Depends on Setup (`T001`–`T006`) — **BLOCKS** all user stories (`US1`–`US5`)
+- **User Story 1 (Phase 3, P1)**: Depends on Foundational (`T007`–`T016`) — forms the standalone MVP
+- **User Story 2 (Phase 4, P1)**: Depends on Foundational (`T007`–`T016`) and integrates with `US1` SSH connections (`T021`)
+- **User Story 3 (Phase 5, P2)**: Depends on Foundational (`T007`–`T016`); Go daemon (`T035`–`T036`) can run in parallel with `US1`/`US2`
+- **User Story 4 (Phase 6, P2)**: Depends on `US1` SSH session & UI scaffolding (`T021`, `T024`)
+- **User Story 5 (Phase 7, P3)**: Depends on Foundational (`T008`–`T012`) and `US2` vault sealing (`T030`, `T032`)
+- **Polish & Flatpak (Phase 8)**: Depends on `US1`–`US5` completion
+
+### Parallel Opportunities
+
+- **Phase 1:** `T003`, `T004`, `T005`, `T006` can run in parallel once `T001`–`T002` finish
+- **Phase 2:** `T009`, `T010`, `T013`, `T014` can run in parallel after `T007`–`T008`
+- **Phase 3 (`US1`):** `T017`, `T018`, `T019`, `T020` can run in parallel
+- **Phase 4 (`US2`):** `T028`, `T029` can run in parallel before `T032`–`T033`
+- **Phase 5 (`US3`):** `T035`–`T036` (Go) can run in parallel with Kotlin `US1`/`US2` tasks
+- **Phase 6 (`US4`):** `T041`, `T042` can run in parallel
+- **Phase 7 (`US5`):** `T048`, `T049` can run in parallel
+- **Phase 8:** `T054`, `T055` can run in parallel
+
+---
+
+## Parallel Example: User Story 1
+
+```bash
+# Run US1 tests and pure-Kotlin/platform tasks together before wiring Desktop Main.kt:
+Task: "T017 [P] [US1] DrawScope TerminalRenderer tests in shared-ui/src/desktopTest/.../TerminalRendererTest.kt"
+Task: "T018 [P] [US1] Desktop key capture tests in desktop/src/test/.../DesktopKeyCaptureTest.kt"
+Task: "T019 [P] [US1] Move pure terminal parsers into shared-core/src/commonMain/.../terminal/"
+Task: "T020 [P] [US1] Implement Desktop PlatformClipboard, PlatformLinkOpener, SystemAppearanceProvider in shared-core/src/desktopMain/.../platform/"
+```
+
+---
+
+## Implementation Strategy
+
+### MVP First (Phase 1 + Phase 2 + User Story 1)
+
+1. Complete Phase 1 (`T001`–`T006`) and Phase 2 (`T007`–`T016`) via small PRs on `master` keeping Android CI green after every merge.
+2. Complete Phase 3 (`T017`–`T027`) for **User Story 1 (MVP)**: launchable Linux Desktop window with saved hosts, SSH config import, multi-tab/split-pane terminal, and Linux keyboard/mouse ergonomics.
+3. **STOP and VALIDATE**: Run `quickstart.md` Phase 1 & Phase 2 checks before layering vault portals (`US2`), embedded Tailscale (`US3`), SFTP/tunnels/scripts/editor (`US4`), and config portability/OpenRouter (`US5`).
+
+### Incremental Delivery
+
+1. Setup + Foundational (`T001`–`T016`) → shared KMP base, Android green
+2. `US1` (`T017`–`T027`) → interactive SSH terminal MVP
+3. `US2` (`T028`–`T034`) → Flatpak-safe Secret Portal / Argon2id vault + TOFU + SSH agent
+4. `US3` (`T035`–`T040`) → built-in `shellsurge-tsbridge` Tailscale UDS daemon
+5. `US4` (`T041`–`T047`) → SFTP, tunnels, scripts, built-in editor, notifications
+6. `US5` (`T048`–`T053`) → Android ↔ Linux config portability + opt-in OpenRouter/Ollama AI
+7. Phase 8 (`T054`–`T058`) → `.flatpak` bundle, Flathub lint, and release CI

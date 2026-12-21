@@ -17,7 +17,8 @@ keystore.properties
 
 # Working notes. Kept on disk, out of the repository.
 AGENTS.md
-docs/
+docs/*
+!docs/RFC-linux-desktop.md
 /scripts/
 *.der
 .kotlin/

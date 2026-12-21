@@ -132,7 +132,7 @@ internal fun AuthMethod.signApprovalOrNull(): SignApproval? =
     when (this) {
         is AuthMethod.PrivateKey -> signApproval
         is AuthMethod.HardwareKey -> signApproval
-        is AuthMethod.Password, is AuthMethod.KeyboardInteractive -> null
+        is AuthMethod.Password, is AuthMethod.KeyboardInteractive, is AuthMethod.TailscaleSsh -> null
     }
 
 internal fun signApprovalsOf(authMethod: AuthMethod, hops: List<ProxyHop>): List<SignApproval> =

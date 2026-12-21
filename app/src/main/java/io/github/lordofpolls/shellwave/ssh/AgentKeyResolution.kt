@@ -14,7 +14,7 @@ internal fun agentKeyFrom(auth: AuthMethod, label: String): AgentKey {
     val provider = when (auth) {
         is AuthMethod.PrivateKey -> keyProviderFor(auth.copy(certificate = null))
         is AuthMethod.HardwareKey -> keyProviderFor(auth)
-        is AuthMethod.Password, is AuthMethod.KeyboardInteractive ->
+        is AuthMethod.Password, is AuthMethod.KeyboardInteractive, is AuthMethod.TailscaleSsh ->
             error("Only key credentials can be offered to an agent")
     }
     return AgentKey(provider.private, provider.public, label, auth.signApprovalOrNull())

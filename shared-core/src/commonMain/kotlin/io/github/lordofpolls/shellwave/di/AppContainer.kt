@@ -3,7 +3,9 @@ package io.github.lordofpolls.shellwave.di
 import io.github.lordofpolls.shellwave.core.db.ShellwaveDatabase
 import io.github.lordofpolls.shellwave.platform.KeyValueStore
 import io.github.lordofpolls.shellwave.platform.PlatformClipboard
+import io.github.lordofpolls.shellwave.platform.PlatformFileTransfer
 import io.github.lordofpolls.shellwave.platform.PlatformLinkOpener
+import io.github.lordofpolls.shellwave.platform.PlatformNotifier
 import io.github.lordofpolls.shellwave.platform.SystemAppearanceProvider
 
 /**
@@ -23,6 +25,8 @@ class AppContainer(
     val platformClipboard: PlatformClipboard,
     val platformLinkOpener: PlatformLinkOpener,
     val systemAppearance: SystemAppearanceProvider,
+    val platformFileTransfer: PlatformFileTransfer,
+    val platformNotifier: PlatformNotifier,
 ) {
     val database: ShellwaveDatabase by lazy { databaseProvider() }
 

@@ -68,7 +68,9 @@ import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.di.AppContainer
 import io.github.lordofpolls.shellwave.platform.DesktopKeyValueStore
 import io.github.lordofpolls.shellwave.platform.DesktopPlatformClipboard
+import io.github.lordofpolls.shellwave.platform.DesktopFileTransfer
 import io.github.lordofpolls.shellwave.platform.DesktopPlatformLinkOpener
+import io.github.lordofpolls.shellwave.platform.DesktopPlatformNotifier
 import io.github.lordofpolls.shellwave.platform.DesktopSystemAppearanceProvider
 import io.github.lordofpolls.shellwave.platform.KeyValueStore
 import io.github.lordofpolls.shellwave.platform.PlatformClipboard
@@ -105,6 +107,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     val dataDir = xdgDir("XDG_DATA_HOME", ".local/share").resolve("shellsurge").apply { mkdirs() }
     val configDir = xdgDir("XDG_CONFIG_HOME", ".config").resolve("shellsurge").apply { mkdirs() }
 
+    val awtWindowRef = remember { mutableStateOf<java.awt.Window?>(null) }
     val container = remember {
         AppContainer(
             databaseProvider = { DesktopDatabaseFactory.create(dataDir.resolve("shellsurge.db")) },
@@ -112,6 +115,10 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             platformClipboard = DesktopPlatformClipboard(),
             platformLinkOpener = DesktopPlatformLinkOpener(),
             systemAppearance = DesktopSystemAppearanceProvider(),
+            platformFileTransfer = DesktopFileTransfer(),
+            platformNotifier = DesktopPlatformNotifier(
+                isWindowFocused = { awtWindowRef.value?.isFocused == true },
+            ),
         )
     }
     DisposableEffect(container) {
@@ -302,6 +309,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         title = "ShellSurge",
         state = windowState,
     ) {
+        SideEffect { awtWindowRef.value = window }
         MaterialTheme {
             Row(Modifier.fillMaxSize()) {
                 HostSidebar(

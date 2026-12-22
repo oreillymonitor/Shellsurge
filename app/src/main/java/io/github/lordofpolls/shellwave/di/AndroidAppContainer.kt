@@ -13,6 +13,8 @@ import io.github.lordofpolls.shellwave.feature.settings.ConfigExporter
 import io.github.lordofpolls.shellwave.feature.settings.ConfigImporter
 import io.github.lordofpolls.shellwave.platform.AndroidPlatformClipboard
 import io.github.lordofpolls.shellwave.platform.AndroidPlatformLinkOpener
+import io.github.lordofpolls.shellwave.platform.AndroidFileTransfer
+import io.github.lordofpolls.shellwave.platform.AndroidPlatformNotifier
 import io.github.lordofpolls.shellwave.platform.AndroidSystemAppearanceProvider
 import io.github.lordofpolls.shellwave.platform.keyValueStore
 import io.github.lordofpolls.shellwave.service.SessionAlerts
@@ -49,6 +51,8 @@ class AndroidAppContainer(
             platformClipboard = AndroidPlatformClipboard(appContext),
             platformLinkOpener = AndroidPlatformLinkOpener(appContext),
             systemAppearance = AndroidSystemAppearanceProvider(appContext),
+            platformFileTransfer = AndroidFileTransfer(appContext),
+            platformNotifier = AndroidPlatformNotifier(appContext),
         )
     }
 

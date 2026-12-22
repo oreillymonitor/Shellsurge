@@ -14,6 +14,11 @@ kotlin {
         namespace = "io.github.lordofpolls.shellwave.shared.core"
         compileSdk = 37
         minSdk = 31
+        // SshConnection (moved with T021) references R (notification icon) and
+        // BuildConfig.DEBUG log gating from this module now.
+        androidResources {
+            enable = true
+        }
         compilerOptions {
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         }

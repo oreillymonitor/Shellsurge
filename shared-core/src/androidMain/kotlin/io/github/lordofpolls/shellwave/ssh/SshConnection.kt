@@ -16,8 +16,8 @@ import androidx.core.app.NotificationCompat
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalOutput
 import com.termux.terminal.TerminalSessionClient
-import io.github.lordofpolls.shellwave.BuildConfig
-import io.github.lordofpolls.shellwave.R
+import org.slf4j.LoggerFactory
+import io.github.lordofpolls.shellwave.shared.core.R
 import io.github.lordofpolls.shellwave.core.prefs.BellMode
 import io.github.lordofpolls.shellwave.core.prefs.BellPreferences
 import io.github.lordofpolls.shellwave.core.util.posixQuote
@@ -63,6 +63,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.SocketFactory
 
 private const val LOG_TAG = "SshConnection"
+
+private val logger = LoggerFactory.getLogger("SshConnection")
 private const val READ_BUFFER_SIZE = 4096
 private const val POSIX_DIR_OWNER_ONLY_PERMISSIONS = 0b111_000_000
 
@@ -84,14 +86,14 @@ private const val BELL_VIBRATION_MS = 150L
  * The session name is fixed, not per-host, so it is one well-known name the user can attach to by
  * hand from any other terminal.
  */
-internal const val RESILIENT_SESSION_BOOTSTRAP =
+const val RESILIENT_SESSION_BOOTSTRAP =
     "command -v tmux >/dev/null 2>&1 && exec tmux new -A -s shellsurge || " +
             "echo '[shellsurge] tmux not found on this host - staying in a plain shell.'"
 
 /**
  * POSIX-quotes a per-host startup directory while expanding leading `~` via `"$HOME"`.
  */
-internal fun quoteStartupDirectory(dir: String): String? {
+fun quoteStartupDirectory(dir: String): String? {
     val clean = dir.replace("\r", "").replace("\n", "").trim()
     if (clean.isEmpty()) return null
     return when {
@@ -105,7 +107,7 @@ internal fun quoteStartupDirectory(dir: String): String? {
  * Builds the first-line shell command combining optional resilient tmux attachment, startup
  * directory change, and auto-launch command. Returns null when nothing needs to run on connect.
  */
-internal fun buildStartupBootstrap(
+fun buildStartupBootstrap(
     resilientSession: Boolean,
     startupDirectory: String?,
     autoLaunchCommand: String?,
@@ -310,23 +312,23 @@ open class SshConnection(
             override fun getTerminalCursorStyle(): Int? = cursorStyleOverride
 
             override fun logError(tag: String, message: String) {
-                if (BuildConfig.DEBUG) Log.e(tag, message)
+                if (logger.isDebugEnabled) Log.e(tag, message)
             }
 
             override fun logWarn(tag: String, message: String) {
-                if (BuildConfig.DEBUG) Log.w(tag, message)
+                if (logger.isDebugEnabled) Log.w(tag, message)
             }
 
             override fun logInfo(tag: String, message: String) {
-                if (BuildConfig.DEBUG) Log.i(tag, message)
+                if (logger.isDebugEnabled) Log.i(tag, message)
             }
 
             override fun logDebug(tag: String, message: String) {
-                if (BuildConfig.DEBUG) Log.d(tag, message)
+                if (logger.isDebugEnabled) Log.d(tag, message)
             }
 
             override fun logVerbose(tag: String, message: String) {
-                if (BuildConfig.DEBUG) Log.v(tag, message)
+                if (logger.isTraceEnabled) Log.v(tag, message)
             }
         }
 
@@ -351,7 +353,7 @@ open class SshConnection(
      * `open`, with [disconnect]/[stopAllForwards]: SessionManagerTest substitutes a fake that never
      * touches a real socket, since driving these for real would need a live SSH server.
      */
-    internal open suspend fun connect(
+    open suspend fun connect(
         host: String,
         port: Int,
         username: String,
@@ -1362,9 +1364,10 @@ open class SshConnection(
 
 // A banner is a notice the server sends before login, so it gets no say over the terminal:
 // without the filter it could set the title or write the clipboard through OSC 52.
-internal fun bannerForTerminal(banner: String): String {
+fun bannerForTerminal(banner: String): String {
     val text = banner.replace("\r\n", "\n").replace('\r', '\n')
         .filter { it == '\n' || it == '\t' || !it.isISOControl() }
     if (text.isBlank()) return ""
     return text.removeSuffix("\n").replace("\n", "\r\n") + "\r\n"
+
 }

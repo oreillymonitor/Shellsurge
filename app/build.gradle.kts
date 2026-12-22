@@ -16,19 +16,6 @@ plugins {
 
 // Generated, not hand-copied: a stale copy means LicenseScreen shows wrong attribution, which is
 // a GPLv3 problem. (license_gplv3.txt stays manual; that text does not change.)
-val copyNoticeToRes =
-    tasks.register<Copy>("copyNoticeToRes") {
-        from(rootProject.file("NOTICE"))
-        into(layout.buildDirectory.dir("generated/notice/res/raw"))
-        rename { "notice.txt" }
-    }
-
-// builtBy alone is too late: AGP wires the per-variant resource-merge tasks only after android {}
-// evaluates. preBuild is an ancestor of every preXBuild, so it covers them without naming any.
-tasks.named("preBuild") {
-    dependsOn(copyNoticeToRes)
-}
-
 fun releaseSigningProp(name: String): String? =
     System.getenv(name) ?: (project.findProperty(name) as String?)
 
@@ -135,11 +122,6 @@ android {
         // The schemas moved with the database into :shared-core (T008).
         getByName("androidTest").assets.directories.add("$projectDir/../shared-core/schemas")
 
-        // Ordering comes from the preBuild hook above, not from a builtBy: `directories` takes
-        // plain paths and cannot carry a task dependency.
-        getByName("main").res.directories.add(
-            layout.buildDirectory.dir("generated/notice/res").get().asFile.path
-        )
     }
 
     compileOptions {
@@ -192,6 +174,8 @@ dependencies {
     // Room v12 database/entities/DAOs/migrations live in :shared-core (T008).
     // :app must never depend on :desktop or :terminal-core-jvm-shim.
     implementation(project(":shared-core"))
+    // Design system (ui/design) lives in :shared-ui since T014.
+    implementation(project(":shared-ui"))
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
 
     implementation(platform(libs.androidx.compose.bom))
@@ -233,11 +217,6 @@ dependencies {
     implementation(platform(libs.sora.editor.bom))
     implementation(libs.sora.editor)
     implementation(libs.sora.language.textmate)
-
-    // A View-system library in an otherwise Compose-only app, for one call site
-    // (SchemeHarmonizer.harmonizeColor): material-color-utilities' `Blend.harmonize` ships here,
-    // and Compose Material3's copy of the same CAM16/HCT solver is `internal`.
-    implementation(libs.google.material)
 
     // On-device Gemini Nano inference via Android AICore for Pixel 9 and supported devices
     implementation(libs.mlkit.genai.prompt)

@@ -25,7 +25,7 @@ fun <T> rememberFormState(key: Any?, init: () -> T): MutableState<T> {
     return remember(key) { slot.open(key, init) }
 }
 
-internal class FormSlot(private var pending: List<Any?>?) {
+class FormSlot(private var pending: List<Any?>?) {
     private var key: Any? = null
     private var state: MutableState<*>? = null
 
@@ -41,7 +41,7 @@ internal class FormSlot(private var pending: List<Any?>?) {
         pending ?: listOf(key, state?.value).takeIf { scope.canSave(it) }
 }
 
-internal val FormSlotSaver = Saver<FormSlot, List<Any?>>(save = { it.save(this) }, restore = { FormSlot(it) })
+val FormSlotSaver = Saver<FormSlot, List<Any?>>(save = { it.save(this) }, restore = { FormSlot(it) })
 
 // The registry accepts any Serializable container, but parcelling one fails on an element that
 // isn't, so containers are checked element by element.

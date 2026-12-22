@@ -9,39 +9,48 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.github.lordofpolls.shellwave.R
+import io.github.lordofpolls.shellwave.shared.ui.resources.Res
+import io.github.lordofpolls.shellwave.shared.ui.resources.*
 
 /**
  * The chrome's mono face, independent of the user's chosen terminal font. Same bundled
- * `R.font.jetbrains_mono` asset as the terminal, but as a Compose `FontFamily`: the chrome is the
+ * `Res.font.jetbrains_mono` asset as the terminal, but as a Compose `FontFamily`: the chrome is the
  * app speaking, the grid is the server speaking, and only the latter is themeable.
  */
-val ChromeMonoFontFamily = FontFamily(
-    Font(
-        R.font.jetbrains_mono,
+val ChromeMonoFontFamily: FontFamily
+    @Composable
+    get() = FontFamily(
+    org.jetbrains.compose.resources.Font(
+        Res.font.jetbrains_mono,
         weight = FontWeight.Normal,
         variationSettings = FontVariation.Settings(FontVariation.weight(400)),
     ),
-    Font(
-        R.font.jetbrains_mono,
+    org.jetbrains.compose.resources.Font(
+        Res.font.jetbrains_mono,
         weight = FontWeight.Medium,
         variationSettings = FontVariation.Settings(FontVariation.weight(500)),
     ),
-    Font(
-        R.font.jetbrains_mono,
+    org.jetbrains.compose.resources.Font(
+        Res.font.jetbrains_mono,
         weight = FontWeight.SemiBold,
         variationSettings = FontVariation.Settings(FontVariation.weight(600)),
     ),
-    Font(
-        R.font.jetbrains_mono,
+    org.jetbrains.compose.resources.Font(
+        Res.font.jetbrains_mono,
         weight = FontWeight.Bold,
         variationSettings = FontVariation.Settings(FontVariation.weight(700)),
     ),
 )
 
 /** Pinned because the upstream variable font's default instance is Black, not Regular. */
-val NothingDisplayFontFamily =
-    FontFamily(Font(R.font.doto, variationSettings = FontVariation.Settings(FontVariation.weight(700))))
+val NothingDisplayFontFamily: FontFamily
+    @Composable
+    get() = FontFamily(
+        org.jetbrains.compose.resources.Font(
+            Res.font.doto,
+            variationSettings = FontVariation.Settings(FontVariation.weight(700)),
+        ),
+    )
 
 /** Fixed here so no call site scales it. */
 val StatusSquareSize: Dp = 8.dp

@@ -1,7 +1,5 @@
 package io.github.lordofpolls.shellwave.ui.design
 
-import android.annotation.SuppressLint
-import com.google.android.material.color.utilities.Blend
 import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
 import io.github.lordofpolls.shellwave.core.util.contrastRatio
 import io.github.lordofpolls.shellwave.terminal.ansiColors
@@ -13,19 +11,16 @@ import io.github.lordofpolls.shellwave.terminal.toHexColorString
  * angular distance, capped at 15 degrees, and chroma and tone are left alone, so harmonized
  * Solarized still reads as Solarized.
  *
- * The real `Blend` costs a dependency on `com.google.android.material`, a View-system library in an
- * otherwise-Compose app, for one function that sits behind `@RestrictTo(LIBRARY_GROUP)`. Still
- * better than approximating CAM16/HCT with an HSL hue rotation.
+ * The former `Blend.harmonize` dependency is replaced by [HctHarmonize], a pure-Kotlin
+ * transcription of the same CAM16/HCT maths, so this file is portable to shared-ui and
+ * carries no View-system library.
  *
  * Plain ARGB `Int`s in and out, so this is JVM-testable and safe to call from a preview.
  */
 object SchemeHarmonizer {
 
-    // If Material ever moves or renames Blend, fix the build break; don't vendor Google's source to
-    // route around it.
-    @SuppressLint("RestrictedApi")
     fun harmonizeColor(colorArgb: Int, accentArgb: Int): Int =
-        Blend.harmonize(colorArgb, accentArgb)
+        HctHarmonize.harmonize(colorArgb, accentArgb)
 
     /**
      * [ColorSchemeEntity.selection] is excluded: it is a translucent overlay this app draws itself.

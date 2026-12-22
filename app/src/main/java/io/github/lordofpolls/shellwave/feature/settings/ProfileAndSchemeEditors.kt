@@ -1105,7 +1105,7 @@ private fun GoghLibrarySheet(
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val allThemes by produceState<List<ColorSchemeEntity>?>(initialValue = null, context) {
-        value = loadGoghThemes(context)
+        value = loadGoghThemes()
     }
     var filter by rememberSaveable { mutableStateOf(SchemeFilter.ALL) }
     var query by rememberSaveable { mutableStateOf("") }

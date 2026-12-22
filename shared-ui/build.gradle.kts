@@ -1,5 +1,7 @@
 @file:OptIn(org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class)
 
+import org.jetbrains.compose.resources.ResourcesExtension.ResourceClassGeneration
+
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.android.kotlin.multiplatform.library)
@@ -35,6 +37,7 @@ kotlin {
                 implementation(libs.jetbrains.compose.material3)
                 implementation(libs.jetbrains.compose.material.icons.extended)
                 implementation(libs.jetbrains.compose.material3.adaptive)
+                implementation(libs.jetbrains.compose.components.resources)
             }
         }
         getByName("desktopMain") {
@@ -52,5 +55,27 @@ kotlin {
 
 compose.resources {
     publicResClass = true
+    generateResClass = ResourceClassGeneration.Always
     packageOfResClass = "io.github.lordofpolls.shellwave.shared.ui.resources"
+}
+
+// The GPL notice lives in composeResources/files/notice.txt, regenerated from the
+// repo-root NOTICE so the shared copy cannot drift (T013). Wired as an implicit
+// input of resource preparation so Gradle orders it correctly.
+val copyNoticeToRes =
+    tasks.register<Copy>("copyNoticeToRes") {
+        from(rootProject.file("NOTICE"))
+        into(layout.projectDirectory.dir("src/commonMain/composeResources/files"))
+        rename { "notice.txt" }
+    }
+
+tasks.configureEach {
+    if (name != "copyNoticeToRes" &&
+        (name.startsWith("prepareComposeResources") ||
+            name.contains("Resources") ||
+            name.startsWith("generateResourceAccessors") ||
+            name.startsWith("generateComposeResClass"))
+    ) {
+        dependsOn(copyNoticeToRes)
+    }
 }

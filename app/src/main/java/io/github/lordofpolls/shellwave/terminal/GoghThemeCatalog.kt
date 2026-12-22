@@ -1,19 +1,20 @@
 package io.github.lordofpolls.shellwave.terminal
 
-import android.content.Context
+import io.github.lordofpolls.shellwave.shared.ui.resources.Res
+
 import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
-private const val GOGH_ASSET_PATH = "gogh_themes.json"
+private const val GOGH_RESOURCE_PATH = "files/gogh_themes.json"
 private const val GOGH_ANSI_COUNT = 16
 
 @Volatile
 private var cachedGoghThemes: List<ColorSchemeEntity>? = null
 
 /**
- * Parses the compact offline Gogh catalog (`app/src/main/assets/gogh_themes.json`) into
+ * Parses the compact offline Gogh catalog (`shared-ui` composeResources `files/gogh_themes.json`, T013) into
  * [ColorSchemeEntity] instances. Pure JVM-testable with zero `android.graphics.Color` dependency.
  */
 internal fun parseGoghCatalogJson(jsonText: String): List<ColorSchemeEntity> = runCatching {
@@ -64,12 +65,12 @@ internal fun parseGoghCatalogJson(jsonText: String): List<ColorSchemeEntity> = r
 /**
  * Loads and caches the bundled offline Gogh theme library on [Dispatchers.IO].
  */
-suspend fun loadGoghThemes(context: Context): List<ColorSchemeEntity> {
+suspend fun loadGoghThemes(): List<ColorSchemeEntity> {
     cachedGoghThemes?.let { return it }
     return withContext(Dispatchers.IO) {
         cachedGoghThemes?.let { return@withContext it }
         val loaded = runCatching {
-            val json = context.assets.open(GOGH_ASSET_PATH).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val json = Res.readBytes(GOGH_RESOURCE_PATH).decodeToString()
             parseGoghCatalogJson(json)
         }.getOrDefault(emptyList())
         if (loaded.isNotEmpty()) {

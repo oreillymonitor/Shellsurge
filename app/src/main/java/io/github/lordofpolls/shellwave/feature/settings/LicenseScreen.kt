@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,7 +21,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -29,7 +29,9 @@ import io.github.lordofpolls.shellwave.ui.design.ChromeMonoFontFamily
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
-import io.github.lordofpolls.shellwave.R
+import io.github.lordofpolls.shellwave.shared.ui.resources.Res
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.github.lordofpolls.shellwave.ui.design.BackTopBar
 import io.github.lordofpolls.shellwave.ui.design.LocalReadableInset
 
@@ -60,25 +62,23 @@ private const val TERMUX_PINNED_COMMIT = "3df69d1da197dd9bd71a3bafd902dffd720576
  * here is editable, so it needs none of the DAO load pattern the rest of `feature/settings` uses.
  *
  * The third-party dependency list is not re-typed here as a second Kotlin list: it is loaded
- * verbatim from `res/raw/notice.txt`, which the `:app:copyNoticeToRes` Gradle task generates from
- * the repository's own top-level `NOTICE`. NOTICE gains an entry every time a dependency is added,
- * and a hand-maintained duplicate would drift from it with no build failure to catch it. The full
- * GPLv3 text is loaded from `res/raw/license_gplv3.txt`, a hand-copy of `LICENSE`, which is fine
- * because GPLv3's text never changes, so the licence is readable with the device fully offline
- * instead of depending on a network fetch.
+ * verbatim from the shared compose resource `files/notice.txt`, which the `:app:copyNoticeToRes`
+ * Gradle task regenerates from the repository's own top-level `NOTICE` (T013). NOTICE gains an
+ * entry every time a dependency is added, and a hand-maintained duplicate would drift from it
+ * with no build failure to catch it. The full GPLv3 text is loaded from the shared
+ * `files/license_gplv3.txt` copy, a hand-copy of `LICENSE`, which is fine because GPLv3's text
+ * never changes, so the licence is readable with the device fully offline instead of depending
+ * on a network fetch.
  */
 @Composable
 fun LicenseScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-
-    // Read once per composition: fixed text blobs, and nothing worth re-reading off disk each time
-    // an `expanded` toggle recomposes this.
-    val noticeText = remember {
-        context.resources.openRawResource(R.raw.notice).bufferedReader().use { it.readText() }
-    }
-    val licenseText = remember {
-        context.resources.openRawResource(R.raw.license_gplv3).bufferedReader()
-            .use { it.readText() }
+    // Read once: fixed text blobs, and nothing worth re-reading off disk each time an
+    // `expanded` toggle recomposes this. Shared compose resources since T013.
+    var noticeText by remember { mutableStateOf("") }
+    var licenseText by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        noticeText = withContext(Dispatchers.IO) { Res.readBytes("files/notice.txt").decodeToString() }
+        licenseText = withContext(Dispatchers.IO) { Res.readBytes("files/license_gplv3.txt").decodeToString() }
     }
 
     var licenseExpanded by rememberSaveable { mutableStateOf(false) }

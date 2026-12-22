@@ -1,8 +1,5 @@
 package io.github.lordofpolls.shellwave.ui.design
 
-import android.content.ClipData
-import android.os.Build
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,9 +16,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
@@ -36,10 +33,10 @@ private const val FINGERPRINT_GROUP_SIZE = 8
  * against. The prefix sits on its own line; inline it pushes the first group out of alignment with
  * the ones below.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun FingerprintBlock(fingerprint: String, modifier: Modifier = Modifier) {
     val clipboard = LocalClipboard.current
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     Surface(
@@ -73,19 +70,10 @@ fun FingerprintBlock(fingerprint: String, modifier: Modifier = Modifier) {
             IconButton(
                 onClick = {
                     scope.launch {
-                        clipboard.setClipEntry(
-                            ClipEntry(
-                                ClipData.newPlainText(
-                                    "host key fingerprint",
-                                    fingerprint
-                                )
-                            )
-                        )
+                        clipboard.setClipEntry(textClipEntry(fingerprint))
                     }
-                    // Android 13+ confirms clipboard writes itself.
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                        Toast.makeText(context, "Fingerprint copied", Toast.LENGTH_SHORT).show()
-                    }
+                    // No toast: Android 13+ confirms clipboard writes itself, and
+                    // other platforms surface the copy in their own chrome.
                 },
             ) {
                 Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy fingerprint")

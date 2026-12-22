@@ -46,10 +46,10 @@ description: "Dependency-ordered implementation tasks for ShellSurge Linux Deskt
 - [x] T010 [P] Define `KeyValueStore` contract (`contracts/platform-interfaces.md`) in `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/platform/KeyValueStore.kt` with Android `SharedPreferences` adapter in `shared-core/src/androidMain/kotlin/io/github/lordofpolls/shellwave/platform/AndroidKeyValueStore.kt` and atomic `$XDG_CONFIG_HOME/shellsurge/prefs.json` implementation in `shared-core/src/desktopMain/kotlin/io/github/lordofpolls/shellwave/platform/DesktopKeyValueStore.kt`
 - [x] T011 Refactor the 17 preference classes in `app/src/main/java/io/github/lordofpolls/shellwave/core/prefs/` to use `KeyValueStore` and move them into `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/core/prefs/`
 - [x] T012 Replace Dagger/Hilt across the 23 annotated files in `app/src/main/java/` with manual compile-time `AppContainer` in `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/di/AppContainer.kt` and Android wiring in `app/src/main/java/io/github/lordofpolls/shellwave/ShellwaveApplication.kt`
-- [ ] T013 [P] Move shared vector drawables, fonts, `gogh_themes.json`, `textmate/`, `NOTICE`, and `license_gplv3.txt` into `shared-ui/src/commonMain/composeResources/` and update `copyNoticeToRes` in `app/build.gradle.kts` and `tools/update-gogh-themes.py`
-- [ ] T014 [P] Replace `Blend.harmonize` (`google-material`) in `SchemeHarmonizer.kt` with pure-Kotlin HCT/CAM16 hue shifting and move `ui/design/` into `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/ui/design/`
-- [ ] T015 Wire `:app` to depend strictly on `:shared-core`, `:shared-ui`, and `:terminal-core` (never `:desktop` or `:terminal-core-jvm-shim`) in `app/build.gradle.kts`
-- [ ] T016 Verify foundational build integrity by running `bash tools/check-invariants.sh`, `:shared-core:desktopTest`, and `:app:testFossDebugUnitTest :app:lintFossDebug :app:assembleFossRelease`
+- [x] T013 [P] Move shared vector drawables, fonts, `gogh_themes.json`, `textmate/`, `NOTICE`, and `license_gplv3.txt` into `shared-ui/src/commonMain/composeResources/` and update `copyNoticeToRes` in `app/build.gradle.kts` and `tools/update-gogh-themes.py`
+- [x] T014 [P] Replace `Blend.harmonize` (`google-material`) in `SchemeHarmonizer.kt` with pure-Kotlin HCT/CAM16 hue shifting and move `ui/design/` into `shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/ui/design/`
+- [x] T015 Wire `:app` to depend strictly on `:shared-core`, `:shared-ui`, and `:terminal-core` (never `:desktop` or `:terminal-core-jvm-shim`) in `app/build.gradle.kts`
+- [x] T016 Verify foundational build integrity by running `bash tools/check-invariants.sh`, `:shared-core:desktopTest`, and `:app:testFossDebugUnitTest :app:lintFossDebug :app:assembleFossRelease`
 
 **Checkpoint**: Foundation ready — `:shared-core` and `:shared-ui` build on both targets and Android CI remains 100% green
 

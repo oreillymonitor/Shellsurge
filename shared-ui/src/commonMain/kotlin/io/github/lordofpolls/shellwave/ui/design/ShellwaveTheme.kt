@@ -4,14 +4,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import io.github.lordofpolls.shellwave.core.prefs.ColourTheme
 
 /**
@@ -282,7 +279,9 @@ private val PhosphorLightColors = lightColorScheme(
  * Dot-matrix only at title size and up: Doto is unreadable as body copy and Nothing itself keeps
  * NDot for clocks, titles and hero numbers.
  */
-private val NothingTypography = Typography().let { base ->
+private val NothingTypography: Typography
+    @Composable
+    get() = Typography().let { base ->
     base.copy(
         displayLarge = base.displayLarge.copy(fontFamily = NothingDisplayFontFamily),
         displayMedium = base.displayMedium.copy(fontFamily = NothingDisplayFontFamily),
@@ -298,7 +297,9 @@ private val NothingTypography = Typography().let { base ->
  * Monospace chrome headings and labels for retro CRT themes while keeping `body*` as clean sans-serif
  * so long settings descriptions remain easy to scan on mobile screens.
  */
-private val RetroMonoTypography = Typography().let { base ->
+private val RetroMonoTypography: Typography
+    @Composable
+    get() = Typography().let { base ->
     base.copy(
         displayLarge = base.displayLarge.copy(fontFamily = ChromeMonoFontFamily),
         displayMedium = base.displayMedium.copy(fontFamily = ChromeMonoFontFamily),
@@ -330,10 +331,9 @@ fun ShellwaveTheme(
     content: @Composable () -> Unit,
 ) {
     val colorScheme = when (colourTheme) {
-        ColourTheme.DYNAMIC -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
+        ColourTheme.DYNAMIC ->
+            platformDynamicColorScheme(darkTheme)
+                ?: if (darkTheme) SchematicDarkColors else SchematicLightColors
 
         ColourTheme.SCHEMATIC -> if (darkTheme) SchematicDarkColors else SchematicLightColors
         ColourTheme.NOTHING -> if (darkTheme) NothingDarkColors else NothingLightColors

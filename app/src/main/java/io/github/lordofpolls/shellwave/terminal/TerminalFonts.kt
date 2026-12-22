@@ -4,9 +4,10 @@ import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
 import android.util.Log
-import androidx.annotation.FontRes
-import androidx.core.content.res.ResourcesCompat
-import io.github.lordofpolls.shellwave.R
+import io.github.lordofpolls.shellwave.shared.ui.resources.Res
+import kotlinx.coroutines.runBlocking
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 private const val LOG_TAG = "TerminalFonts"
 
@@ -17,11 +18,11 @@ private const val LOG_TAG = "TerminalFonts"
  * The bundled files are Google Fonts' variable-font releases, one file spanning the whole weight
  * range, though only the regular named instance is ever requested. See /NOTICE for licences.
  */
-enum class TerminalFontFamily(val displayName: String, @FontRes val fontRes: Int?) {
-    JETBRAINS_MONO("JetBrains Mono", R.font.jetbrains_mono),
-    FIRA_CODE("Fira Code", R.font.fira_code),
-    SOURCE_CODE_PRO("Source Code Pro", R.font.source_code_pro),
-    ROBOTO_MONO("Roboto Mono", R.font.roboto_mono),
+enum class TerminalFontFamily(val displayName: String, val fontPath: String?) {
+    JETBRAINS_MONO("JetBrains Mono", "font/jetbrains_mono.ttf"),
+    FIRA_CODE("Fira Code", "font/fira_code.ttf"),
+    SOURCE_CODE_PRO("Source Code Pro", "font/source_code_pro.ttf"),
+    ROBOTO_MONO("Roboto Mono", "font/roboto_mono.ttf"),
     CUSTOM("Custom font...", null),
     ;
 
@@ -48,9 +49,9 @@ fun resolveTerminalTypeface(
             "Custom font unavailable (uri=$customFontUri) - falling back to bundled default"
         )
     }
-    val resId =
-        (if (fontFamily == TerminalFontFamily.CUSTOM) TerminalFontFamily.JETBRAINS_MONO else fontFamily).fontRes
-    return resId?.let { ResourcesCompat.getFont(context, it) } ?: Typeface.MONOSPACE
+    val path =
+        (if (fontFamily == TerminalFontFamily.CUSTOM) TerminalFontFamily.JETBRAINS_MONO else fontFamily).fontPath
+    return path?.let { loadBundledTypeface(context, it) } ?: Typeface.MONOSPACE
 }
 
 private fun loadCustomTypeface(context: Context, uriString: String): Typeface? =
@@ -60,4 +61,18 @@ private fun loadCustomTypeface(context: Context, uriString: String): Typeface? =
             Typeface.Builder(pfd.fileDescriptor).build()
         }
     }.onFailure { e -> Log.w(LOG_TAG, "Failed to load custom font $uriString: ${e.message}") }
+        .getOrNull()
+
+private val bundledTypefaces = ConcurrentHashMap<String, Typeface>()
+
+/** Bundled fonts now live in :shared-ui composeResources (T013); load once, then cache. */
+private fun loadBundledTypeface(context: Context, path: String): Typeface? =
+    bundledTypefaces[path] ?: runCatching {
+        val bytes = runBlocking { Res.readBytes(path) }
+        val file = File(context.cacheDir, "fonts/$path").apply {
+            parentFile?.mkdirs()
+            if (!exists()) writeBytes(bytes)
+        }
+        Typeface.Builder(file).setWeight(400).build()?.also { bundledTypefaces[path] = it }
+    }.onFailure { e -> Log.w(LOG_TAG, "Bundled font $path unavailable: ${e.message}") }
         .getOrNull()

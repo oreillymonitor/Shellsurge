@@ -1,5 +1,8 @@
 package io.github.lordofpolls.shellwave.feature.session
 
+import io.github.lordofpolls.shellwave.terminal.TerminalFontFamily
+import io.github.lordofpolls.shellwave.terminal.resolveTerminalTypeface
+
 import android.app.Activity
 import android.content.Context
 import androidx.activity.compose.BackHandler
@@ -47,7 +50,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.res.ResourcesCompat
 import io.github.lordofpolls.shellwave.R
 import io.github.lordofpolls.shellwave.ssh.RemoteFileChanged
 import io.github.lordofpolls.shellwave.ssh.RemoteFileNotText
@@ -123,7 +125,7 @@ fun RemoteTextEditorScreen(
 
     val editor = remember {
         CodeEditor(context).apply {
-            typefaceText = ResourcesCompat.getFont(context, R.font.jetbrains_mono)
+            typefaceText = resolveTerminalTypeface(context, TerminalFontFamily.JETBRAINS_MONO, null)
             isLineNumberEnabled = true
             isWordwrap = true
             // ponytail: full toString compare per keystroke; compare on undo/redo only if 2 MiB files lag.

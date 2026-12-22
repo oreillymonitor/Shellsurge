@@ -575,6 +575,7 @@ private fun rememberFormattedText(
     val warnColor = MaterialTheme.colorScheme.secondary
     val highlightBg = MaterialTheme.colorScheme.tertiaryContainer
     val highlightFg = MaterialTheme.colorScheme.onTertiaryContainer
+    val chromeMonoFontFamily = ChromeMonoFontFamily
 
     return remember(
         text,
@@ -587,6 +588,7 @@ private fun rememberFormattedText(
         warnColor,
         highlightBg,
         highlightFg,
+        chromeMonoFontFamily,
     ) {
         buildAnnotatedString {
             val lines = text.split('\n')
@@ -609,7 +611,7 @@ private fun rememberFormattedText(
                         }
                         is ReadableInlineSpan.InlineCode -> withStyle(
                             SpanStyle(
-                                fontFamily = ChromeMonoFontFamily,
+                                fontFamily = chromeMonoFontFamily,
                                 background = codeBackground,
                             ),
                         ) {

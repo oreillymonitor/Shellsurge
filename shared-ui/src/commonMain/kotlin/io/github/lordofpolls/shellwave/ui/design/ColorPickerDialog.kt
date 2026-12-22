@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import io.github.lordofpolls.shellwave.core.db.entities.GroupEntity
 import io.github.lordofpolls.shellwave.terminal.parseHexColorOrNull
 import io.github.lordofpolls.shellwave.terminal.toHexColorString
-import android.graphics.Color as AndroidColor
 
 /** [preview] draws the candidate colour in context, so the caller's own preview needn't stay on screen. */
 @Composable
@@ -43,13 +42,13 @@ fun ColorPickerDialog(
     preview: (@Composable (Int) -> Unit)? = null,
 ) {
     // HSV and not ARGB: at zero saturation ARGB has no hue, so the hue bar would jump to red.
-    var hsv by rememberSaveable { mutableStateOf(FloatArray(3).also { AndroidColor.colorToHSV(initial, it) }) }
+    var hsv by rememberSaveable { mutableStateOf(FloatArray(3).also { colorToHsv(initial, it) }) }
     // Typed hex wins over hsv while it parses: an HSV round trip can shift a channel by one, and a
     // colour typed exactly should come back exactly.
     var typedHex by rememberSaveable { mutableStateOf<String?>(null) }
     val typedInvalid = typedHex != null && parseHexColorOrNull(typedHex!!) == null
-    val argb = typedHex?.let(::parseHexColorOrNull) ?: AndroidColor.HSVToColor(hsv)
-    val hueColor = Color(AndroidColor.HSVToColor(floatArrayOf(hsv[0], 1f, 1f)))
+    val argb = typedHex?.let(::parseHexColorOrNull) ?: hsvToColor(hsv)
+    val hueColor = Color(hsvToColor(floatArrayOf(hsv[0], 1f, 1f)))
 
     fun setHsv(new: FloatArray) {
         hsv = new
@@ -72,7 +71,7 @@ fun ColorPickerDialog(
                             description = "Preset colour ${i + 1}",
                             selected = swatch.toHexColorString() == argb.toHexColorString(),
                             onClick = {
-                                setHsv(FloatArray(3).also { AndroidColor.colorToHSV(swatch, it) })
+                                setHsv(FloatArray(3).also { colorToHsv(swatch, it) })
                             },
                         )
                     }
@@ -114,7 +113,7 @@ fun ColorPickerDialog(
                     onValueChange = { text ->
                         typedHex = text
                         parseHexColorOrNull(text)?.let { parsed ->
-                            hsv = FloatArray(3).also { AndroidColor.colorToHSV(parsed, it) }
+                            hsv = FloatArray(3).also { colorToHsv(parsed, it) }
                         }
                     },
                     label = { Text("Hex") },
@@ -135,3 +134,46 @@ fun ColorPickerDialog(
 private fun Modifier.dragOrTap(onPoint: (Offset, IntSize) -> Unit): Modifier =
     pointerInput(Unit) { detectTapGestures { onPoint(it, size) } }
         .pointerInput(Unit) { detectDragGestures { change, _ -> onPoint(change.position, size) } }
+
+
+    // Pure-Kotlin replacements for android.graphics.Color's HSV helpers (T014):
+    // standard sRGB<->HSV conversions, hue in degrees out of 360.
+    private fun colorToHsv(argb: Int, hsv: FloatArray) {
+        val r = (argb shr 16 and 0xFF) / 255f
+        val g = (argb shr 8 and 0xFF) / 255f
+        val b = (argb and 0xFF) / 255f
+        val max = maxOf(r, g, b)
+        val min = minOf(r, g, b)
+        val delta = max - min
+        var hue = 0f
+        if (delta != 0f) {
+            hue = when (max) {
+                r -> 60f * (((g - b) / delta) % 6f)
+                g -> 60f * (((b - r) / delta) + 2f)
+                else -> 60f * (((r - g) / delta) + 4f)
+            }
+            if (hue < 0f) hue += 360f
+        }
+        hsv[0] = hue
+        hsv[1] = if (max == 0f) 0f else delta / max
+        hsv[2] = max
+    }
+
+    private fun hsvToColor(hsv: FloatArray): Int {
+        val h = ((hsv[0] % 360f) + 360f) % 360f
+        val s = hsv[1].coerceIn(0f, 1f)
+        val v = hsv[2].coerceIn(0f, 1f)
+        val c = v * s
+        val x = c * (1f - kotlin.math.abs((h / 60f) % 2f - 1f))
+        val m = v - c
+        val (r, g, b) = when {
+            h < 60f -> Triple(c, x, 0f)
+            h < 120f -> Triple(x, c, 0f)
+            h < 180f -> Triple(0f, c, x)
+            h < 240f -> Triple(0f, x, c)
+            h < 300f -> Triple(x, 0f, c)
+            else -> Triple(c, 0f, x)
+        }
+        fun chan(f: Float) = ((f + m) * 255f + 0.5f).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (chan(r) shl 16) or (chan(g) shl 8) or chan(b)
+    }

@@ -12,7 +12,7 @@ import urllib.request
 
 DEFAULT_URL = "https://raw.githubusercontent.com/Gogh-Co/Gogh/master/data/themes-min.json"
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_OUTPUT = REPO_ROOT / "app" / "src" / "main" / "assets" / "gogh_themes.json"
+DEFAULT_OUTPUT = REPO_ROOT / "shared-ui" / "src" / "commonMain" / "composeResources" / "files" / "gogh_themes.json"
 MIN_EXPECTED_THEMES = 1000
 HEX_RE = re.compile(r"^#?([0-9a-fA-F]{6})$")
 

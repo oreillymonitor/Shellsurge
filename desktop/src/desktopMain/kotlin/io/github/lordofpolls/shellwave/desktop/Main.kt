@@ -72,12 +72,26 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Linux desktop entry point (specs/001-linux-desktop-client, US1/T025): single Compose
- * window, collapsible host sidebar, tab strip, live SSH terminals, TOFU dialog, and
- * close confirmation while sessions are active. Passwords/passphrases are kept in memory
- * only until the US2 vault (`MasterKeyProvider`) lands - host rows persist (non-secret).
+ * Linux desktop entry point (specs/001-linux-desktop-client, US1/T025 + T026): single
+ * Compose window, collapsible host sidebar, tab strip, live SSH terminals, TOFU dialog,
+ * close confirmation while sessions are active, and single-instance `ssh://` forwarding
+ * via [SingleInstanceGuard]. Passwords/passphrases are kept in memory only until the
+ * US2 vault (`MasterKeyProvider`) lands - host rows persist (non-secret).
  */
-fun main() = application {
+fun main(args: Array<String>) {
+    val activateUri = args.firstOrNull { it.startsWith("ssh://") }
+    val guard = SingleInstanceGuard()
+    when (guard.tryAcquire(activateUri)) {
+        SingleInstanceGuard.AcquireResult.Primary -> runApplication(guard, activateUri)
+        SingleInstanceGuard.AcquireResult.SecondaryNotified -> {
+            println("ShellSurge is already running; activated the existing window.")
+            guard.close()
+        }
+        is SingleInstanceGuard.AcquireResult.Unguarded -> runApplication(guard, activateUri)
+    }
+}
+
+private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = application {
     val dataDir = xdgDir("XDG_DATA_HOME", ".local/share").resolve("shellsurge").apply { mkdirs() }
     val configDir = xdgDir("XDG_CONFIG_HOME", ".config").resolve("shellsurge").apply { mkdirs() }
 
@@ -188,6 +202,38 @@ fun main() = application {
             container.keyValueStore.putInt("window.widthDp", lastWindowW.toInt())
             container.keyValueStore.putInt("window.heightDp", lastWindowH.toInt())
         }
+    }
+
+    // Single-instance activation (T026): a secondary launch (or an ssh:// click via the
+    // desktop entry's x-scheme-handler) raises this window and routes the URI through the
+    // normal saved-host connect path — TOFU verification is never bypassed.
+    val pendingActivate = remember { kotlinx.coroutines.flow.MutableStateFlow(initialUri) }
+    var activateSignal by remember { mutableStateOf(0) }
+    DisposableEffect(Unit) {
+        guard.startServing { uri ->
+            scope.launch(Dispatchers.Main) {
+                pendingActivate.value = uri
+                activateSignal++
+            }
+        }
+        onDispose { guard.close() }
+    }
+    LaunchedEffect(activateSignal) {
+        if (activateSignal > 0) windowState.isMinimized = false
+    }
+    LaunchedEffect(pendingActivate.value, hosts) {
+        val uri = pendingActivate.value ?: return@LaunchedEffect
+        val target = SingleInstanceGuard.parseSshUri(uri) ?: run {
+            pendingActivate.value = null
+            return@LaunchedEffect
+        }
+        val match = hosts.firstOrNull {
+            it.hostname == target.host && it.port == target.port &&
+                (target.username == null || target.username == it.username)
+        } ?: return@LaunchedEffect
+        pendingActivate.value = null
+        windowState.isMinimized = false
+        connectHost(match)
     }
 
     Window(

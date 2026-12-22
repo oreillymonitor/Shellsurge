@@ -127,9 +127,10 @@ jobs:
           finish = set(m.get("finish-args", []))
           assert finish <= allowed, f"finish-args outside allowlist: {finish - allowed}"
           assert "--socket=x11" in finish, "x11 socket required (Compose/AWT needs DISPLAY)"
-          text = open("flatpak/io.github.oreillymonitor.shellsurge.yml").read()
-          for forbidden in ("--filesystem=host", "--filesystem=home", "org.freedesktop.secrets", "org.freedesktop.Flatpak", "--device=all"):
-              assert forbidden not in text, f"forbidden permission present: {forbidden}"
+          for arg in finish:
+              assert not arg.startswith("--filesystem"), f"broad filesystem permission: {arg}"
+              assert "secrets" not in arg and "org.freedesktop.Flatpak" not in arg, f"forbidden permission: {arg}"
+              assert arg != "--device=all", "device=all is forbidden"
           print("Flatpak manifest audit PASS:", sorted(finish))
           PYEOF
 

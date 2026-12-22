@@ -3,6 +3,7 @@ package io.github.lordofpolls.shellwave
 import io.github.lordofpolls.shellwave.di.appContainer
 
 import io.github.lordofpolls.shellwave.di.AndroidAppContainer
+import io.github.lordofpolls.shellwave.di.AndroidSafLauncherImpl
 
 import io.github.lordofpolls.shellwave.platform.keyValueStore
 
@@ -364,6 +365,10 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // SAF bridge for PlatformFileTransfer (T043): ActivityResult launchers must be
+        // registered before STARTED, which constructing the impl here satisfies.
+        (container.core.platformFileTransfer as? io.github.lordofpolls.shellwave.platform.AndroidFileTransfer)
+            ?.launcher = AndroidSafLauncherImpl(this)
         if (SecurityPreferences.isHideInRecentsEnabled(this.keyValueStore())) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }

@@ -174,6 +174,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     var editRemoteText by remember { mutableStateOf<String?>(null) }
     var editorError by remember { mutableStateOf<String?>(null) }
     var showShortcuts by remember { mutableStateOf(false) }
+    var browseTabId by remember { mutableStateOf<Long?>(null) }
     var showAbout by remember { mutableStateOf(false) }
     var tunnelsVersion by remember { mutableStateOf(0) }
     val allScripts by container.scriptDao.observeAll().collectAsState(initial = emptyList())
@@ -430,7 +431,48 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         title = "ShellSurge",
         state = windowState,
     ) {
-        SideEffect { awtWindowRef.value = window }
+        SideEffect {
+            awtWindowRef.value = window
+            // Drag-and-drop file upload onto the window (T043): AWT DropTarget because
+            // CMP 1.12 desktop exposes no public Modifier.dragAndDropTarget. Drops land
+            // in the selected tab's home directory over its live SFTP session.
+            window.dropTarget = java.awt.dnd.DropTarget().apply {
+                addDropTargetListener(object : java.awt.dnd.DropTargetListener {
+                    override fun dragEnter(dtde: java.awt.dnd.DropTargetDragEvent) = Unit
+                    override fun dragExit(dtde: java.awt.dnd.DropTargetEvent) = Unit
+                    override fun dragOver(dtde: java.awt.dnd.DropTargetDragEvent) = Unit
+                    override fun dropActionChanged(dtde: java.awt.dnd.DropTargetDragEvent) = Unit
+                    override fun drop(dtde: java.awt.dnd.DropTargetDropEvent) {
+                        runCatching {
+                            val supported = dtde.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.javaFileListFlavor)
+                            dtde.acceptDrop(
+                                if (supported) java.awt.dnd.DnDConstants.ACTION_COPY
+                                else java.awt.dnd.DnDConstants.ACTION_NONE
+                            )
+                            if (supported) {
+                                val files = (dtde.transferable.getTransferData(
+                                    java.awt.datatransfer.DataFlavor.javaFileListFlavor,
+                                ) as? List<*>)?.filterIsInstance<java.io.File>()?.filter { it.isFile }
+                                val tab = tabs.firstOrNull { it.id == selectedTabId }
+                                if (tab != null && !files.isNullOrEmpty()) {
+                                    scope.launch(Dispatchers.IO) {
+                                        files.forEach { file ->
+                                            val ref = io.github.lordofpolls.shellwave.platform.LocalFileRef(
+                                                displayName = file.name,
+                                                sizeBytes = file.length(),
+                                                opener = { runCatching { java.io.FileInputStream(file) }.getOrNull() },
+                                            )
+                                            tab.session.uploadFile(file.name, ref)
+                                        }
+                                    }
+                                }
+                            }
+                            dtde.dropComplete(supported)
+                        }
+                    }
+                })
+            }
+        }
         MaterialTheme {
             Row(Modifier.fillMaxSize()) {
                 HostSidebar(
@@ -495,6 +537,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                 editTabId = selected.id
                                 showEditPathPrompt = true
                             },
+                            onBrowseFiles = { browseTabId = selected.id },
                         )
                     }
                 }
@@ -711,6 +754,16 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     TextButton(onClick = { showAbout = false }) { Text("Close") }
                 },
             )
+        }
+
+        browseTabId?.let { tabId ->
+            tabs.firstOrNull { it.id == tabId }?.let { tab ->
+                SftpBrowserDialog(
+                    session = tab.session,
+                    fileTransfer = container.platformFileTransfer,
+                    onDismiss = { browseTabId = null },
+                )
+            }
         }
 
         tunnelsHost?.let { host ->
@@ -1055,6 +1108,7 @@ private fun DesktopTerminalView(
     onCycleTab: (Int) -> Unit,
     onUserActivity: () -> Unit = {},
     onEditRemoteFile: () -> Unit = {},
+    onBrowseFiles: () -> Unit = {},
 ) {
     DisposableEffect(session) {
         onDispose { /* session lifecycle owned by tab close / window exit */ }
@@ -1076,6 +1130,7 @@ private fun DesktopTerminalView(
         BoxWithStatus(status, session.label)
         Row {
             TextButton(onClick = onEditRemoteFile) { Text("Open remote file…") }
+            TextButton(onClick = onBrowseFiles) { Text("Browse files…") }
         }
         androidx.compose.foundation.layout.Box(
             Modifier
@@ -1776,6 +1831,151 @@ private fun AiSettingsPanel(
             saveNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }
+}
+
+/**
+ * SFTP file browser for the selected session (T043 remainder): remote listing with
+ * navigation, download of the selected file, and upload of picked local files — all
+ * through the shared session SFTP surface and `PlatformFileTransfer`.
+ */
+@Composable
+private fun SftpBrowserDialog(
+    session: DesktopSshSession,
+    fileTransfer: io.github.lordofpolls.shellwave.platform.PlatformFileTransfer,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var path by remember(session) { mutableStateOf(".") }
+    var entries by remember(session) {
+        mutableStateOf<List<io.github.lordofpolls.shellwave.ssh.RemoteEntry>>(emptyList())
+    }
+    var status by remember(session) { mutableStateOf<String?>(null) }
+    var selectedPath by remember(session) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(path) {
+        status = "Loading $path…"
+        session.listRemoteDirectory(path).fold(
+            onSuccess = { listing ->
+                path = listing.path
+                entries = listing.entries.sortedWith(
+                    compareByDescending<io.github.lordofpolls.shellwave.ssh.RemoteEntry> { it.isDirectory }
+                        .thenBy { it.name.lowercase() },
+                )
+                status = null
+            },
+            onFailure = { status = "List failed: ${it.message}" },
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Files — ${session.label}") },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Row {
+                    OutlinedTextField(
+                        value = path,
+                        onValueChange = { path = it },
+                        label = { Text("Remote path") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { path = path }) { Text("Go") }
+                }
+                Row {
+                    TextButton(
+                        enabled = path != "/" && path != ".",
+                        onClick = {
+                            val parent = path.substringBeforeLast('/', "")
+                            path = parent.ifBlank { if (path.startsWith('/')) "/" else "." }
+                        },
+                    ) { Text("Up") }
+                    TextButton(onClick = {
+                        scope.launch {
+                            val picked = fileTransfer.pickFilesToUpload()
+                            picked.forEach { ref ->
+                                status = "Uploading ${ref.displayName}…"
+                                val remote = joinRemote(path, ref.displayName)
+                                session.uploadFile(remote, ref) { done, total ->
+                                    status = "Uploading ${ref.displayName}: $done/$total"
+                                }.fold(
+                                    onSuccess = { status = "Uploaded ${ref.displayName}" },
+                                    onFailure = { status = "Upload ${ref.displayName} failed: ${it.message}" },
+                                )
+                            }
+                            // Refresh listing after uploads.
+                            path = path
+                        }
+                    }) { Text("Upload…") }
+                    TextButton(
+                        enabled = selectedPath != null,
+                        onClick = {
+                            val file = selectedPath ?: return@TextButton
+                            val name = file.substringAfterLast('/')
+                            scope.launch {
+                                val target = fileTransfer.pickDownloadTarget(name)
+                                if (target == null) {
+                                    status = "Download cancelled."
+                                    return@launch
+                                }
+                                status = "Downloading $name…"
+                                session.downloadFile(file, target) { done, total ->
+                                    status = "Downloading $name: $done/$total"
+                                }.fold(
+                                    onSuccess = { status = "Downloaded $name" },
+                                    onFailure = { status = "Download $name failed: ${it.message}" },
+                                )
+                            }
+                        },
+                    ) { Text("Download") }
+                }
+                status?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 4.dp))
+                }
+                if (entries.isEmpty()) {
+                    Text("Empty directory.", style = MaterialTheme.typography.bodySmall)
+                }
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    entries.forEach { entry ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedPath = entry.path
+                                    if (entry.isDirectory) path = entry.path
+                                }
+                                .padding(vertical = 4.dp),
+                        ) {
+                            Text(
+                                (if (entry.isDirectory) "📁 " else "📄 ") + entry.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (!entry.isDirectory && entry.size >= 0) {
+                                Text(
+                                    formatBytes(entry.size),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+private fun joinRemote(dir: String, name: String): String =
+    if (dir.endsWith('/')) dir + name else "$dir/$name"
+
+private fun formatBytes(size: Long): String = when {
+    size < 1024 -> "$size B"
+    size < 1024 * 1024 -> "${size / 1024} KiB"
+    size < 1024 * 1024 * 1024 -> "${size / (1024 * 1024)} MiB"
+    else -> "${size / (1024 * 1024 * 1024)} GiB"
 }
 
 @Composable

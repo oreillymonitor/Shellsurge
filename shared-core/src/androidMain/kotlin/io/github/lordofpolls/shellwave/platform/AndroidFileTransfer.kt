@@ -24,8 +24,11 @@ interface AndroidSafLauncher {
  */
 class AndroidFileTransfer(
     context: Context,
-    private val launcher: AndroidSafLauncher? = null,
+    launcher: AndroidSafLauncher? = null,
 ) : PlatformFileTransfer {
+
+    /** Set by the hosting Activity (SAF needs one); null = pickers unavailable. */
+    var launcher: AndroidSafLauncher? = launcher
 
     private val appContext: Context = context.applicationContext
 

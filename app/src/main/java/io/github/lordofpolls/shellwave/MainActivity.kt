@@ -150,8 +150,8 @@ import io.github.lordofpolls.shellwave.feature.session.SharedAttachment
 import io.github.lordofpolls.shellwave.feature.session.buildSharedPrompt
 import io.github.lordofpolls.shellwave.feature.session.cdCommand
 import io.github.lordofpolls.shellwave.feature.session.extractIncomingShare
-import io.github.lordofpolls.shellwave.feature.settings.ConfigExporter
-import io.github.lordofpolls.shellwave.feature.settings.ConfigImporter
+import io.github.lordofpolls.shellwave.feature.settings.AndroidConfigExporter
+import io.github.lordofpolls.shellwave.feature.settings.AndroidConfigImporter
 import io.github.lordofpolls.shellwave.feature.settings.KeyBarLayoutsScreen
 import io.github.lordofpolls.shellwave.feature.settings.KnownHostsScreen
 import io.github.lordofpolls.shellwave.feature.settings.LicenseScreen
@@ -316,9 +316,9 @@ class MainActivity : FragmentActivity() {
 
     internal val scriptRunner: ScriptRunner by lazy { container.scriptRunner }
 
-    internal val configExporter: ConfigExporter by lazy { container.configExporter }
+    internal val configExporter: AndroidConfigExporter by lazy { container.configExporter }
 
-    internal val configImporter: ConfigImporter by lazy { container.configImporter }
+    internal val configImporter: AndroidConfigImporter by lazy { container.configImporter }
 
     internal val keyEnrolment: KeyEnrolment by lazy { container.keyEnrolment }
 

@@ -19,7 +19,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.Instant
 
 class ConfigImportTest {
     private val credential =
@@ -145,7 +144,7 @@ class ConfigImportTest {
         colorSchemes = listOf(scheme),
         keyBarLayouts = listOf(layout),
         settings = settings,
-        exportedAt = Instant.parse("2026-08-25T10:00:00Z"),
+        exportedAt = "2026-08-25T10:00:00Z",
     )
 
     @Test

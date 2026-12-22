@@ -12,7 +12,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.Instant
 
 class ConfigExportTest {
     /** Marker bytes, not a real secret - but they are what [buildConfigExport] must not write out. */
@@ -61,7 +60,7 @@ class ConfigExportTest {
         colorSchemes = colorSchemes,
         keyBarLayouts = keyBarLayouts,
         settings = settings,
-        exportedAt = Instant.parse("2026-08-25T10:00:00Z"),
+        exportedAt = "2026-08-25T10:00:00Z",
     )
 
     @Test

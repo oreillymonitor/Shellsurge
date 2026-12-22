@@ -9,8 +9,8 @@ import io.github.lordofpolls.shellwave.core.crypto.VaultCrypto
 import io.github.lordofpolls.shellwave.core.db.createShellwaveDatabase
 import io.github.lordofpolls.shellwave.core.net.HostReachabilityProbe
 import io.github.lordofpolls.shellwave.core.net.TailscaleManager
-import io.github.lordofpolls.shellwave.feature.settings.ConfigExporter
-import io.github.lordofpolls.shellwave.feature.settings.ConfigImporter
+import io.github.lordofpolls.shellwave.feature.settings.AndroidConfigExporter
+import io.github.lordofpolls.shellwave.feature.settings.AndroidConfigImporter
 import io.github.lordofpolls.shellwave.platform.AndroidPlatformClipboard
 import io.github.lordofpolls.shellwave.platform.AndroidPlatformLinkOpener
 import io.github.lordofpolls.shellwave.platform.AndroidFileTransfer
@@ -119,7 +119,7 @@ class AndroidAppContainer(
     val hostReachabilityProbe: HostReachabilityProbe by lazy {
         HostReachabilityProbe(appContext, hostDao)
     }
-    val configExporter: ConfigExporter by lazy { ConfigExporter(appContext, database) }
-    val configImporter: ConfigImporter by lazy { ConfigImporter(appContext, database) }
+    val configExporter: AndroidConfigExporter by lazy { AndroidConfigExporter(appContext, database) }
+    val configImporter: AndroidConfigImporter by lazy { AndroidConfigImporter(appContext, database) }
     val supporterBilling: SupporterBilling by lazy { supporterBillingProvider() }
 }

@@ -2,6 +2,9 @@ package io.github.lordofpolls.shellwave.di
 
 import io.github.lordofpolls.shellwave.core.db.DesktopDatabaseFactory
 import io.github.lordofpolls.shellwave.platform.DesktopKeyValueStore
+import io.github.lordofpolls.shellwave.platform.DesktopPlatformClipboard
+import io.github.lordofpolls.shellwave.platform.DesktopPlatformLinkOpener
+import io.github.lordofpolls.shellwave.platform.DesktopSystemAppearanceProvider
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -20,6 +23,9 @@ class AppContainerTest {
         val container = AppContainer(
             databaseProvider = { DesktopDatabaseFactory.create(dbFile) },
             keyValueStore = DesktopKeyValueStore(File(tmp.root, "prefs.json")),
+            platformClipboard = DesktopPlatformClipboard(),
+            platformLinkOpener = DesktopPlatformLinkOpener(),
+            systemAppearance = DesktopSystemAppearanceProvider(),
         )
         try {
             assertSame(container.database, container.database)

@@ -2,6 +2,9 @@ package io.github.lordofpolls.shellwave.di
 
 import io.github.lordofpolls.shellwave.core.db.ShellwaveDatabase
 import io.github.lordofpolls.shellwave.platform.KeyValueStore
+import io.github.lordofpolls.shellwave.platform.PlatformClipboard
+import io.github.lordofpolls.shellwave.platform.PlatformLinkOpener
+import io.github.lordofpolls.shellwave.platform.SystemAppearanceProvider
 
 /**
  * Manual compile-time DI graph for the platform-neutral core (T012, replaces Hilt).
@@ -17,6 +20,9 @@ import io.github.lordofpolls.shellwave.platform.KeyValueStore
 class AppContainer(
     private val databaseProvider: () -> ShellwaveDatabase,
     val keyValueStore: KeyValueStore,
+    val platformClipboard: PlatformClipboard,
+    val platformLinkOpener: PlatformLinkOpener,
+    val systemAppearance: SystemAppearanceProvider,
 ) {
     val database: ShellwaveDatabase by lazy { databaseProvider() }
 

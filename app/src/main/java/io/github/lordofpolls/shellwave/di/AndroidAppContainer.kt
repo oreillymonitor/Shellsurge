@@ -11,6 +11,9 @@ import io.github.lordofpolls.shellwave.core.net.HostReachabilityProbe
 import io.github.lordofpolls.shellwave.core.net.TailscaleManager
 import io.github.lordofpolls.shellwave.feature.settings.ConfigExporter
 import io.github.lordofpolls.shellwave.feature.settings.ConfigImporter
+import io.github.lordofpolls.shellwave.platform.AndroidPlatformClipboard
+import io.github.lordofpolls.shellwave.platform.AndroidPlatformLinkOpener
+import io.github.lordofpolls.shellwave.platform.AndroidSystemAppearanceProvider
 import io.github.lordofpolls.shellwave.platform.keyValueStore
 import io.github.lordofpolls.shellwave.service.SessionAlerts
 import io.github.lordofpolls.shellwave.ssh.HostVerificationGate
@@ -43,6 +46,9 @@ class AndroidAppContainer(
         AppContainer(
             databaseProvider = { createShellwaveDatabase(appContext) },
             keyValueStore = appContext.keyValueStore(),
+            platformClipboard = AndroidPlatformClipboard(appContext),
+            platformLinkOpener = AndroidPlatformLinkOpener(appContext),
+            systemAppearance = AndroidSystemAppearanceProvider(appContext),
         )
     }
 

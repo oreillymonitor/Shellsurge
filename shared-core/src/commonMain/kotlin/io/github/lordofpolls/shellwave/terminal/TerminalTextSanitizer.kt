@@ -104,7 +104,7 @@ object TerminalTextSanitizer {
      * Strips ANSI escapes, box-drawing borders, TUI footers/input placeholders, progress bars,
      * tmux status bars, and verbose unified diffs without slicing away older lines.
      */
-    internal fun stripTuiChrome(raw: String): List<String> {
+    fun stripTuiChrome(raw: String): List<String> {
         val noAnsi = ANSI_PATTERN.replace(raw, "")
         val rawLines = noAnsi.lines()
         val normalized = mutableListOf<String>()

@@ -1,6 +1,5 @@
 package io.github.lordofpolls.shellwave.terminal
 
-import java.io.ByteArrayOutputStream
 
 data class Osc8Hyperlink(
     val uri: String,
@@ -23,12 +22,12 @@ class Osc8LinkTracker(private val maxEntries: Int = 64) {
 
     private val lock = Any()
     private var state = State.NORMAL
-    private val oscBuffer = ByteArrayOutputStream()
+    private val oscBuffer = ByteSink()
     private var oscTooLong = false
 
     private var activeUri: String? = null
     private var activeId: String? = null
-    private val segmentBuffer = ByteArrayOutputStream()
+    private val segmentBuffer = ByteSink()
     private val activeSegments = mutableListOf<String>()
 
     private val recorded = ArrayDeque<Osc8Hyperlink>()
@@ -136,7 +135,7 @@ class Osc8LinkTracker(private val maxEntries: Int = 64) {
 
     private fun appendOscByteLocked(b: Int) {
         if (oscTooLong) return
-        if (oscBuffer.size() < MAX_OSC_BYTES) {
+        if (oscBuffer.size < MAX_OSC_BYTES) {
             oscBuffer.write(b)
         } else {
             oscTooLong = true
@@ -145,17 +144,17 @@ class Osc8LinkTracker(private val maxEntries: Int = 64) {
 
     private fun appendLabelByteLocked(b: Int) {
         if (activeUri == null) return
-        if (segmentBuffer.size() < MAX_LABEL_BYTES) {
+        if (segmentBuffer.size < MAX_LABEL_BYTES) {
             segmentBuffer.write(b)
         }
     }
 
     private fun flushActiveSegmentLocked() {
-        if (activeUri == null || segmentBuffer.size() == 0) {
+        if (activeUri == null || segmentBuffer.size == 0) {
             segmentBuffer.reset()
             return
         }
-        val text = segmentBuffer.toString(Charsets.UTF_8.name()).trim()
+        val text = segmentBuffer.decodeUtf8().trim()
         segmentBuffer.reset()
         if (text.isNotEmpty() && activeSegments.size < 16) {
             activeSegments += text
@@ -163,8 +162,8 @@ class Osc8LinkTracker(private val maxEntries: Int = 64) {
     }
 
     private fun finishOscLocked() {
-        if (!oscTooLong && oscBuffer.size() > 0) {
-            val payload = oscBuffer.toString(Charsets.UTF_8.name())
+        if (!oscTooLong && oscBuffer.size > 0) {
+            val payload = oscBuffer.decodeUtf8()
             if (payload.startsWith("8;")) {
                 handleOsc8Locked(payload.substring(2))
             }
@@ -230,4 +229,13 @@ class Osc8LinkTracker(private val maxEntries: Int = 64) {
         }
         return null
     }
+}
+
+/** Minimal growable byte sink replacing java.io.ByteArrayOutputStream in common code. */
+private class ByteSink {
+    private val bytes = mutableListOf<Byte>()
+    val size: Int get() = bytes.size
+    fun write(b: Int) { bytes.add(b.toByte()) }
+    fun reset() { bytes.clear() }
+    fun decodeUtf8(): String = bytes.toByteArray().decodeToString()
 }

@@ -2,10 +2,6 @@ package io.github.lordofpolls.shellwave.terminal
 
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.WcWidth
-import java.net.URI
-import java.net.URLDecoder
-import java.nio.charset.StandardCharsets
-import java.util.regex.Pattern
 import kotlin.math.max
 import kotlin.math.min
 
@@ -58,23 +54,23 @@ data class TerminalLink(
 
 // Excludes whitespace, quotes/brackets that wrap URLs, and Unicode box-drawing / block glyphs
 // (`\u2500-\u259F`) used by TUI frames.
-private val URL_PATTERN: Pattern =
-    Pattern.compile("""[a-zA-Z][a-zA-Z0-9+.-]*://[^\s<>"'`\u2500-\u259F]+""")
+private val URL_PATTERN: Regex =
+    Regex("""[a-zA-Z][a-zA-Z0-9+.-]*://[^\s<>"'`\u2500-\u259F]+""")
 
 // Loose: octets aren't range-checked. A false positive makes a non-address tappable, which Copy or
 // a failed Open recovers from; a missed real IP is worse for a feature that exists to tap the IP
 // you are looking at.
-private val IP_PATTERN: Pattern =
-    Pattern.compile("""\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d{1,5})?\b""")
+private val IP_PATTERN: Regex =
+    Regex("""\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d{1,5})?\b""")
 
 // Bare absolute paths, optionally followed by :line or :line:col from compiler diagnostics.
 // The lookbehind keeps it from firing mid-URL, leaving the "/foo" in "http://host/foo" to URL_PATTERN.
-private val PATH_PATTERN: Pattern = Pattern.compile("""(?<![\w/])(/[\w.\-_/]+)(?::(\d+)(?::\d+)?)?""")
+private val PATH_PATTERN: Regex = Regex("""(?<![\w/])(/[\w.\-_/]+)(?::(\d+)(?::\d+)?)?""")
 
 // Relative project file paths with common source/config extensions and optional :line(:col),
 // e.g. app/src/main/Foo.kt:142:9 or src/index.ts:18. Requiring a slash avoids false matches on
 // dotted prose words like "e.g." or "foo.bar".
-private val RELATIVE_CODE_PATH_PATTERN: Pattern = Pattern.compile(
+private val RELATIVE_CODE_PATH_PATTERN: Regex = Regex(
     """(?<![\w/.-])((?:[\w.-]+/)+[\w.-]+\.(?:kt|kts|java|py|ts|tsx|js|jsx|rs|go|c|cc|cpp|h|hpp|rb|php|cs|swift|sh|yaml|yml|json|toml|xml|md|gradle|sql|css|scss|html))(?::(\d+)(?::\d+)?)?"""
 )
 
@@ -108,7 +104,7 @@ private fun isBoxDrawingOrBlockChar(ch: Char): Boolean = ch in '\u2500'..'\u259F
  * Strips common trailing sentence punctuation and unbalanced closing brackets from a regex-matched
  * URL while preserving balanced parentheses inside URLs like Wikipedia links.
  */
-internal fun trimTrailingUrlPunctuation(raw: String): String {
+fun trimTrailingUrlPunctuation(raw: String): String {
     var end = raw.length
     while (end > 0) {
         val last = raw[end - 1]
@@ -290,7 +286,7 @@ private fun extractHardWrappedUrlContinuation(
 
         val innerTrimmed = line.substring(tokenStart, innerEnd).trimEnd()
         if (innerTrimmed.isEmpty() || innerTrimmed.any { isBoxDrawingOrBlockChar(it) }) break
-        if (URL_PATTERN.matcher(innerTrimmed).lookingAt()) break
+        if (URL_PATTERN.find(innerTrimmed)?.range?.first == 0) break
 
         var tokenEnd = tokenStart
         while (tokenEnd < innerEnd) {
@@ -367,7 +363,7 @@ private fun extractHardWrappedUrlContinuation(
  * Pure row-text extractor for linkified URLs, IP addresses, and file paths. Split out so JVM tests
  * can exercise column mapping and path detection without constructing a full [TerminalEmulator].
  */
-internal fun findLinksInLine(line: String, row: Int): List<TerminalLink> =
+fun findLinksInLine(line: String, row: Int): List<TerminalLink> =
     findLinksInSnapshots(
         listOf(
             TerminalRowSnapshot(
@@ -382,7 +378,7 @@ internal fun findLinksInLine(line: String, row: Int): List<TerminalLink> =
  * Multi-row link extractor supporting soft-wrapped terminal rows, hard-wrapped/TUI-boxed URLs,
  * trailing punctuation cleanup, and OSC 8 hyperlink label matching.
  */
-internal fun findLinksInSnapshots(
+fun findLinksInSnapshots(
     snapshots: List<TerminalRowSnapshot>,
     osc8Links: List<Osc8Hyperlink> = emptyList(),
 ): List<TerminalLink> {
@@ -443,10 +439,9 @@ internal fun findLinksInSnapshots(
     // Pass 2: URLs (with soft-wrap + hard-wrap stitching) across logical lines.
     for (logical in logicalLines) {
         if (logical.text.isBlank()) continue
-        val matcher = URL_PATTERN.matcher(logical.text)
-        while (matcher.find()) {
-            val rawStart = matcher.start()
-            val rawMatch = matcher.group() ?: continue
+        for (match in URL_PATTERN.findAll(logical.text)) {
+            val rawStart = match.range.first
+            val rawMatch = match.value
             val trimmedMatch = trimTrailingUrlPunctuation(rawMatch)
             if (trimmedMatch.isEmpty()) continue
             val trimmedEnd = rawStart + trimmedMatch.length
@@ -487,7 +482,7 @@ internal fun findLinksInSnapshots(
     // Pass 3: IPs, absolute paths, and relative code paths across logical lines, skipping anything
     // already claimed by URLs or OSC 8 links.
     fun collectSecondary(
-        pattern: Pattern,
+        pattern: Regex,
         type: LinkType,
         pathGroup: Int = 0,
         lineGroup: Int? = null,
@@ -495,17 +490,17 @@ internal fun findLinksInSnapshots(
         for (logical in logicalLines) {
             if (logical.text.isBlank()) continue
             val trimmedLine = logical.text.trim()
-            val matcher = pattern.matcher(logical.text)
-            while (matcher.find()) {
-                val matchEnd = matcher.end()
-                val textStart = matcher.start(pathGroup)
-                val textEnd = matcher.end(pathGroup)
+            for (match in pattern.findAll(logical.text)) {
+                val matchEnd = match.range.last + 1
+                val groupRange = match.groups[pathGroup]?.range
+                val textStart = groupRange?.first ?: -1
+                val textEnd = groupRange?.last?.plus(1) ?: -1
                 if (textStart < 0 || textEnd <= textStart) continue
                 // Make optional :line suffix part of the tappable span too.
                 val spans = spansFromCharRange(logical.cellCoords, textStart, matchEnd)
                 if (spans.isEmpty() || isSpanOccupied(spans)) continue
-                val matchedText = matcher.group(pathGroup) ?: continue
-                val lineNo = lineGroup?.let { grp -> matcher.group(grp)?.toIntOrNull() }
+                val matchedText = match.groups[pathGroup]?.value ?: continue
+                val lineNo = lineGroup?.let { grp -> match.groups[grp]?.value?.toIntOrNull() }
                 val first = spans.first()
                 results += TerminalLink(
                     type = type,
@@ -642,9 +637,8 @@ fun extractUrlFromSelection(selectedText: String): String? {
     }
     if (cleanedLines.isEmpty()) return null
     val joined = cleanedLines.joinToString("")
-    val matcher = URL_PATTERN.matcher(joined)
-    if (!matcher.find()) return null
-    val candidate = trimTrailingUrlPunctuation(matcher.group() ?: return null)
+    val match = URL_PATTERN.find(joined) ?: return null
+    val candidate = trimTrailingUrlPunctuation(match.value)
     return candidate.takeIf { it.isNotBlank() }
 }
 
@@ -653,8 +647,9 @@ fun extractUrlFromSelection(selectedText: String): String? {
  * loopback (`localhost` / `127.0.0.1` / `::1`) on an unprivileged port, or a direct loopback URL.
  */
 fun detectLocalhostCallback(url: String): LocalhostCallbackInfo? {
-    val uri = runCatching { URI(url) }.getOrNull() ?: return null
-    val rawQuery = uri.rawQuery
+    if (url.any { it.isWhitespace() || it.code < 0x20 }) return null
+    val rawQuery = url.substringAfter('?', missingDelimiterValue = "").substringBefore('#')
+        .takeIf { it.isNotEmpty() }
     if (!rawQuery.isNullOrBlank()) {
         for (pair in rawQuery.split('&')) {
             val eq = pair.indexOf('=')
@@ -687,9 +682,9 @@ fun detectLocalhostCallback(url: String): LocalhostCallbackInfo? {
 }
 
 fun urlDisplayHost(url: String): String {
-    val uri = runCatching { URI(url) }.getOrNull() ?: return "Open link"
-    val host = uri.host?.takeIf { it.isNotBlank() } ?: return uri.scheme ?: "Open link"
-    return if (uri.port > 0) "$host:${uri.port}" else host
+    val parsed = parseUriAuthority(url) ?: return "Open link"
+    val host = parsed.second.takeIf { it.isNotBlank() } ?: return parsed.first ?: "Open link"
+    return if (parsed.third > 0) "$host:${parsed.third}" else host
 }
 
 fun classifyLinkScheme(url: String): SessionLinkCategory {
@@ -724,19 +719,11 @@ private val FILE_LINE_SUFFIX_REGEX = Regex(""":(\d+)(?::\d+)?$""")
 fun extractFileUriPath(url: String): String? {
     if (!url.startsWith("file://", ignoreCase = true)) return null
     val rawPath = runCatching {
-        val uri = URI(url)
-        if (!uri.scheme.equals("file", ignoreCase = true)) return@runCatching null
-        uri.rawPath?.takeIf { it.isNotEmpty() }
-    }.getOrNull() ?: run {
-        val withoutScheme = url.substring(7)
-        val withoutFragOrQuery = withoutScheme.substringBefore('#').substringBefore('?')
-        val normalized = if (withoutFragOrQuery.startsWith("localhost/", ignoreCase = true)) {
-            withoutFragOrQuery.substring("localhost".length)
-        } else {
-            withoutFragOrQuery
-        }
-        normalized.takeIf { it.startsWith("/") }
-    } ?: return null
+        // URI path portion: everything from the first '/' after scheme+authority.
+        val rest = url.substring(7).substringBefore('#').substringBefore('?')
+        val slash = rest.indexOf('/')
+        if (slash < 0) null else rest.substring(slash).takeIf { it.isNotEmpty() }
+    }.getOrNull() ?: return null
 
     val decoded = decodePercentEncodedPath(rawPath)
     val strippedLineSuffix = FILE_LINE_SUFFIX_REGEX.replace(decoded, "")
@@ -756,20 +743,78 @@ fun linkDisplayTitle(link: TerminalLink): String {
 
 private fun decodePercentEncodedPath(raw: String): String {
     val safeForUrlDecoder = raw.replace("+", "%2B")
-    return runCatching { URLDecoder.decode(safeForUrlDecoder, StandardCharsets.UTF_8.name()) }
+    return runCatching { percentDecodeUtf8(safeForUrlDecoder, plusAsSpace = false) }
         .getOrDefault(raw)
 }
 
 private fun decodeQueryComponent(raw: String): String =
-    runCatching { URLDecoder.decode(raw, StandardCharsets.UTF_8.name()) }.getOrDefault(raw)
+    runCatching { percentDecodeUtf8(raw, plusAsSpace = true) }.getOrDefault(raw)
+
+/** Percent-decoding (UTF-8), mirroring java.net.URLDecoder failure on malformed `%` escapes. */
+private fun percentDecodeUtf8(raw: String, plusAsSpace: Boolean): String {
+    val bytes = mutableListOf<Byte>()
+    var i = 0
+    while (i < raw.length) {
+        val c = raw[i]
+        when {
+            c == '%' -> {
+                require(i + 2 < raw.length) { "Truncated percent escape" }
+                bytes.add(raw.substring(i + 1, i + 3).toInt(16).toByte())
+                i += 3
+            }
+            c == '+' && plusAsSpace -> {
+                bytes.add(' '.code.toByte())
+                i++
+            }
+            c.code < 128 -> {
+                bytes.add(c.code.toByte())
+                i++
+            }
+            else -> {
+                val len = if (i + 1 < raw.length && raw[i + 1].isLowSurrogate()) 2 else 1
+                bytes.addAll(raw.substring(i, i + len).encodeToByteArray().toList())
+                i += len
+            }
+        }
+    }
+    return bytes.toByteArray().decodeToString()
+}
+
+/**
+ * Minimal scheme/authority split replacing java.net.URI (commonMain has no java.net):
+ * returns (scheme, host, port) with port -1 when absent/unparseable, or null for
+ * whitespace/control-containing input java.net.URI would reject.
+ */
+private fun parseUriAuthority(raw: String): Triple<String?, String, Int>? {
+    if (raw.any { it.isWhitespace() || it.code < 0x20 }) return null
+    val schemeEnd = raw.indexOf("://")
+    val scheme = if (schemeEnd > 0) raw.substring(0, schemeEnd).lowercase() else null
+    var authority = if (schemeEnd >= 0) raw.substring(schemeEnd + 3) else raw
+    authority = authority.substringBefore('/').substringBefore('?').substringBefore('#')
+    if ('@' in authority) authority = authority.substringAfterLast('@')
+    if (authority.startsWith("[")) {
+        val close = authority.indexOf(']')
+        if (close < 0) return null
+        val host = authority.substring(1, close)
+        val rest = authority.substring(close + 1)
+        val port = if (rest.startsWith(":")) rest.substring(1).toIntOrNull() ?: -1 else -1
+        return Triple(scheme, host, port)
+    }
+    val colon = authority.lastIndexOf(':')
+    return if (colon >= 0) {
+        Triple(scheme, authority.substring(0, colon), authority.substring(colon + 1).toIntOrNull() ?: -1)
+    } else {
+        Triple(scheme, authority, -1)
+    }
+}
 
 private fun parseLoopbackHttpUri(raw: String): Pair<String, Int>? {
-    val parsed = runCatching { URI(raw) }.getOrNull() ?: return null
-    val scheme = parsed.scheme?.lowercase() ?: return null
+    val parsed = parseUriAuthority(raw) ?: return null
+    val scheme = parsed.first ?: return null
     if (scheme != "http" && scheme != "https") return null
-    val host = parsed.host?.lowercase()?.trim('[', ']') ?: return null
+    val host = parsed.second.lowercase().trim('[', ']')
     if (host !in LOOPBACK_HOSTS) return null
-    val port = parsed.port
+    val port = parsed.third
     if (port !in 1024..65535) return null
     return host to port
 }

@@ -22,6 +22,11 @@ kotlin {
     jvm("desktop")
 
     sourceSets {
+        getByName("androidMain") {
+            dependencies {
+                implementation(project(":terminal-core"))
+            }
+        }
         commonMain {
             dependencies {
                 implementation(libs.androidx.room.runtime)
@@ -33,6 +38,7 @@ kotlin {
         }
         getByName("desktopMain") {
             dependencies {
+                implementation(project(":terminal-core-jvm-shim"))
                 implementation(libs.kotlinx.coroutines.swing)
                 // Desktop-only so Android keeps framework SQLite without bundling ~2.7 MB of native JNI .so libs.
                 implementation(libs.androidx.sqlite.bundled)

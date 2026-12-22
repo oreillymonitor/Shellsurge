@@ -53,29 +53,27 @@ kotlin {
     }
 }
 
+// Merge static composeResources with the generated NOTICE file inside build/ so
+// regenerating notice.txt never dirties a tracked source file (T013).
+val generatedComposeResDir = layout.buildDirectory.dir("generated/composeResources")
+val prepareSharedComposeResources =
+    tasks.register<Sync>("copyNoticeToRes") {
+        from(layout.projectDirectory.dir("src/commonMain/composeResources")) {
+            exclude("files/notice.txt")
+        }
+        from(rootProject.file("NOTICE")) {
+            into("files")
+            rename { "notice.txt" }
+        }
+        into(generatedComposeResDir)
+    }
+
 compose.resources {
     publicResClass = true
     generateResClass = ResourceClassGeneration.Always
     packageOfResClass = "io.github.lordofpolls.shellwave.shared.ui.resources"
-}
-
-// The GPL notice lives in composeResources/files/notice.txt, regenerated from the
-// repo-root NOTICE so the shared copy cannot drift (T013). Wired as an implicit
-// input of resource preparation so Gradle orders it correctly.
-val copyNoticeToRes =
-    tasks.register<Copy>("copyNoticeToRes") {
-        from(rootProject.file("NOTICE"))
-        into(layout.projectDirectory.dir("src/commonMain/composeResources/files"))
-        rename { "notice.txt" }
-    }
-
-tasks.configureEach {
-    if (name != "copyNoticeToRes" &&
-        (name.startsWith("prepareComposeResources") ||
-            name.contains("Resources") ||
-            name.startsWith("generateResourceAccessors") ||
-            name.startsWith("generateComposeResClass"))
-    ) {
-        dependsOn(copyNoticeToRes)
-    }
+    customDirectory(
+        sourceSetName = "commonMain",
+        directoryProvider = layout.dir(prepareSharedComposeResources.map { it.destinationDir }),
+    )
 }

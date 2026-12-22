@@ -36,7 +36,6 @@ class DesktopPlatformLinkOpener : PlatformLinkOpener {
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .start()
-                .destroyForcibly()
             true
         }.getOrDefault(false)
     }
@@ -81,12 +80,37 @@ class DesktopSystemAppearanceProvider : SystemAppearanceProvider {
         return true
     }
 
-    private fun runCommand(vararg cmd: String): String? = runCatching {
-        val process = ProcessBuilder(*cmd).redirectErrorStream(true).start()
-        val out = process.inputStream.bufferedReader().readText()
-        if (process.waitFor(2, TimeUnit.SECONDS)) out.takeIf { process.exitValue() == 0 } else {
-            process.destroyForcibly()
-            null
-        }
-    }.getOrNull()
+    private fun runCommand(vararg cmd: String): String? = runCommandWithTimeout(*cmd, timeoutMs = 2_000L)
 }
+
+/**
+ * Runs [cmd] with a hard wall-clock timeout so a hung desktop helper cannot block
+ * callers indefinitely. Output is drained on a daemon thread so pipe buffers never
+ * stall the child before [Process.waitFor] returns.
+ */
+internal fun runCommandWithTimeout(vararg cmd: String, timeoutMs: Long): String? = runCatching {
+    val process = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+    val output = StringBuilder()
+    val reader = Thread {
+        runCatching {
+            process.inputStream.bufferedReader().use { r ->
+                val buf = CharArray(1024)
+                while (true) {
+                    val n = r.read(buf)
+                    if (n < 0) break
+                    output.append(buf, 0, n)
+                }
+            }
+        }
+    }.apply {
+        isDaemon = true
+        start()
+    }
+    if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+        process.destroyForcibly()
+        reader.join(200)
+        return@runCatching null
+    }
+    reader.join(200)
+    output.toString().takeIf { process.exitValue() == 0 }
+}.getOrNull()

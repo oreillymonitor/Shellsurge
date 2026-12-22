@@ -36,4 +36,13 @@ class DesktopPlatformServicesTest {
         assertNotNull(provider.isSystemDark.value)
         assertNull(provider.systemAccentColorArgb.value)
     }
+
+    @Test
+    fun runCommandWithTimeoutAbortsHangingProcess() {
+        val start = System.nanoTime()
+        val result = runCommandWithTimeout("sh", "-c", "sleep 10", timeoutMs = 200L)
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000
+        assertNull(result)
+        assertFalse("Expected timeout well under 5s, took ${elapsedMs}ms", elapsedMs > 5_000L)
+    }
 }

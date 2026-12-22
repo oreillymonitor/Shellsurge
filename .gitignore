@@ -20,6 +20,11 @@ AGENTS.md
 docs/*
 !docs/RFC-linux-desktop.md
 /scripts/
+
+# Local Spec Kit working files
+.specify/
+.github/skills/
+specs/
 *.der
 .kotlin/
 *.apk

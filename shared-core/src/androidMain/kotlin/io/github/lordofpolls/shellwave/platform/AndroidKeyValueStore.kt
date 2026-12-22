@@ -44,7 +44,7 @@ class AndroidKeyValueStore(
     }
 
     override fun getStringSet(key: String, default: Set<String>): Set<String> =
-        prefs.getStringSet(key, default).orEmpty()
+        prefs.getStringSet(key, default)?.toSet().orEmpty()
 
     override fun putStringSet(key: String, value: Set<String>) {
         prefs.edit().putStringSet(key, value).apply()

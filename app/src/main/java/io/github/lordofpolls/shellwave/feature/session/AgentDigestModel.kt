@@ -1,6 +1,8 @@
 package io.github.lordofpolls.shellwave.feature.session
 
 import android.content.Context
+import io.github.lordofpolls.shellwave.core.ai.TextGenerationBackend
+import io.github.lordofpolls.shellwave.core.ai.TextGenerationRequest
 import io.github.lordofpolls.shellwave.ssh.NotificationQuickAction
 import io.github.lordofpolls.shellwave.terminal.TerminalTextSanitizer
 import kotlinx.coroutines.Dispatchers
@@ -429,6 +431,7 @@ internal object AgentDigestModel {
         sanitizedOutput: String,
         context: Context? = null,
         onPartialText: ((String) -> Unit)? = null,
+        backend: TextGenerationBackend? = null,
     ): AgentDigestResult = withContext(Dispatchers.IO) {
         val rawTrimmed = sanitizedOutput.trim()
         if (rawTrimmed.isBlank()) {
@@ -446,14 +449,15 @@ internal object AgentDigestModel {
             .ifBlank { cleanedTurn.lines().takeLast(12).joinToString("\n") }
         val promptInput = buildDigestPromptInput(facts, turnSnippet)
 
-        val outcome = NanoClientManager.generateText(
-            context = context,
-            systemInstruction = DIGEST_SYSTEM_INSTRUCTION,
-            userText = promptInput,
-            temperature = 0.1f,
-            topK = 10,
-            maxOutputTokens = 110,
-            allowThinking = false,
+        val outcome = (backend ?: AndroidGeminiNanoBackend(context)).generateText(
+            request = TextGenerationRequest(
+                systemPrompt = DIGEST_SYSTEM_INSTRUCTION,
+                userPrompt = promptInput,
+                temperature = 0.1f,
+                topK = 10,
+                maxTokens = 110,
+                allowThinking = false,
+            ),
             onPartialText = onPartialText?.let { callback ->
                 { partial ->
                     if (!isNanoRefusal(partial)) callback(partial)

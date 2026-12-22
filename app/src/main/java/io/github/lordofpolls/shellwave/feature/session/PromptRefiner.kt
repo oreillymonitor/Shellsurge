@@ -3,6 +3,8 @@ package io.github.lordofpolls.shellwave.feature.session
 import io.github.lordofpolls.shellwave.platform.keyValueStore
 
 import android.content.Context
+import io.github.lordofpolls.shellwave.core.ai.TextGenerationBackend
+import io.github.lordofpolls.shellwave.core.ai.TextGenerationRequest
 import io.github.lordofpolls.shellwave.core.prefs.AgentCli
 import io.github.lordofpolls.shellwave.core.prefs.NanoModelPreferences
 import kotlinx.coroutines.Dispatchers
@@ -182,19 +184,21 @@ internal object PromptRefiner {
         context: Context? = null,
         onProgress: (String) -> Unit = {},
         onPartialText: ((String) -> Unit)? = null,
+        backend: TextGenerationBackend? = null,
     ): RefineResult = withContext(Dispatchers.IO) {
         val withMacros = applyVoiceMacros(rawInput, activeAgent).trim()
         if (withMacros.isBlank()) return@withContext RefineResult(withMacros, null)
 
         onProgress("Refining with Gemini Nano…")
-        val outcome = NanoClientManager.generateText(
-            context = context,
-            systemInstruction = REFINE_SYSTEM_INSTRUCTION,
-            userText = buildRefineUserPrompt(withMacros),
-            temperature = 0.2f,
-            topK = 16,
-            maxOutputTokens = 256,
-            allowThinking = false,
+        val outcome = (backend ?: AndroidGeminiNanoBackend(context)).generateText(
+            request = TextGenerationRequest(
+                systemPrompt = REFINE_SYSTEM_INSTRUCTION,
+                userPrompt = buildRefineUserPrompt(withMacros),
+                temperature = 0.2f,
+                topK = 16,
+                maxTokens = 256,
+                allowThinking = false,
+            ),
             onProgress = onProgress,
             onPartialText = onPartialText?.let { callback ->
                 { partial ->
@@ -218,12 +222,12 @@ internal object PromptRefiner {
         if (output != null) {
             val modelTag = if (context != null) {
                 formatModelLabel(
-                    outcome.baseModelName,
+                    outcome.modelLabel,
                     NanoModelPreferences.getModelTier(context.keyValueStore()),
                     NanoModelPreferences.getReleaseChannel(context.keyValueStore()),
                 )
             } else {
-                outcome.baseModelName ?: "Gemini Nano"
+                outcome.modelLabel ?: "Gemini Nano"
             }
             return@withContext RefineResult(output, "Polished with $modelTag")
         }
@@ -267,19 +271,21 @@ internal object PromptRefiner {
         context: Context? = null,
         onProgress: (String) -> Unit = {},
         onPartialText: ((String) -> Unit)? = null,
+        backend: TextGenerationBackend? = null,
     ): RefineResult = withContext(Dispatchers.IO) {
         val trimmed = rawInput.trim()
         if (trimmed.isBlank()) return@withContext RefineResult(trimmed, null)
 
         onProgress("Translating to shell command…")
-        val outcome = NanoClientManager.generateText(
-            context = context,
-            systemInstruction = SHELL_CMD_SYSTEM_INSTRUCTION,
-            userText = buildShellCmdUserPrompt(trimmed),
-            temperature = 0.0f,
-            topK = 5,
-            maxOutputTokens = 96,
-            allowThinking = true,
+        val outcome = (backend ?: AndroidGeminiNanoBackend(context)).generateText(
+            request = TextGenerationRequest(
+                systemPrompt = SHELL_CMD_SYSTEM_INSTRUCTION,
+                userPrompt = buildShellCmdUserPrompt(trimmed),
+                temperature = 0.0f,
+                topK = 5,
+                maxTokens = 96,
+                allowThinking = true,
+            ),
             onProgress = onProgress,
             onPartialText = onPartialText?.let { callback ->
                 { partial ->
@@ -301,7 +307,7 @@ internal object PromptRefiner {
                 !isPromptEcho(it, trimmed, SHELL_CMD_SYSTEM_INSTRUCTION)
         }
         if (cmd != null) {
-            val modelTag = outcome.baseModelName ?: "Gemini Nano"
+            val modelTag = outcome.modelLabel ?: "Gemini Nano"
             return@withContext RefineResult(cmd, "Generated shell command ($modelTag)")
         }
 

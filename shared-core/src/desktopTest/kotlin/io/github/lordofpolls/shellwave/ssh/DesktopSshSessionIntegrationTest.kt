@@ -143,4 +143,58 @@ class DesktopSshSessionIntegrationTest {
             session.disconnect()
         }
     }
+
+    @Test
+    fun oscNotificationReachesNotifier() = runBlocking {
+        val keyPath = System.getenv("SHELLSURGE_TEST_SSH_KEY")
+        assumeNotNull(keyPath)
+        val pem = File(keyPath!!).readText()
+        val user = System.getProperty("user.name")
+
+        val alerts = java.util.concurrent.CopyOnWriteArrayList<Triple<String, String, Long?>>()
+        val notifier = object : io.github.lordofpolls.shellwave.platform.PlatformNotifier {
+            override fun notifySessionAlert(sessionId: Long, title: String, body: String, hostId: Long?) {
+                alerts += Triple(title, body, hostId)
+            }
+            override fun notifyAgentState(sessionId: Long, title: String, body: String) =
+                notifySessionAlert(sessionId, title, body, null)
+            override fun dismissForSession(sessionId: Long) = Unit
+        }
+
+        val knownHosts = File.createTempFile("shellsurge-notify-known-hosts", "").apply { deleteOnExit() }
+        val session = DesktopSshSession(
+            label = "notify-test",
+            knownHostsFile = knownHosts,
+            notifier = notifier,
+            notificationSessionId = 42L,
+            notificationHostId = 7L,
+        )
+        val collector = launch(Dispatchers.Default) {
+            session.gate.pending.collect { requests ->
+                requests.values.forEach { it.decide(true) }
+            }
+        }
+        try {
+            session.connect("127.0.0.1", 22222, user, AuthMethod.PrivateKey(pem, passphrase = null), cols = 80, rows = 24)
+            withTimeout(20_000) {
+                while (session.status.value !is DesktopSshSession.Status.Connected) {
+                    val st = session.status.value
+                    if (st is DesktopSshSession.Status.Failed) error("connect failed: ${st.message}")
+                    delay(100)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                session.writeInput("printf '\\033]9;Build finished\\007'\n".toByteArray(Charsets.UTF_8))
+                session.writeInput("echo done\n".toByteArray(Charsets.UTF_8))
+            }
+            withTimeout(20_000) {
+                while (alerts.none { it.second.contains("Build finished") }) delay(150)
+            }
+            val alert = alerts.first { it.second.contains("Build finished") }
+            assertEquals(7L, alert.third)
+        } finally {
+            collector.cancel()
+            session.disconnect()
+        }
+    }
 }

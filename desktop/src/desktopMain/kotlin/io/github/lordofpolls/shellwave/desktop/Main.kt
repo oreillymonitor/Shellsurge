@@ -176,6 +176,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     fun connect(host: HostEntity, auth: AuthMethod) {
         val label = host.label ?: "${host.hostname}:${host.port}"
         val useTailscale = container.keyValueStore.getBoolean("host.${host.id}.useTailscale", false)
+        val tabId = System.nanoTime()
         val session = DesktopSshSession(
             label = label,
             knownHostsFile = dataDir.resolve("known_hosts"),
@@ -183,8 +184,11 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             socketFactoryProvider = {
                 if (useTailscale) tailscaleBackend.socketFactory() else null
             },
+            notifier = container.platformNotifier,
+            notificationSessionId = tabId,
+            notificationHostId = host.id,
         )
-        val tab = DesktopTab(id = System.nanoTime(), label = label, session = session)
+        val tab = DesktopTab(id = tabId, label = label, session = session)
         tabs = tabs + tab
         selectedTabId = tab.id
         session.connect(host.hostname, host.port, host.username, auth)

@@ -57,6 +57,10 @@ class DesktopSshSession(
      * MagicDNS names and tailnet IPs dial through tsnet; null = plain TCP dialing.
      */
     private val socketFactoryProvider: () -> javax.net.SocketFactory? = { null },
+    /** Session notifications (T046); null disables alerting. Focus suppression lives in the notifier. */
+    private val notifier: io.github.lordofpolls.shellwave.platform.PlatformNotifier? = null,
+    private val notificationSessionId: Long = 0L,
+    private val notificationHostId: Long? = null,
 ) : TerminalOutput() {
 
     sealed interface Status {
@@ -78,6 +82,9 @@ class DesktopSshSession(
     private val osc8Tracker = io.github.lordofpolls.shellwave.terminal.Osc8LinkTracker()
     private val _osc8Links = MutableStateFlow<List<io.github.lordofpolls.shellwave.terminal.Osc8Hyperlink>>(emptyList())
     val osc8Links: StateFlow<List<io.github.lordofpolls.shellwave.terminal.Osc8Hyperlink>> = _osc8Links.asStateFlow()
+
+    /** OSC 133/9/777 shell-integration scanner (T046); scanned in the pump loop. */
+    private var notificationScanner = TerminalNotificationScanner()
 
     /** DEC mouse-tracking mode (T023 scroll routing); scanned in the pump loop. */
     private val mouseModeTracker = io.github.lordofpolls.shellwave.terminal.TerminalMouseModeTracker()
@@ -159,6 +166,7 @@ class DesktopSshSession(
                 stdin = newShell.outputStream
                 osc8Tracker.clear()
                 _osc8Links.value = emptyList()
+                notificationScanner = TerminalNotificationScanner()
                 mouseModeTracker.clear()
                 _mouseMode.value = io.github.lordofpolls.shellwave.terminal.TerminalMouseModeState()
                 val emu = withContext(Dispatchers.Main) {
@@ -176,6 +184,7 @@ class DesktopSshSession(
                         val n = input.read(buf)
                         if (n < 0) break
                         val copy = buf.copyOf(n)
+                        notifySignals(notificationScanner.scan(copy).signals)
                         osc8Tracker.scan(copy)
                         _osc8Links.value = osc8Tracker.snapshot()
                         mouseModeTracker.scan(copy)
@@ -372,6 +381,36 @@ class DesktopSshSession(
                 Result.failure(e)
             }
         }
+
+    /**
+     * Routes shell-integration signals to the [notifier] (T046). The notifier itself
+     * suppresses while the desktop window is focused; command-finish events only alert
+     * when the command actually produced output or failed, mirroring Android's
+     * no-noise-for-every-prompt rule at this layer's granularity.
+     */
+    private fun notifySignals(signals: List<TerminalSignal>) {
+        val notify = notifier ?: return
+        for (signal in signals) {
+            when (signal) {
+                is TerminalSignal.OscNotification -> notify.notifySessionAlert(
+                    sessionId = notificationSessionId,
+                    title = signal.title ?: label,
+                    body = signal.body,
+                    hostId = notificationHostId,
+                )
+                is TerminalSignal.CommandFinished -> {
+                    val code = signal.exitCode
+                    notify.notifySessionAlert(
+                        sessionId = notificationSessionId,
+                        title = if (code == null || code == 0) "Command finished" else "Command failed ($code)",
+                        body = label,
+                        hostId = notificationHostId,
+                    )
+                }
+                TerminalSignal.CommandStarted -> Unit
+            }
+        }
+    }
 
     /** Resize the emulator (Main) and the remote PTY. Safe to call from the UI thread. */
     fun resize(cols: Int, rows: Int) {

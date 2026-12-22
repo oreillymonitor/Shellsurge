@@ -113,11 +113,11 @@ description: "Dependency-ordered implementation tasks for ShellSurge Linux Deskt
 
 ### Tests for User Story 3
 
-- [ ] T035 [P] [US3] Add Go unit tests for `tsbridge` HTTP-over-UDS handlers, socket `0600` permissions, and stdin-EOF shutdown (`contracts/tsbridge-ipc.md`) in `tailscale-bridge/cmd/tsbridge/main_test.go`
+- [x] T035 [P] [US3] Add Go unit tests for `tsbridge` HTTP-over-UDS handlers, socket `0600` permissions, and stdin-EOF shutdown (`contracts/tsbridge-ipc.md`) in `tailscale-bridge/cmd/tsbridge/main_test.go` — landed (5 tests: health shape, start delegation/errors, stop/logout/status/proxy-auth, ping/peers/forwards, real-UDS 0600 + stdin-EOF shutdown + socket unlink)
 
 ### Implementation for User Story 3
 
-- [ ] T036 [US3] Implement native Linux daemon entrypoint (`--socket`, HTTP-over-UDS endpoints `/health`, `/start`, `/stop`, `/logout`, `/status`, `/proxy-auth`, `/peers`, `/ping`, `/forwards/*`, and stdin-EOF goroutine cleanup per `contracts/tsbridge-ipc.md`) in `tailscale-bridge/cmd/tsbridge/main.go`
+- [x] T036 [US3] Implement native Linux daemon entrypoint (`--socket`, HTTP-over-UDS endpoints `/health`, `/start`, `/stop`, `/logout`, `/status`, `/proxy-auth`, `/peers`, `/ping`, `/forwards/*`, and stdin-EOF goroutine cleanup per `contracts/tsbridge-ipc.md`) in `tailscale-bridge/cmd/tsbridge/main.go` — landed: `nodeAPI` interface over the existing `*tsbridge.Node` (no bridge changes), umask-0077 0600 socket with stale-rebind/live-owner refusal, SIGTERM/SIGINT + stdin-EOF clean shutdown (node.Stop, socket unlink), build-info version in /health. Verified: `go test ./cmd/tsbridge/` + live binary smoke (health over UDS, EOF exit 0)
 - [ ] T037 [US3] Define `TailscaleBackend` interface (`contracts/platform-interfaces.md`) and `TailscaleConfig` (`TailscaleConfig.authKeyPresent` sealed via vault per `data-model.md`) in `shared-core/src/commonMain/kotlin/io/github/lordofpolls/shellwave/core/net/TailscaleBackend.kt`
 - [ ] T038 [US3] Refactor Android `TailscaleManager.kt` into `AndroidTailscaleBackend` implementing `TailscaleBackend` in `shared-core/src/androidMain/kotlin/io/github/lordofpolls/shellwave/core/net/AndroidTailscaleBackend.kt`
 - [ ] T039 [US3] Implement `DesktopTailscaleBackend` spawning `shellsurge-tsbridge` with open stdin pipe, sealing optional auth keys at `$XDG_DATA_HOME/shellsurge/tailscale_auth_key.sealed` (`TailscaleConfig.authKeyPresent` per `data-model.md`), communicating over `$XDG_RUNTIME_DIR/app/io.github.oreillymonitor.shellsurge/tsbridge.sock`, and routing `TailscaleSocketFactory` through the loopback SOCKS5 proxy in `shared-core/src/desktopMain/kotlin/io/github/lordofpolls/shellwave/core/net/DesktopTailscaleBackend.kt`

@@ -22,7 +22,7 @@ class RemoteFileChanged(val serverMtime: Long) :
 
 class RemoteFileNotText(val reason: String) : IOException(reason)
 
-internal object RemoteTextCodec {
+object RemoteTextCodec {
     fun decode(bytes: ByteArray, mtime: Long): RemoteText {
         if (bytes.take(BINARY_SNIFF_BYTES).any { it == 0.toByte() }) throw RemoteFileNotText("binary file")
         val raw =

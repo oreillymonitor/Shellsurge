@@ -3,7 +3,7 @@ package io.github.lordofpolls.shellwave.ssh
 import net.schmizz.sshj.sftp.Response.StatusCode
 import net.schmizz.sshj.sftp.SFTPException
 
-internal enum class SftpOp { List, Rename, Delete, DeleteDir, MakeDir, Upload, Download, Stat, Write }
+enum class SftpOp { List, Rename, Delete, DeleteDir, MakeDir, Upload, Download, Stat, Write }
 
 /**
  * OpenSSH collapses most errnos - `ENOTEMPTY`, `EEXIST`, `ENOSPC`, `EDQUOT`, `EISDIR` among them -
@@ -21,7 +21,7 @@ internal enum class SftpOp { List, Rename, Delete, DeleteDir, MakeDir, Upload, D
  * what an unset or generic message usually means here. A message naming a real cause (e.g. "No
  * such file") is truthful and left alone even without a `StatusCode` to confirm it.
  */
-internal fun describeSftpFailure(e: Throwable, op: SftpOp, path: String): String {
+fun describeSftpFailure(e: Throwable, op: SftpOp, path: String): String {
     val statusCode = (e as? SFTPException)?.statusCode
     return when (statusCode) {
         StatusCode.NO_SUCH_FILE, StatusCode.NO_SUCH_PATH ->

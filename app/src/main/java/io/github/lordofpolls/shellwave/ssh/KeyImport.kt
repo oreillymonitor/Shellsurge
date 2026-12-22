@@ -7,11 +7,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.common.Buffer
-import net.schmizz.sshj.common.KeyType
 import net.schmizz.sshj.userauth.keyprovider.KeyProvider
 import net.schmizz.sshj.userauth.password.PasswordUtils
 import java.io.IOException
-import java.security.PublicKey
 import java.util.Base64
 
 /** A key or certificate file is a few KB at most; anything past this is refused rather than read into memory whole. */
@@ -84,25 +82,4 @@ fun parsesAsCertificate(certificateLine: String): Boolean {
     return runCatching {
         Buffer.PlainBuffer(Base64.getDecoder().decode(parts[1])).readPublicKey() is Certificate<*>
     }.getOrDefault(false)
-}
-
-fun parsePublicKeyLine(line: String): PublicKey? = runCatching {
-    val blob = Base64.getDecoder().decode(line.trim().split(Regex("\\s+"))[1])
-    Buffer.PlainBuffer(blob).readPublicKey()
-}.getOrNull()
-
-/**
- * A public key line ends at the first newline, so a label with one in it would split the line and
- * leave the rest looking like a second key.
- */
-fun publicKeyComment(label: String?): String =
-    label.orEmpty().replace(Regex("[\\p{Cc}\\p{Zl}\\p{Zp}]+"), " ").trim().ifEmpty { DEFAULT_PUBLIC_KEY_COMMENT }
-
-const val DEFAULT_PUBLIC_KEY_COMMENT = "shellwave"
-
-fun opensshPublicKeyLine(publicKey: PublicKey, comment: String = DEFAULT_PUBLIC_KEY_COMMENT): String {
-    val blob = net.schmizz.sshj.common.Buffer.PlainBuffer().putPublicKey(publicKey).compactData
-    val b64 = java.util.Base64.getEncoder().encodeToString(blob)
-    val type = KeyType.fromKey(publicKey).toString()
-    return "$type $b64 $comment"
 }

@@ -31,7 +31,7 @@ data class RemoteListing(val path: String, val entries: List<RemoteEntry>)
  * `~user/...` is left alone. Nothing at the protocol level can resolve another user's home, so
  * rewriting could only guess.
  */
-internal fun expandTildeForSftp(path: String): String =
+fun expandTildeForSftp(path: String): String =
     when {
         path.isBlank() -> "."
         path == "~" -> "."

@@ -5,7 +5,7 @@ import io.github.lordofpolls.shellwave.core.net.parseMacAddress
 /**
  * Asks the machine for the MAC of the interface this SSH connection arrived on.
  */
-internal const val MAC_DETECTION_COMMAND =
+const val MAC_DETECTION_COMMAND =
     "set -- \$SSH_CONNECTION; " +
         "cat /sys/class/net/\$(ip -o addr show | awk -v a=\"\$3\" '\$4 ~ \"^\"a\"/\"{print \$2; exit}')/address"
 

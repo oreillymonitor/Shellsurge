@@ -29,14 +29,14 @@ data class SignPrompt(
 
 data class SignApproval(val gate: SignatureGate, val keyLabel: String)
 
-internal class SignTarget(val owner: Any, val subtitle: String)
+class SignTarget(val owner: Any, val subtitle: String)
 
 /**
  * The blocking bridge, as in [KeyboardInteractiveGate], between sshj/agent IO threads that need a
  * signature and the foreground biometric prompt. [serve] runs only while MainActivity is started, so
  * with no screen [confirm] refuses at once rather than queueing a prompt nobody can see.
  */
-class SignatureGate internal constructor(private val timeoutMs: Long) {
+class SignatureGate constructor(private val timeoutMs: Long) {
     constructor() : this(SIGN_CONFIRM_TIMEOUT_MS)
 
     private class Request(val owner: Any, val prompt: SignPrompt) {
@@ -107,7 +107,7 @@ class SignatureGate internal constructor(private val timeoutMs: Long) {
 }
 
 /** Only [KeyProvider.getPrivate] asks: sshj's PK_OK probe calls `getPublic`, and `getPrivate` once per signed request. */
-internal fun gatedKeyProvider(provider: KeyProvider, confirm: () -> SignRefusal?): KeyProvider =
+fun gatedKeyProvider(provider: KeyProvider, confirm: () -> SignRefusal?): KeyProvider =
     object : KeyProvider by provider {
         override fun getPrivate(): PrivateKey {
             confirm()?.let { throw SignatureRefused(it) }
@@ -115,7 +115,7 @@ internal fun gatedKeyProvider(provider: KeyProvider, confirm: () -> SignRefusal?
         }
     }
 
-internal fun KeyProvider.gatedBy(approval: SignApproval?, target: SignTarget): KeyProvider =
+fun KeyProvider.gatedBy(approval: SignApproval?, target: SignTarget): KeyProvider =
     if (approval == null) {
         this
     } else {
@@ -124,15 +124,15 @@ internal fun KeyProvider.gatedBy(approval: SignApproval?, target: SignTarget): K
         }
     }
 
-internal fun AuthMethod.signApprovalOrNull(): SignApproval? =
+fun AuthMethod.signApprovalOrNull(): SignApproval? =
     when (this) {
         is AuthMethod.PrivateKey -> signApproval
         is AuthMethod.HardwareKey -> signApproval
         is AuthMethod.Password, is AuthMethod.KeyboardInteractive, is AuthMethod.TailscaleSsh -> null
     }
 
-internal fun signApprovalsOf(authMethod: AuthMethod, hops: List<ProxyHop>): List<SignApproval> =
+fun signApprovalsOf(authMethod: AuthMethod, hops: List<ProxyHop>): List<SignApproval> =
     (listOf(authMethod) + hops.map { it.authMethod }).mapNotNull { it.signApprovalOrNull() }
 
-internal fun Throwable.signRefusal(): SignRefusal? =
+fun Throwable.signRefusal(): SignRefusal? =
     generateSequence(this) { it.cause }.take(10).filterIsInstance<SignatureRefused>().firstOrNull()?.reason

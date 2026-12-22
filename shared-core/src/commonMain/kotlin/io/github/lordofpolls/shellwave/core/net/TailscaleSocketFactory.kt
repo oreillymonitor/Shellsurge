@@ -23,7 +23,7 @@ private const val DEFAULT_CONNECT_TIMEOUT_MS = 15_000
  * SOCKS5 proxy using RFC 1929 username/password auth and `ATYP=0x03` unresolved hostnames so
  * Tailscale resolves MagicDNS names and `100.x` peers directly without local DNS lookup.
  */
-internal class TailscaleSocketFactory(
+class TailscaleSocketFactory(
     private val proxyHost: String = "127.0.0.1",
     private val proxyPort: Int,
     private val username: String,
@@ -59,7 +59,7 @@ internal class TailscaleSocketFactory(
     ): Socket = createSocket(address.hostAddress ?: address.hostName, port, localAddress, localPort)
 }
 
-internal class TailscaleSocks5Socket(
+class TailscaleSocks5Socket(
     private val proxyHost: String,
     private val proxyPort: Int,
     private val username: String,
@@ -108,7 +108,7 @@ internal class TailscaleSocks5Socket(
     }
 }
 
-internal fun performSocks5Handshake(
+fun performSocks5Handshake(
     input: InputStream,
     output: OutputStream,
     username: String,

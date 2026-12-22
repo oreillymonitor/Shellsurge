@@ -2,8 +2,8 @@ package io.github.lordofpolls.shellwave.ssh
 
 import io.github.lordofpolls.shellwave.core.util.posixQuote
 
-internal const val ENROLMENT_OK_MARKER = "SHELLWAVE_ENROLL_OK"
-internal const val ENROLMENT_FAIL_MARKER = "SHELLWAVE_ENROLL_FAIL"
+const val ENROLMENT_OK_MARKER = "SHELLWAVE_ENROLL_OK"
+const val ENROLMENT_FAIL_MARKER = "SHELLWAVE_ENROLL_FAIL"
 
 data class KeyEnrolmentResult(val success: Boolean, val message: String)
 

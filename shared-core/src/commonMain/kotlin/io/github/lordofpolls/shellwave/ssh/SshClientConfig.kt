@@ -1,7 +1,9 @@
 package io.github.lordofpolls.shellwave.ssh
 
+import java.net.InetSocketAddress
 import com.hierynomus.sshj.key.KeyAlgorithms
 import net.schmizz.sshj.DefaultConfig
+import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.common.Factory
 import net.schmizz.sshj.common.KeyType
 import net.schmizz.sshj.signature.Signature
@@ -17,7 +19,7 @@ private const val SHA256_WITH_ECDSA = "SHA256withECDSA"
  * cannot sign with a Keystore key (no `getS()`, null `getEncoded()`). A provider-less
  * [java.security.Signature] defers selection to `initSign`, which skips BC for a key it rejects.
  */
-internal class KeystoreCapableEcdsaSignature : Signature {
+class KeystoreCapableEcdsaSignature : Signature {
     private val stock = SignatureECDSA(SHA256_WITH_ECDSA, ECDSA_P256)
     private val signer = java.security.Signature.getInstance(SHA256_WITH_ECDSA)
 
@@ -47,7 +49,7 @@ private val keystoreCapableEcdsaFactory = object : Factory.Named<Signature> {
     override fun create(): Signature = KeystoreCapableEcdsaSignature()
 }
 
-internal fun sshConfig() = DefaultConfig().apply {
+fun sshConfig() = DefaultConfig().apply {
     keyAlgorithms = keyAlgorithms.map {
         if (it.name == ECDSA_P256) {
             KeyAlgorithms.Factory(ECDSA_P256, keystoreCapableEcdsaFactory, KeyType.ECDSA256)
@@ -57,4 +59,18 @@ internal fun sshConfig() = DefaultConfig().apply {
     }
 }
 
-internal fun newSshClient() = ShellwaveSshClient(sshConfig())
+fun newSshClient() = ShellwaveSshClient(sshConfig())
+
+/**
+ * [SSHClient] subclass that avoids eager local DNS resolution in `SocketClient.connect`
+ * whenever [io.github.lordofpolls.shellwave.core.net.TailscaleSocketFactory] is active, passing
+ * unresolved MagicDNS hostnames directly through to the embedded `tsnet` SOCKS5 proxy.
+ */
+class ShellwaveSshClient(config: net.schmizz.sshj.DefaultConfig = sshConfig()) : SSHClient(config) {
+    public override fun makeInetSocketAddress(hostname: String, port: Int): InetSocketAddress =
+        if (socketFactory is io.github.lordofpolls.shellwave.core.net.TailscaleSocketFactory) {
+            InetSocketAddress.createUnresolved(hostname.trim().removeSuffix("."), port)
+        } else {
+            super.makeInetSocketAddress(hostname, port)
+        }
+}

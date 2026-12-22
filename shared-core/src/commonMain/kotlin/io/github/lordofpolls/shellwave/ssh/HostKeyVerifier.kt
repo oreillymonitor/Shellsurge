@@ -1,6 +1,6 @@
 package io.github.lordofpolls.shellwave.ssh
 
-import android.util.Log
+import org.slf4j.LoggerFactory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -108,7 +108,7 @@ class HostVerificationGate constructor() {
 // revokeLocked() must not race another session's append.
 private val knownHostsLock = Any()
 
-private const val TAG = "TofuKnownHostsVerifier"
+private val logger = LoggerFactory.getLogger("TofuKnownHostsVerifier")
 
 /**
  * Unknown host raises a TOFU dialog; a matching host with a different key raises the hard-block
@@ -170,7 +170,7 @@ open class TofuKnownHostsVerifier(
                 write(entry)
                 entries().add(entry)
             }
-        }.onFailure { Log.w(TAG, "failed to persist known_hosts entry for $hostname", it) }
+        }.onFailure { logger.warn("failed to persist known_hosts entry for $hostname", it) }
     }
 
     /**

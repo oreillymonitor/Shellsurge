@@ -1,6 +1,6 @@
 package io.github.lordofpolls.shellwave.ssh
 
-import android.util.Log
+import org.slf4j.LoggerFactory
 import net.schmizz.sshj.Config
 import net.schmizz.sshj.common.Buffer
 import net.schmizz.sshj.common.Factory
@@ -23,7 +23,7 @@ import java.security.PublicKey
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
-private const val LOG_TAG = "AgentForwarding"
+private val logger = LoggerFactory.getLogger("AgentForwarding")
 private const val AGENT_CHANNEL_TYPE = "auth-agent@openssh.com"
 private const val AGENT_REQUEST = "auth-agent-req@openssh.com"
 private const val MAX_AGENT_CHANNELS = 4
@@ -31,7 +31,7 @@ private const val MAX_AGENT_CHANNELS = 4
 /** Sentinel for "the open packet never yielded a recipient", so no open failure can be addressed. */
 private const val NO_RECIPIENT = -1
 
-internal const val MAX_AGENT_FRAME_BYTES = 32 * 1024
+const val MAX_AGENT_FRAME_BYTES = 32 * 1024
 
 private const val FAILURE: Byte = 5
 private const val REQUEST_IDENTITIES: Byte = 11
@@ -46,7 +46,7 @@ private const val RSA_SHA2_512 = 4L
 private fun failurePayload() = byteArrayOf(FAILURE)
 
 /** Holds parsed key objects only, so no PEM outlives the resolve step. */
-internal class AgentKey(
+class AgentKey(
     val privateKey: PrivateKey,
     val publicKey: PublicKey,
     val label: String,
@@ -57,7 +57,7 @@ internal class AgentKey(
 }
 
 /** Total: any failure, including malformed input, comes back as `SSH_AGENT_FAILURE`. */
-internal fun answerAgentRequest(
+fun answerAgentRequest(
     request: ByteArray,
     keys: List<AgentKey>,
     config: Config,
@@ -70,7 +70,7 @@ internal fun answerAgentRequest(
             else -> failurePayload()
         }
     } catch (e: Exception) {
-        Log.d(LOG_TAG, "agent request refused: ${e.javaClass.simpleName}")
+        logger.debug("agent request refused: ${e.javaClass.simpleName}")
         failurePayload()
     }
 
@@ -127,7 +127,7 @@ private fun signatureAlgorithm(key: AgentKey, flags: Long): String? {
 }
 
 /** Null on clean EOF between frames. Throws on a bad length or a frame cut short. */
-internal fun readAgentFrame(input: InputStream): ByteArray? {
+fun readAgentFrame(input: InputStream): ByteArray? {
     val first = input.read()
     if (first < 0) return null
     val data = DataInputStream(input)
@@ -139,7 +139,7 @@ internal fun readAgentFrame(input: InputStream): ByteArray? {
     return ByteArray(length).also { data.readFully(it) }
 }
 
-internal fun writeAgentFrame(output: OutputStream, payload: ByteArray) {
+fun writeAgentFrame(output: OutputStream, payload: ByteArray) {
     output.write(ByteBuffer.allocate(4 + payload.size).putInt(payload.size).put(payload).array())
     output.flush()
 }
@@ -149,7 +149,7 @@ internal fun writeAgentFrame(output: OutputStream, payload: ByteArray) {
  * here would crash the app from a coroutine nothing supervises, so every [Exception] ends in a
  * best-effort `SSH_AGENT_FAILURE` instead.
  */
-internal fun serveAgent(
+fun serveAgent(
     input: InputStream,
     output: OutputStream,
     keys: List<AgentKey>,
@@ -162,13 +162,13 @@ internal fun serveAgent(
             writeAgentFrame(output, answerAgentRequest(request, keys, config, confirm))
         }
     } catch (e: Exception) {
-        if (e !is EOFException) Log.d(LOG_TAG, "agent channel ended: ${e.javaClass.simpleName}")
+        if (e !is EOFException) logger.debug("agent channel ended: ${e.javaClass.simpleName}")
         runCatching { writeAgentFrame(output, failurePayload()) }
     }
 }
 
 /** `open()` -> `allocatePTY` -> [requestAgentForwarding] -> `startShell()`; a later request trips `checkReuse`. */
-internal class AgentForwardingSession(connection: Connection, remoteCharset: Charset) :
+class AgentForwardingSession(connection: Connection, remoteCharset: Charset) :
     SessionChannel(connection, remoteCharset) {
     /**
      * Throws when the server refuses, which `AllowAgentForwarding no` does routinely. The caller
@@ -180,7 +180,7 @@ internal class AgentForwardingSession(connection: Connection, remoteCharset: Cha
     }
 }
 
-internal class AgentChannel(
+class AgentChannel(
     connection: Connection,
     recipient: Int,
     remoteWindow: Long,
@@ -200,7 +200,7 @@ internal class AgentChannel(
  * The open message for this type carries no type-specific data, so unlike `X11Forwarder` nothing
  * is read after the three standard fields; reading more would kill the transport.
  */
-internal class AgentChannelOpener(
+class AgentChannelOpener(
     private val connection: Connection,
     private val handOff: (AgentChannel) -> Unit,
 ) : ForwardedChannelOpener {
@@ -228,7 +228,7 @@ internal class AgentChannelOpener(
                 opened.confirm()
             }
         }.onFailure {
-            Log.d(LOG_TAG, "agent channel open failed: ${it.javaClass.simpleName}")
+            logger.debug("agent channel open failed: ${it.javaClass.simpleName}")
             channel?.let(live::remove)
             if (recipient != NO_RECIPIENT) {
                 runCatching {

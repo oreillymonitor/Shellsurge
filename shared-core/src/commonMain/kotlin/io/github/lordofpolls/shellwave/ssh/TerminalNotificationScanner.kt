@@ -2,13 +2,13 @@ package io.github.lordofpolls.shellwave.ssh
 
 import java.io.ByteArrayOutputStream
 
-internal sealed interface TerminalSignal {
+sealed interface TerminalSignal {
     data object CommandStarted : TerminalSignal
     data class CommandFinished(val exitCode: Int?) : TerminalSignal
     data class OscNotification(val title: String?, val body: String) : TerminalSignal
 }
 
-internal data class ScanResult(
+data class ScanResult(
     val signals: List<TerminalSignal>,
     val printableBytes: Int,
 )
@@ -20,7 +20,7 @@ private const val MAX_OSC_BYTES = 1024
  * explicit terminal notification sequences (`OSC 9`, `OSC 777;notify`) across chunk boundaries
  * while counting printable non-escape payload bytes.
  */
-internal class TerminalNotificationScanner {
+class TerminalNotificationScanner {
 
     private enum class State { NORMAL, ESC, CSI, OSC, OSC_ESC }
 

@@ -1,6 +1,6 @@
 package io.github.lordofpolls.shellwave.ssh
 
-import android.util.Log
+import org.slf4j.LoggerFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -18,11 +18,11 @@ import java.net.Socket
 import java.net.SocketException
 import java.util.concurrent.ConcurrentHashMap
 
-private const val LOG_TAG = "Socks5Forwarder"
+private val logger = LoggerFactory.getLogger("Socks5Forwarder")
 private const val PUMP_BUFFER_SIZE = 8192
 
 // Bounds a client that stalls mid-handshake; cleared before the relay phase.
-internal const val HANDSHAKE_TIMEOUT_MS = 5000
+const val HANDSHAKE_TIMEOUT_MS = 5000
 
 private const val SOCKS_VERSION = 5
 private const val METHOD_NO_AUTH: Byte = 0x00
@@ -61,7 +61,7 @@ private data class SocksTarget(val host: String, val port: Int)
  * bytes and passes it to SSHClient.newDirectConnection untouched, so the SSH server resolves the
  * name. That is what dynamic forwarding is for.
  */
-internal class Socks5Forwarder(
+class Socks5Forwarder(
     private val ssh: SSHClient,
     private val serverSocket: ServerSocket,
     private val scope: CoroutineScope,
@@ -86,7 +86,7 @@ internal class Socks5Forwarder(
                 try {
                     handleClient(socket)
                 } catch (e: IOException) {
-                    Log.d(LOG_TAG, "SOCKS5 connection ended: ${e.message}")
+                    logger.debug("SOCKS5 connection ended: ${e.message}")
                 } finally {
                     activeSockets -= socket
                     runCatching { socket.close() }
@@ -227,7 +227,7 @@ internal class Socks5Forwarder(
                 output.flush()
             }
         } catch (e: IOException) {
-            Log.d(LOG_TAG, "SOCKS5 pump ended: ${e.message}")
+            logger.debug("SOCKS5 pump ended: ${e.message}")
         }
     }
 }

@@ -1,6 +1,6 @@
 package io.github.lordofpolls.shellwave.ssh
 
-internal const val DEFAULT_REMOTE_ATTACHMENT_DIR = "/tmp"
+const val DEFAULT_REMOTE_ATTACHMENT_DIR = "/tmp"
 private const val MAX_ATTACHMENT_FILENAME_CHARS = 64
 private const val MAX_EXTENSION_CHARS = 16
 
@@ -32,7 +32,7 @@ private val MIME_EXTENSION_MAP = mapOf(
  * prompt attachment, preserving the sanitized filename and extension (or falling back to
  * [mimeType] when needed).
  */
-internal fun buildRemoteAttachmentPath(
+fun buildRemoteAttachmentPath(
     displayName: String?,
     mimeType: String?,
     timestampMs: Long,

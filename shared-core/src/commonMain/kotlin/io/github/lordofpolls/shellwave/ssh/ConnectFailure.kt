@@ -22,7 +22,7 @@ private const val SSHJ_EXHAUSTED_MESSAGE = "Exhausted available authentication m
  * Everything else passes through. sshj's other failures already name their cause, and friendlier
  * phrasing would cost the diagnosis.
  */
-internal fun describeConnectFailure(e: Throwable, authMethod: AuthMethod): String =
+fun describeConnectFailure(e: Throwable, authMethod: AuthMethod): String =
     when (e.signRefusal()) {
         SignRefusal.NO_SCREEN -> "Signing in needs your fingerprint and Shellwave wasn't on screen to ask."
         SignRefusal.DECLINED -> "You refused the signature."

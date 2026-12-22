@@ -9,14 +9,6 @@ import net.schmizz.sshj.connection.channel.direct.DirectConnection
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import javax.net.SocketFactory
 
-/** In dial order, farthest from the target first. A bastion authenticates like any other host. */
-data class ProxyHop(
-    val hostname: String,
-    val port: Int,
-    val username: String,
-    val authMethod: AuthMethod
-)
-
 /** Not the final hop, which the caller owns. Empty when no jump is configured. */
 class ProxyChainResources internal constructor(
     private val clients: List<SSHClient>,

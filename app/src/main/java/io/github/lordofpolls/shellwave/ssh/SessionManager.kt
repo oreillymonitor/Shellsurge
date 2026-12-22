@@ -948,8 +948,9 @@ constructor(
             // Guarded like the CONNECTED promotion above: a generation bump means a newer attempt
             // owns this entry, and starting forwards against a connection nobody considers current
             // would leak bound ports closeSession()'s disconnect() has no reason to look for.
-            if (entry.generation.get() == myGeneration && entry.spec.hostId != null) {
-                portForwardDao.getForHost(entry.spec.hostId).filter { it.autoStart }
+            val hostId = entry.spec.hostId
+            if (entry.generation.get() == myGeneration && hostId != null) {
+                portForwardDao.getForHost(hostId).filter { it.autoStart }
                     .forEach { startForwardInternal(entry, it) }
             }
             // The static template above already primed a close-enough first frame; this is what
@@ -957,11 +958,11 @@ constructor(
             // regardless of what any concurrently-connecting sibling session did to the shared
             // template in between - see applySchemeToEntry's doc.
             applySchemeToEntry(entry, scheme)
-            if (entry.spec.hostId != null) {
-                hostDao.touchLastConnected(entry.spec.hostId, System.currentTimeMillis())
+            if (hostId != null) {
+                hostDao.touchLastConnected(hostId, System.currentTimeMillis())
                 // "Most used" is how often the user reaches for a host; a reconnect after a drop is
                 // not a use. compareAndSet because attempts can race on one entry.
-                if (entry.connectCounted.compareAndSet(false, true)) hostDao.countConnect(entry.spec.hostId)
+                if (entry.connectCounted.compareAndSet(false, true)) hostDao.countConnect(hostId)
             }
         } catch (e: Exception) {
             val refusal = e.signRefusal()

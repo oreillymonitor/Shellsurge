@@ -182,3 +182,70 @@ jobs:
               --notes-file "$RUNNER_TEMP/body.md" \
               --verify-tag
           fi
+
+  flatpak:
+    # Runs after the APK job publishes the release, so the .flatpak bundle can be
+    # attached to the same GitHub Release (re-runs upload with --clobber).
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: tailscale-bridge/go.mod
+          cache-dependency-path: tailscale-bridge/go.sum
+
+      - name: Install Flatpak tooling and the 26.08 runtime
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install -y flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08
+
+      - name: Stage prebuilt desktop app and tsbridge binary
+        run: |
+          ./gradlew --no-daemon :desktop:createDistributable
+          mkdir -p flatpak/prebuilt
+          cp -r desktop/build/compose/binaries/main/app/ShellSurge flatpak/prebuilt/shellsurge
+          (cd tailscale-bridge && go build -trimpath -ldflags="-s -w" -o ../flatpak/prebuilt/shellsurge-tsbridge ./cmd/tsbridge)
+
+      - name: Build the Flatpak bundle
+        id: bundle
+        run: |
+          TAG="${{ github.ref_name }}"
+          flatpak-builder --user --force-clean --repo=repo build-dir flatpak/io.github.oreillymonitor.shellsurge.yml
+          flatpak build-bundle repo "shellsurge-$TAG-x86_64.flatpak" io.github.oreillymonitor.shellsurge
+          echo "path=shellsurge-$TAG-x86_64.flatpak" >> "$GITHUB_OUTPUT"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shellsurge-flatpak
+          path: ${{ steps.bundle.outputs.path }}
+          if-no-files-found: error
+
+      - name: Attach the bundle to the GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          BUNDLE: ${{ steps.bundle.outputs.path }}
+        run: |
+          # The APK job (needs:) creates the release first; upload with clobber so
+          # re-runs of this workflow replace the bundle instead of failing.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$BUNDLE" --clobber
+          else
+            gh release create "$TAG" "$BUNDLE" --title "ShellSurge $TAG" --verify-tag
+          fi

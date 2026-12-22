@@ -87,7 +87,21 @@ jobs:
         run: ./gradlew --no-daemon testFossDebugUnitTest lintFossDebug
 
       - name: Test desktop and shared KMP modules
-        run: ./gradlew --no-daemon :terminal-core-jvm-shim:compileJava :shared-core:desktopTest :desktop:compileKotlinDesktop
+        run: ./gradlew --no-daemon :terminal-core-jvm-shim:compileJava :shared-core:desktopTest :desktop:desktopTest :desktop:compileKotlinDesktop
+
+      - name: Build and test the tsbridge daemon
+        working-directory: tailscale-bridge
+        run: |
+          go test ./cmd/tsbridge/
+          go build -o /tmp/shellsurge-tsbridge ./cmd/tsbridge
+          test -s /tmp/shellsurge-tsbridge
+
+      - name: Lint Flatpak manifest and AppStream metadata
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq appstreamcli >/dev/null
+          pip install --quiet flatpak-builder-lint
+          flatpak-builder-lint manifest flatpak/io.github.oreillymonitor.shellsurge.yml
+          appstreamcli validate --pedantic flatpak/io.github.oreillymonitor.shellsurge.metainfo.xml
 
       - name: Build Debug APK
         run: ./gradlew --no-daemon assembleFossDebug

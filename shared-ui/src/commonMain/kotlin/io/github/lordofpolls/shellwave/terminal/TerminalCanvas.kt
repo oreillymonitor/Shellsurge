@@ -1,6 +1,12 @@
+/*
+ * Shared terminal canvas (T022): hosts the Compose Canvas that draws a Termux
+ * [TerminalEmulator] with the shared `DrawScope` renderer
+ * ([DrawScopeTerminalRenderer] in this package) — the same implementation renders on
+ * Android and Linux Desktop. Selection highlight and OSC 8 link underlines are drawn
+ * here as cell-rectangle overlays on top of the glyphs.
+ */
 package io.github.lordofpolls.shellwave.terminal
 
-import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -16,9 +22,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle as ComposeTextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
@@ -44,27 +51,30 @@ fun TerminalCanvas(
     onMeasured: (cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) -> Unit,
     modifier: Modifier = Modifier,
     fontSizeSp: TextUnit = DEFAULT_TERMINAL_TEXT_SIZE_SP,
-    typeface: Typeface = Typeface.MONOSPACE,
+    fontFamily: FontFamily = FontFamily.Monospace,
     lineHeightMultiplier: Float = 1f,
     topRow: Int = 0,
     selection: TerminalSelection? = null,
     selectionColor: Int = 0x662196F3,
     visibleLinks: List<TerminalLink> = emptyList(),
 ) {
-    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val textStyle = remember(fontSizeSp, fontFamily) {
+        ComposeTextStyle(fontSize = fontSizeSp, fontFamily = fontFamily)
+    }
     val renderer =
-        remember(density, fontSizeSp, typeface, lineHeightMultiplier) {
-            val textSizePx = with(density) { fontSizeSp.toPx() }.toInt()
-            TerminalRenderer(textSizePx, typeface, lineHeightMultiplier)
+        remember(fontSizeSp, fontFamily, lineHeightMultiplier) {
+            DrawScopeTerminalRenderer(lineHeightMultiplier)
         }
 
     // A font resize changes the cell grid without the layout box resizing, so cols/rows have to be
     // recomputed on a renderer change too, beyond onSizeChanged.
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
-    LaunchedEffect(renderer, boxSize) {
+    LaunchedEffect(renderer, textStyle, boxSize) {
         if (boxSize.width == 0 || boxSize.height == 0) return@LaunchedEffect
-        val cellWidthPx = renderer.fontWidth.toInt().coerceAtLeast(1)
-        val cellHeightPx = renderer.fontLineSpacing.coerceAtLeast(1)
+        val metrics = renderer.metrics(measurer, textStyle)
+        val cellWidthPx = metrics.fontWidth.toInt().coerceAtLeast(1)
+        val cellHeightPx = metrics.lineHeight.toInt().coerceAtLeast(1)
         val cols = max(1, boxSize.width / cellWidthPx)
         val rows = max(1, boxSize.height / cellHeightPx)
         onMeasured(cols, rows, cellWidthPx, cellHeightPx)
@@ -80,13 +90,15 @@ fun TerminalCanvas(
                 .clipToBounds()
                 .onSizeChanged { size -> boxSize = size },
     ) {
-        drawTerminal(emulator, renderer, frame, topRow, selection, selectionColor, visibleLinks)
+        drawTerminal(emulator, renderer, measurer, textStyle, frame, topRow, selection, selectionColor, visibleLinks)
     }
 }
 
 private fun DrawScope.drawTerminal(
     emulator: TerminalEmulator?,
-    renderer: TerminalRenderer,
+    renderer: DrawScopeTerminalRenderer,
+    measurer: androidx.compose.ui.text.TextMeasurer,
+    textStyle: ComposeTextStyle,
     frame: IntState,
     topRow: Int,
     selection: TerminalSelection?,
@@ -96,22 +108,18 @@ private fun DrawScope.drawTerminal(
     @Suppress("UNUSED_EXPRESSION")
     frame.intValue
 
-    val nativeCanvas = drawContext.canvas.nativeCanvas
-    // TerminalRenderer paints a cell's background only when it differs from
-    // palette[COLOR_INDEX_BACKGROUND], so ordinary cells rely entirely on this clear. Reading the
-    // live palette instead of clearing to black gets a non-black scheme onto blank cells and the
-    // area past the last row.
-    val backgroundColor = emulator?.mColors?.mCurrentColors?.get(TextStyle.COLOR_INDEX_BACKGROUND)
-        ?: android.graphics.Color.BLACK
-    nativeCanvas.drawColor(backgroundColor)
     if (emulator != null) {
-        renderer.render(emulator, nativeCanvas, topRow)
+        val metrics = renderer.metrics(measurer, textStyle)
+        // The shared renderer paints the full viewport background itself (palette
+        // background, inverted under reverse video), so no separate clear is needed.
+        with(renderer) { render(emulator, measurer, textStyle, topRow) }
         if (visibleLinks.isNotEmpty()) {
-            drawLinkUnderlines(emulator, renderer, topRow, visibleLinks)
+            drawLinkUnderlines(emulator, metrics.fontWidth, metrics.lineHeight, topRow, visibleLinks)
         }
         if (selection != null) drawSelectionHighlight(
             emulator,
-            renderer,
+            metrics.fontWidth,
+            metrics.lineHeight,
             topRow,
             selection.normalized(),
             selectionColor
@@ -121,12 +129,11 @@ private fun DrawScope.drawTerminal(
 
 private fun DrawScope.drawLinkUnderlines(
     emulator: TerminalEmulator,
-    renderer: TerminalRenderer,
+    cellWidth: Float,
+    cellHeight: Float,
     topRow: Int,
     links: List<TerminalLink>,
 ) {
-    val cellWidth = renderer.fontWidth
-    val cellHeight = renderer.fontLineSpacing.toFloat()
     val fg = emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_FOREGROUND]
     val underlineColor = Color(fg).copy(alpha = 0.45f)
     val strokeWidth = max(1f, cellHeight * 0.06f)
@@ -152,19 +159,18 @@ private fun DrawScope.drawLinkUnderlines(
 }
 
 /**
- * Drawn over whatever TerminalRenderer.render already painted, rather than threading a selection
- * rectangle through the vendored port's row loop. [highlightColor] comes from the caller because
+ * Drawn over whatever the glyph renderer already painted, rather than threading a selection
+ * rectangle through the row loop. [highlightColor] comes from the caller because
  * the engine's colour model has no selection slot at all.
  */
 private fun DrawScope.drawSelectionHighlight(
     emulator: TerminalEmulator,
-    renderer: TerminalRenderer,
+    cellWidth: Float,
+    cellHeight: Float,
     topRow: Int,
     selection: TerminalSelection,
     highlightColor: Int
 ) {
-    val cellWidth = renderer.fontWidth
-    val cellHeight = renderer.fontLineSpacing.toFloat()
     val highlight = Color(highlightColor)
     val firstScreenRow = max(0, selection.startRow - topRow)
     val lastScreenRow = min(emulator.mRows - 1, selection.endRow - topRow)

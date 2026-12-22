@@ -1552,7 +1552,7 @@ internal fun SessionTabBody(
                     },
                     modifier = Modifier.matchParentSize(),
                     fontSizeSp = fontSizeSp,
-                    typeface = terminalTypeface,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily(terminalTypeface),
                     lineHeightMultiplier = lineHeightMultiplier,
                     topRow = topRow,
                     selection = selectionState.selection,

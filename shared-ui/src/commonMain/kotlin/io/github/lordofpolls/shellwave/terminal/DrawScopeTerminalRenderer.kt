@@ -29,7 +29,10 @@ import kotlin.math.roundToInt
  *
  * Must only be called on the main dispatcher: [TerminalEmulator] reads are thread-confined.
  */
-class DrawScopeTerminalRenderer {
+class DrawScopeTerminalRenderer(
+    /** Scales the measured line height (Android TerminalRenderer parity). */
+    private val lineHeightMultiplier: Float = 1f,
+) {
 
     data class Metrics(
         /** Width of one cell in pixels, from the reference glyph. */
@@ -49,7 +52,7 @@ class DrawScopeTerminalRenderer {
         val layout = measurer.measure(AnnotatedString("X"), baseStyle)
         val metrics = Metrics(
             fontWidth = layout.size.width.toFloat().coerceAtLeast(1f),
-            lineHeight = layout.size.height.toFloat().coerceAtLeast(1f),
+            lineHeight = (layout.size.height * lineHeightMultiplier).coerceAtLeast(1f),
             ascent = layout.getLineBaseline(0),
         )
         metricsStyle = baseStyle

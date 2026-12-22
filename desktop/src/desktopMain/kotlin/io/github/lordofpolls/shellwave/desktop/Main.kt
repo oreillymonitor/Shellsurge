@@ -1255,10 +1255,12 @@ private fun DesktopTerminalView(
     }
     val status by session.status.collectAsState()
     val frame by session.frame.collectAsState()
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val renderer = remember(fontSizeSp, density) {
-        SkiaTerminalRenderer(with(density) { fontSizeSp.sp.toPx() })
-    }
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val renderer = remember { io.github.lordofpolls.shellwave.terminal.DrawScopeTerminalRenderer() }
+    val textStyle = androidx.compose.ui.text.TextStyle(
+        fontSize = fontSizeSp.sp,
+        fontFamily = io.github.lordofpolls.shellwave.ui.design.ChromeMonoFontFamily,
+    )
     val focusRequester = remember(session) { FocusRequester() }
     var topRow by remember(session) { mutableStateOf(0) }
     var lastGrid by remember(session) { mutableStateOf(80 to 24) }
@@ -1333,7 +1335,8 @@ private fun DesktopTerminalView(
                 }
                 .onSizeChanged { size ->
                     if (size.width == 0 || size.height == 0) return@onSizeChanged
-                    val grid = renderer.gridSize(size.width.toFloat(), size.height.toFloat())
+                    val metrics = renderer.metrics(measurer, textStyle)
+                    val grid = renderer.gridSize(metrics, size.width.toFloat(), size.height.toFloat())
                     if (grid != lastGrid) {
                         lastGrid = grid
                         session.resize(grid.first, grid.second)
@@ -1344,12 +1347,12 @@ private fun DesktopTerminalView(
                 @Suppress("UNUSED_EXPRESSION")
                 frame // read in draw phase: redraws without recomposing on new output
                 val emu = session.emulator ?: return@Canvas
-                with(renderer) { render(emu, topRow = topRow) }
+                with(renderer) { render(emu, measurer, textStyle, topRow = topRow) }
             }
             io.github.lordofpolls.shellwave.terminal.DesktopTerminalPointerOverlay(
                 emulatorProvider = { session.emulator },
-                fontWidthPx = renderer.metrics.fontWidth,
-                lineHeightPx = renderer.metrics.lineHeight,
+                fontWidthPx = renderer.metrics(measurer, textStyle).fontWidth,
+                lineHeightPx = renderer.metrics(measurer, textStyle).lineHeight,
                 clipboard = clipboard,
                 linkOpener = linkOpener,
                 osc8Links = { session.osc8Links.value },

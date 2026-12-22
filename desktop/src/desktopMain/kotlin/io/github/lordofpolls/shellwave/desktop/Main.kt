@@ -169,7 +169,11 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     var selectedTabId by remember { mutableStateOf<Long?>(null) }
     var splitTabId by remember { mutableStateOf<Long?>(null) }
     var sidebarCollapsed by remember { mutableStateOf(false) }
-    var showAddHost by remember { mutableStateOf(false) }
+    var editingHost by remember { mutableStateOf<HostEntity?>(null) }
+    var showHostEditor by remember { mutableStateOf(false) }
+    var hostToDelete by remember { mutableStateOf<HostEntity?>(null) }
+    var hostSearch by remember { mutableStateOf("") }
+    val groups by container.groupDao.observeAll().collectAsState(initial = emptyList())
     var scriptsHost by remember { mutableStateOf<HostEntity?>(null) }
     var tunnelsHost by remember { mutableStateOf<HostEntity?>(null) }
     var editTabId by remember { mutableStateOf<Long?>(null) }
@@ -222,6 +226,163 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     val vaultCapabilities by masterKey.capabilities.collectAsState()
     var unlockDismissedForState by remember { mutableStateOf("") }
     var unlockError by remember { mutableStateOf<String?>(null) }
+    suspend fun resolveGroupId(name: String): Long? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return null
+        return withContext(Dispatchers.IO) {
+            val existing = container.groupDao.observeAll().first().firstOrNull {
+                it.name.equals(trimmed, ignoreCase = true)
+            }
+            existing?.id ?: container.groupDao.insert(
+                io.github.lordofpolls.shellwave.core.db.entities.GroupEntity(
+                    name = trimmed,
+                    color = io.github.lordofpolls.shellwave.core.db.entities.GroupEntity.SWATCHES.first(),
+                )
+            )
+        }
+    }
+
+    /** Shared add/edit save path (T024): seals changed secrets, keeps unchanged ones. */
+    suspend fun saveHostDraft(
+        draft: io.github.lordofpolls.shellwave.feature.host.SharedHostDraft,
+        existing: HostEntity?,
+    ) {
+        val groupId = resolveGroupId(draft.groupName)
+        val credentialId: Long = withContext(Dispatchers.IO) {
+            when (draft.authType) {
+                CredentialType.PASSWORD -> {
+                    if (existing != null && draft.password.isBlank()) existing.credentialId
+                    else credentialResolver.sealNewCredential(
+                        CredentialType.PASSWORD, draft.hostname,
+                        draft.password.toByteArray(Charsets.UTF_8),
+                    )
+                }
+                CredentialType.PRIVATE_KEY -> {
+                    val storedKeyPath = existing?.let {
+                        container.keyValueStore.getString("host.${it.id}.keyPath", null)
+                    }
+                    val pem = DesktopCredentialResolver.readKeyFile(draft.keyPath)
+                    val changed = existing == null || pem != null &&
+                        (draft.keyPath != storedKeyPath || draft.passphrase.isNotBlank())
+                    if (!changed && existing != null) {
+                        existing.credentialId
+                    } else {
+                        credentialResolver.sealNewCredential(
+                            type = CredentialType.PRIVATE_KEY,
+                            label = draft.hostname,
+                            secret = pem?.toByteArray(Charsets.UTF_8),
+                            passphrase = draft.passphrase.takeIf { it.isNotEmpty() }?.toByteArray(Charsets.UTF_8),
+                            publicKeyText = pem?.let {
+                                DesktopCredentialResolver.publicKeyLineOf(it, draft.passphrase, draft.label)
+                            },
+                        )
+                    }
+                }
+                else -> existing?.credentialId ?: container.credentialDao.insert(
+                    io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity(
+                        type = draft.authType.name, label = draft.hostname,
+                        keystoreAlias = null, secretIv = null, secretCiphertext = null,
+                        passphraseIv = null, passphraseCiphertext = null,
+                        publicKeyText = null, createdAt = System.currentTimeMillis(),
+                    )
+                )
+            }
+        }
+        val hostId = withContext(Dispatchers.IO) {
+            if (existing == null) {
+                container.hostDao.insert(
+                    HostEntity(
+                        label = draft.label.ifBlank { null },
+                        hostname = draft.hostname,
+                        port = draft.port,
+                        username = draft.username,
+                        credentialId = credentialId,
+                        lastConnectedAt = null,
+                        createdAt = System.currentTimeMillis(),
+                        groupId = groupId,
+                    )
+                )
+            } else {
+                container.hostDao.update(
+                    existing.copy(
+                        label = draft.label.ifBlank { null },
+                        hostname = draft.hostname,
+                        port = draft.port,
+                        username = draft.username,
+                        credentialId = credentialId,
+                        groupId = groupId,
+                    )
+                )
+                existing.id
+            }
+        }
+        if (draft.authType == CredentialType.PRIVATE_KEY && draft.keyPath.isNotBlank()) {
+            container.keyValueStore.putString("host.$hostId.keyPath", draft.keyPath)
+        }
+        container.keyValueStore.putBoolean("host.$hostId.useTailscale", draft.useTailscale)
+        // Drop the superseded credential row when nothing else references it.
+        if (existing != null && existing.credentialId != credentialId) {
+            withContext(Dispatchers.IO) {
+                if (container.hostDao.countHostsUsingCredential(existing.credentialId) == 0) {
+                    container.credentialDao.getById(existing.credentialId)?.let {
+                        container.credentialDao.delete(it)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun importSshConfig() {
+        val picked = container.platformFileTransfer.pickTextFileContent(1024L * 1024L) ?: return
+        val parsed = io.github.lordofpolls.shellwave.ssh.parseSshConfig(
+            picked.bytes.toString(Charsets.UTF_8)
+        )
+        withContext(Dispatchers.IO) {
+            parsed.hosts.forEach { parsedHost ->
+                val identityPath = parsedHost.identityFiles.firstOrNull { raw ->
+                    val expanded = raw.removePrefix("~/").let {
+                        if (raw.startsWith("~/")) "${System.getProperty("user.home")}/$it" else it
+                    }
+                    DesktopCredentialResolver.readKeyFile(expanded) != null
+                }
+                val pem = identityPath?.let { raw ->
+                    val expanded = if (raw.startsWith("~/")) {
+                        "${System.getProperty("user.home")}/${raw.removePrefix("~/")}"
+                    } else raw
+                    DesktopCredentialResolver.readKeyFile(expanded)
+                }
+                val credentialId = if (pem != null) {
+                    credentialResolver.sealNewCredential(
+                        CredentialType.PRIVATE_KEY, parsedHost.alias,
+                        pem.toByteArray(Charsets.UTF_8),
+                        publicKeyText = DesktopCredentialResolver.publicKeyLineOf(pem, null, parsedHost.alias),
+                    )
+                } else {
+                    container.credentialDao.insert(
+                        io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity(
+                            type = CredentialType.KEYBOARD_INTERACTIVE.name,
+                            label = parsedHost.alias,
+                            keystoreAlias = null, secretIv = null, secretCiphertext = null,
+                            passphraseIv = null, passphraseCiphertext = null,
+                            publicKeyText = null, createdAt = System.currentTimeMillis(),
+                        )
+                    )
+                }
+                container.hostDao.insert(
+                    HostEntity(
+                        label = parsedHost.alias,
+                        hostname = parsedHost.hostName,
+                        port = parsedHost.port ?: 22,
+                        username = parsedHost.user ?: System.getProperty("user.name") ?: "",
+                        credentialId = credentialId,
+                        lastConnectedAt = null,
+                        createdAt = System.currentTimeMillis(),
+                    )
+                )
+            }
+        }
+    }
+
     fun connect(host: HostEntity, auth: AuthMethod) {
         val label = host.label ?: "${host.hostname}:${host.port}"
         val useTailscale = container.keyValueStore.getBoolean("host.${host.id}.useTailscale", false)
@@ -499,10 +660,19 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             Row(Modifier.fillMaxSize()) {
                 HostSidebar(
                     hosts = hosts,
-                    onAddHost = { showAddHost = true },
+                    onAddHost = { editingHost = null; showHostEditor = true },
                     onConnect = ::connectHost,
                     onScripts = { scriptsHost = it },
                     onTunnels = { tunnelsHost = it },
+                    groups = groups,
+                    searchQuery = hostSearch,
+                    onSearchChange = { hostSearch = it },
+                    onEdit = { host ->
+                        editingHost = host
+                        showHostEditor = true
+                    },
+                    onDeleteRequest = { hostToDelete = it },
+                    onImportSshConfig = { scope.launch { runCatching { importSshConfig() } } },
                     onLockVault = { masterKey.lock() },
                     vaultUnlocked = vaultCapabilities.isUnlocked,
                     vaultIdleMinutes = container.keyValueStore.getInt(
@@ -555,7 +725,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                     clipboard = container.platformClipboard,
                                     linkOpener = container.platformLinkOpener,
                                     onFontZoom = { delta -> fontSizeSp = (fontSizeSp + delta).coerceIn(8f, 32f) },
-                                    onNewTab = { showAddHost = true },
+                                    onNewTab = { editingHost = null; showHostEditor = true },
                                     onCloseTab = { closeTab(selected.id) },
                                     onCycleTab = { dir ->
                                         val idx = tabs.indexOfFirst { it.id == selected.id }
@@ -582,7 +752,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                     clipboard = container.platformClipboard,
                                     linkOpener = container.platformLinkOpener,
                                     onFontZoom = { delta -> fontSizeSp = (fontSizeSp + delta).coerceIn(8f, 32f) },
-                                    onNewTab = { showAddHost = true },
+                                    onNewTab = { editingHost = null; showHostEditor = true },
                                     onCloseTab = { closeTab(splitTab.id) },
                                     onCycleTab = { dir ->
                                         val idx = tabs.indexOfFirst { it.id == splitTab.id }
@@ -606,7 +776,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                             clipboard = container.platformClipboard,
                             linkOpener = container.platformLinkOpener,
                             onFontZoom = { delta -> fontSizeSp = (fontSizeSp + delta).coerceIn(8f, 32f) },
-                            onNewTab = { showAddHost = true },
+                            onNewTab = { editingHost = null; showHostEditor = true },
                             onCloseTab = { closeTab(selected.id) },
                             onCycleTab = { dir ->
                                 val idx = tabs.indexOfFirst { it.id == selected.id }
@@ -626,82 +796,60 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             }
         }
 
-        if (showAddHost) {
-            AddHostDialog(
-                onDismiss = { showAddHost = false },
+        if (showHostEditor) {
+            io.github.lordofpolls.shellwave.feature.host.HostEditorDialog(
+                initial = editingHost,
+                initialGroupName = editingHost?.groupId?.let { gid ->
+                    groups.firstOrNull { it.id == gid }?.name ?: ""
+                } ?: "",
+                initialUseTailscale = editingHost?.let {
+                    container.keyValueStore.getBoolean("host.${it.id}.useTailscale", false)
+                } ?: false,
+                onDismiss = {
+                    showHostEditor = false
+                    editingHost = null
+                },
                 onSave = { draft ->
-                    showAddHost = false
+                    val existing = editingHost
+                    showHostEditor = false
+                    editingHost = null
                     scope.launch {
-                        // Secrets are sealed into the credential row at save time (T034);
-                        // nothing secret is kept in prefs or in-memory maps for new hosts.
-                        val credentialId = runCatching {
-                            withContext(Dispatchers.IO) {
-                            when (draft.authType) {
-                                CredentialType.PASSWORD -> credentialResolver.sealNewCredential(
-                                    type = CredentialType.PASSWORD,
-                                    label = draft.hostname,
-                                    secret = draft.password.toByteArray(Charsets.UTF_8),
-                                )
-                                CredentialType.PRIVATE_KEY -> {
-                                    val pem = DesktopCredentialResolver.readKeyFile(draft.keyPath)
-                                    credentialResolver.sealNewCredential(
-                                        type = CredentialType.PRIVATE_KEY,
-                                        label = draft.hostname,
-                                        secret = pem?.toByteArray(Charsets.UTF_8),
-                                        passphrase = draft.passphrase.takeIf { it.isNotEmpty() }
-                                            ?.toByteArray(Charsets.UTF_8),
-                                        publicKeyText = pem?.let {
-                                            DesktopCredentialResolver.publicKeyLineOf(it, draft.passphrase, draft.label)
-                                        },
-                                    )
-                                }
-                                else -> container.credentialDao.insert(
-                                    CredentialEntity(
-                                        type = draft.authType.name,
-                                        label = draft.hostname,
-                                        keystoreAlias = null,
-                                        secretIv = null,
-                                        secretCiphertext = null,
-                                        passphraseIv = null,
-                                        passphraseCiphertext = null,
-                                        publicKeyText = null,
-                                        createdAt = System.currentTimeMillis(),
-                                    )
-                                )
-                            }
-                            }
-                        }.getOrElse {
+                        runCatching { saveHostDraft(draft, existing) }.onFailure {
                             unlockDismissedForState = ""
                             unlockError = "Vault is locked — unlock it to save this host."
-                            return@launch
-                        }
-                        val hostId = withContext(Dispatchers.IO) {
-                            container.hostDao.insert(
-                                HostEntity(
-                                    label = draft.label.ifBlank { null },
-                                    hostname = draft.hostname,
-                                    port = draft.port,
-                                    username = draft.username,
-                                    credentialId = credentialId,
-                                    lastConnectedAt = null,
-                                    createdAt = System.currentTimeMillis(),
-                                )
-                            )
-                        }
-                        // Legacy rows only: remember where the key file lives so pre-T034
-                        // hosts keep connecting. New sealed rows never consult this.
-                        if (draft.authType == CredentialType.PRIVATE_KEY) {
-                            container.keyValueStore.putString("host.$hostId.keyPath", draft.keyPath)
-                        }
-                        if (draft.useTailscale) {
-                            container.keyValueStore.putBoolean("host.$hostId.useTailscale", true)
                         }
                     }
                 },
             )
         }
 
-        // Remote editor (T045): path prompt -> SFTP download -> shared editor -> upload.
+        hostToDelete?.let { host ->
+            AlertDialog(
+                onDismissRequest = { hostToDelete = null },
+                title = { Text("Delete host?") },
+                text = { Text("Remove ${host.label ?: host.hostname} from this device? Its saved credential is removed too when unused elsewhere.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val victim = host
+                        hostToDelete = null
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                container.hostDao.delete(victim)
+                                if (container.hostDao.countHostsUsingCredential(victim.credentialId) == 0) {
+                                    container.credentialDao.getById(victim.credentialId)?.let {
+                                        container.credentialDao.delete(it)
+                                    }
+                                }
+                            }
+                        }
+                    }) { Text("Delete") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { hostToDelete = null }) { Text("Cancel") }
+                },
+            )
+        }
+
         if (showEditPathPrompt) {
             var pathText by remember { mutableStateOf("") }
             AlertDialog(
@@ -1042,17 +1190,6 @@ private data class DesktopTab(
     val forwardManager: io.github.lordofpolls.shellwave.ssh.PortForwardManager,
 )
 
-private data class HostDraft(
-    val label: String,
-    val hostname: String,
-    val port: Int,
-    val username: String,
-    val authType: CredentialType,
-    val password: String,
-    val keyPath: String,
-    val passphrase: String,
-    val useTailscale: Boolean = false,
-)
 
 @Composable
 private fun HostSidebar(
@@ -1061,6 +1198,12 @@ private fun HostSidebar(
     onConnect: (HostEntity) -> Unit,
     onScripts: (HostEntity) -> Unit = {},
     onTunnels: (HostEntity) -> Unit = {},
+    groups: List<io.github.lordofpolls.shellwave.core.db.entities.GroupEntity> = emptyList(),
+    searchQuery: String = "",
+    onSearchChange: (String) -> Unit = {},
+    onEdit: (HostEntity) -> Unit = {},
+    onDeleteRequest: (HostEntity) -> Unit = {},
+    onImportSshConfig: () -> Unit = {},
     onLockVault: () -> Unit = {},
     vaultUnlocked: Boolean = true,
     vaultIdleMinutes: Int = DesktopMasterKeyProvider.DEFAULT_IDLE_LOCK_MINUTES,
@@ -1103,29 +1246,19 @@ private fun HostSidebar(
             Text("Hosts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
         }
         Spacer(Modifier.padding(4.dp))
-        if (hosts.isEmpty()) {
-            Text("No hosts yet.", style = MaterialTheme.typography.bodySmall)
-        }
-        hosts.forEach { host ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(host.label ?: host.hostname, style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "${host.username}@${host.hostname}:${host.port}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Button(onClick = { onConnect(host) }) { Text("Connect") }
-            }
-            Row {
-                TextButton(onClick = { onScripts(host) }) { Text("▶ Scripts") }
-                TextButton(onClick = { onTunnels(host) }) { Text("⇄ Tunnels") }
-            }
-        }
-        Spacer(Modifier.padding(6.dp))
-        Button(onClick = onAddHost, modifier = Modifier.fillMaxWidth()) {
-            Text("Add host")
-        }
+        io.github.lordofpolls.shellwave.feature.host.HostListPane(
+            hosts = hosts,
+            groups = groups,
+            searchQuery = searchQuery,
+            onSearchChange = onSearchChange,
+            onConnect = onConnect,
+            onEdit = onEdit,
+            onDeleteRequest = onDeleteRequest,
+            onScripts = onScripts,
+            onTunnels = onTunnels,
+            onAddHost = onAddHost,
+            onImportConfig = onImportSshConfig,
+        )
         if (vaultUnlocked) {
             Spacer(Modifier.padding(6.dp))
             Button(onClick = onLockVault, modifier = Modifier.fillMaxWidth()) {
@@ -2140,84 +2273,6 @@ private fun BoxWithStatus(status: DesktopSshSession.Status, label: String) {
             style = MaterialTheme.typography.bodySmall,
         )
     }
-}
-
-@Composable
-private fun AddHostDialog(
-    onDismiss: () -> Unit,
-    onSave: (HostDraft) -> Unit,
-) {
-    var label by remember { mutableStateOf("") }
-    var hostname by remember { mutableStateOf("127.0.0.1") }
-    var port by remember { mutableStateOf("22") }
-    var username by remember { mutableStateOf(System.getProperty("user.name") ?: "") }
-    var authType by remember { mutableStateOf(CredentialType.PASSWORD) }
-    var password by remember { mutableStateOf("") }
-    var keyPath by remember { mutableStateOf("${System.getProperty("user.home")}/.ssh/id_ed25519") }
-    var passphrase by remember { mutableStateOf("") }
-    var useTailscale by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Add host") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(label, { label = it }, label = { Text("Label (optional)") }, singleLine = true)
-                OutlinedTextField(hostname, { hostname = it }, label = { Text("Hostname") }, singleLine = true)
-                OutlinedTextField(port, { port = it }, label = { Text("Port") }, singleLine = true)
-                OutlinedTextField(username, { username = it }, label = { Text("Username") }, singleLine = true)
-                Row {
-                    Checkbox(useTailscale, { useTailscale = it })
-                    Text("Connect via embedded Tailscale", Modifier.padding(top = 12.dp))
-                }
-                Row {
-                    RadioButton(authType == CredentialType.PASSWORD, { authType = CredentialType.PASSWORD })
-                    Text("Password", Modifier.padding(top = 12.dp))
-                    RadioButton(authType == CredentialType.PRIVATE_KEY, { authType = CredentialType.PRIVATE_KEY })
-                    Text("Private key file", Modifier.padding(top = 12.dp))
-                }
-                if (authType == CredentialType.PASSWORD) {
-                    OutlinedTextField(
-                        password, { password = it },
-                        label = { Text("Password (sealed into the vault)") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                    )
-                } else {
-                    OutlinedTextField(keyPath, { keyPath = it }, label = { Text("Key file path") }, singleLine = true)
-                    OutlinedTextField(
-                        passphrase, { passphrase = it },
-                        label = { Text("Key passphrase (optional)") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = hostname.isNotBlank() && username.isNotBlank() && port.toIntOrNull() != null,
-                onClick = {
-                    onSave(
-                        HostDraft(
-                            label = label,
-                            hostname = hostname.trim(),
-                            port = port.toInt(),
-                            username = username.trim(),
-                            authType = authType,
-                            password = password,
-                            keyPath = keyPath.trim(),
-                            passphrase = passphrase,
-                            useTailscale = useTailscale,
-                        )
-                    )
-                },
-            ) { Text("Save") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-    )
 }
 
 private fun xdgDir(env: String, fallbackSuffix: String): File {

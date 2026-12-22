@@ -2,7 +2,7 @@ package io.github.lordofpolls.shellwave.core.crypto
 
 import io.github.lordofpolls.shellwave.ssh.AuthMethod
 
-internal class TriggerAuthStash(
+class TriggerAuthStash(
     private val ttlMs: Long = DEFAULT_TTL_MS,
     private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) {

@@ -12,9 +12,6 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Ciphertext plus the GCM IV it was sealed with. Never reuse an IV - see `VaultCrypto.seal`. */
-data class SealedBox(val iv: ByteArray, val ciphertext: ByteArray)
-
 private const val ANDROID_KEYSTORE = "AndroidKeyStore"
 
 /**

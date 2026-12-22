@@ -17,13 +17,13 @@ import java.util.UUID
 private const val ANDROID_KEYSTORE = "AndroidKeyStore"
 private const val HARDWARE_ALIAS_PREFIX = "ssh_hw_"
 
-internal enum class HardwareKeyLevel(val label: String) {
+enum class HardwareKeyLevel(val label: String) {
     STRONGBOX("StrongBox"),
     SECURE_HARDWARE("Secure hardware"),
     SOFTWARE("Software"),
 }
 
-internal sealed interface HardwareKeyResult {
+sealed interface HardwareKeyResult {
     data class Created(val alias: String, val publicKeyLine: String, val level: HardwareKeyLevel) : HardwareKeyResult
     data object NotInHardware : HardwareKeyResult
 }
@@ -42,7 +42,7 @@ private fun generate(alias: String, strongBox: Boolean): PublicKey {
     return generator.generateKeyPair().public
 }
 
-internal fun generateHardwareKey(label: String?): HardwareKeyResult {
+fun generateHardwareKey(label: String?): HardwareKeyResult {
     val alias = "$HARDWARE_ALIAS_PREFIX${UUID.randomUUID()}"
     val publicKey = try {
         generate(alias, strongBox = true)
@@ -62,7 +62,7 @@ internal fun generateHardwareKey(label: String?): HardwareKeyResult {
     }
 }
 
-internal fun deleteHardwareKey(alias: String) {
+fun deleteHardwareKey(alias: String) {
     keyStore().deleteEntry(alias)
 }
 
@@ -70,7 +70,7 @@ internal fun deleteHardwareKey(alias: String) {
  * Only aliases created before this process started are candidates: a key generated now exists in
  * Keystore a moment before its row is inserted, and must not be swept in that gap.
  */
-internal fun orphanedHardwareAliases(
+fun orphanedHardwareAliases(
     createdAtByAlias: Map<String, Long?>,
     referencedAliases: Set<String>,
     processStartMillis: Long,
@@ -79,7 +79,7 @@ internal fun orphanedHardwareAliases(
         createdAt != null && createdAt < processStartMillis
 }.keys.toList()
 
-internal fun sweepOrphanedHardwareKeys(referencedAliases: Set<String>, processStartMillis: Long) {
+fun sweepOrphanedHardwareKeys(referencedAliases: Set<String>, processStartMillis: Long) {
     val store = keyStore()
     val createdAtByAlias = store.aliases().toList().associateWith { store.getCreationDate(it)?.time }
     orphanedHardwareAliases(createdAtByAlias, referencedAliases, processStartMillis).forEach {
@@ -87,7 +87,7 @@ internal fun sweepOrphanedHardwareKeys(referencedAliases: Set<String>, processSt
     }
 }
 
-internal fun hardwareKeyLevel(alias: String): HardwareKeyLevel? {
+fun hardwareKeyLevel(alias: String): HardwareKeyLevel? {
     val key = keyStore().getKey(alias, null) as? PrivateKey ?: return null
     val info = KeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE).getKeySpec(key, KeyInfo::class.java)
     return when (info.securityLevel) {
@@ -98,7 +98,7 @@ internal fun hardwareKeyLevel(alias: String): HardwareKeyLevel? {
     }
 }
 
-internal fun keyProviderFor(authMethod: AuthMethod.HardwareKey): KeyProvider {
+fun keyProviderFor(authMethod: AuthMethod.HardwareKey): KeyProvider {
     val entry = keyStore().getEntry(authMethod.alias, null) as? KeyStore.PrivateKeyEntry
         ?: error("The hardware key \"${authMethod.label}\" is missing from this phone's Keystore. Delete it and generate a new one.")
     val publicKey = entry.certificate.publicKey

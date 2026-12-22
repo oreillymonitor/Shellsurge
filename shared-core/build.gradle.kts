@@ -25,6 +25,11 @@ kotlin {
         getByName("androidMain") {
             dependencies {
                 implementation(project(":terminal-core"))
+                // Android-only vault stack moved with T030/T031 (VaultCrypto, BiometricGate,
+                // CredentialVault, HardwareKey). Desktop never sees these.
+                implementation(libs.androidx.biometric)
+                implementation(libs.androidx.fragment.ktx)
+                implementation(libs.androidx.core)
             }
         }
         commonMain {

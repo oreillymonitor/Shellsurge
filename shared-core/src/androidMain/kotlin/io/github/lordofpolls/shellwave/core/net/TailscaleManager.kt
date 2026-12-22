@@ -86,7 +86,7 @@ data class TailscalePeer(
         get() = formatPeerPathBadge(curAddr, relay)
 }
 
-internal interface TailscaleNodeClient {
+interface TailscaleNodeClient {
     fun start(stateDir: String, hostname: String, authKey: String, controlUrl: String)
     fun stop()
     fun logout()
@@ -105,7 +105,7 @@ internal interface TailscaleNodeClient {
     fun activeTcpForwardsJson(): String = "[]"
 }
 
-internal class GomobileTailscaleNodeClient private constructor(
+class GomobileTailscaleNodeClient private constructor(
     private val nodeInstance: Any,
 ) : TailscaleNodeClient {
 
@@ -269,7 +269,7 @@ internal class GomobileTailscaleNodeClient private constructor(
     }
 }
 
-internal fun parseTailscaleStatusJson(raw: String): TailscaleStatus {
+fun parseTailscaleStatusJson(raw: String): TailscaleStatus {
     return runCatching {
         val obj = JSONObject(raw)
         TailscaleStatus(
@@ -290,7 +290,7 @@ internal fun parseTailscaleStatusJson(raw: String): TailscaleStatus {
     }
 }
 
-internal fun parseTailscalePeersJson(raw: String): List<TailscalePeer> {
+fun parseTailscalePeersJson(raw: String): List<TailscalePeer> {
     return runCatching {
         val array = JSONArray(raw)
         val result = ArrayList<TailscalePeer>(array.length())
@@ -340,7 +340,7 @@ constructor(
     private val mutex = Mutex()
 
     @VisibleForTesting
-    internal var nodeFactory: () -> TailscaleNodeClient? = {
+    var nodeFactory: () -> TailscaleNodeClient? = {
         val result = GomobileTailscaleNodeClient.tryCreate(context)
         lastNodeCreateError = result.exceptionOrNull()?.let { "${it::class.java.simpleName}: ${it.message}" }
         result.getOrNull()
@@ -697,13 +697,13 @@ constructor(
     }
 }
 
-internal data class AndroidNetworkSnapshot(
+data class AndroidNetworkSnapshot(
     val defaultIface: String,
     val gatewayIp: String,
     val interfacesJson: String,
 )
 
-internal fun collectAndroidNetworkSnapshot(context: Context): AndroidNetworkSnapshot {
+fun collectAndroidNetworkSnapshot(context: Context): AndroidNetworkSnapshot {
     var defaultIface = ""
     var gatewayIp = ""
     runCatching {

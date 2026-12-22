@@ -65,7 +65,7 @@ private const val RECONNECT_MAX_DELAY_MS = 30_000L
  */
 private const val FALLBACK_ACCENT_ARGB = 0xFF4D7C0F.toInt()
 
-internal const val AGENT_OFF_FOR_TAB =
+const val AGENT_OFF_FOR_TAB =
     "Agent forwarding is off for this tab. Connect from the host list to forward again."
 
 enum class SessionStatus { CONNECTING, CONNECTED, RECONNECTING, DISCONNECTED, FAILED }
@@ -164,7 +164,7 @@ constructor(
 
     /** Hilt's generated factory cannot omit a defaulted constructor arg, so the test seam is a settable var. */
     @VisibleForTesting
-    internal var connectionFactory: (Long) -> SshConnection = ::newConnection
+    var connectionFactory: (Long) -> SshConnection = ::newConnection
 
     private val _summaries = MutableStateFlow<List<SessionSummary>>(emptyList())
     val summaries: StateFlow<List<SessionSummary>> = _summaries
@@ -186,7 +186,7 @@ constructor(
     private var foregroundSessionId: Long? = null
 
     @Volatile
-    internal var onNetworkChangedListener: (() -> Unit)? = { tailscaleManager.notifyNetworkChanged() }
+    var onNetworkChangedListener: (() -> Unit)? = { tailscaleManager.notifyNetworkChanged() }
 
     private fun shouldUseTailscaleFor(spec: ConnectionSpec, hostTs: HostTailscaleConfig?): Boolean {
         if (spec.useTailscale || hostTs?.useTailscale == true) return true
@@ -326,7 +326,7 @@ constructor(
      * `onMeasured` callback and would sit in CONNECTING forever. Only the process's very first session
      * has no size to reuse, and with one session that session is by definition the one on screen.
      */
-    internal fun openSession(spec: ConnectionSpec, agentKeys: List<AgentKey> = emptyList()): Long {
+    fun openSession(spec: ConnectionSpec, agentKeys: List<AgentKey> = emptyList()): Long {
         val id = nextId.getAndIncrement()
         val connection = connectionFactory(id)
         // Always includes the port, non-default or otherwise: two sessions to the same host on
@@ -733,7 +733,7 @@ constructor(
         }
     }
 
-    internal fun handleAgentForwardingRefused(id: Long) {
+    fun handleAgentForwardingRefused(id: Long) {
         val entry = entries[id] ?: return
         entry.agentRefused = true
         publish()
@@ -974,7 +974,7 @@ constructor(
     }
 
     @VisibleForTesting
-    internal fun onNetworkHandoff(event: NetworkHandoffEvent) {
+    fun onNetworkHandoff(event: NetworkHandoffEvent) {
         if (event == NetworkHandoffEvent.NONE) return
         onNetworkChangedListener?.invoke()
         var transitionedConnected = false

@@ -19,12 +19,12 @@ import io.github.lordofpolls.shellwave.core.prefs.NanoReleaseChannel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal data class NanoConfigKey(
+data class NanoConfigKey(
     val tier: NanoModelTier,
     val channel: NanoReleaseChannel,
 )
 
-internal data class NanoDiagnostics(
+data class NanoDiagnostics(
     val status: Int,
     val baseModelName: String? = null,
     val tokenLimit: Int? = null,
@@ -34,7 +34,7 @@ internal data class NanoDiagnostics(
     val errorMessage: String? = null,
 )
 
-internal data class NanoGenerationOutcome(
+data class NanoGenerationOutcome(
     val text: String?,
     val baseModelName: String?,
     val unavailableNotice: String?,
@@ -43,10 +43,10 @@ internal data class NanoGenerationOutcome(
 private const val MAX_SANE_TOKEN_LIMIT = 1_000_000
 private const val FALLBACK_UNBOUNDED_TOKEN_LIMIT = 32_768
 
-internal fun sanitizeTokenLimit(rawLimit: Int?): Int? =
+fun sanitizeTokenLimit(rawLimit: Int?): Int? =
     rawLimit?.takeIf { it in 1..MAX_SANE_TOKEN_LIMIT }
 
-internal fun computeMaxInputTokens(
+fun computeMaxInputTokens(
     tokenLimit: Int?,
     maxOutputTokens: Int,
     defaultLimit: Int = 4096,
@@ -62,7 +62,7 @@ internal fun computeMaxInputTokens(
         .toInt()
 }
 
-internal fun computeMaxInputCharBudget(
+fun computeMaxInputCharBudget(
     tokenLimit: Int?,
     maxOutputTokens: Int,
     defaultLimit: Int = 4096,
@@ -71,7 +71,7 @@ internal fun computeMaxInputCharBudget(
         .coerceAtMost(Int.MAX_VALUE.toLong())
         .toInt()
 
-internal fun trimTailLinesToCharBudget(text: String, maxChars: Int): String {
+fun trimTailLinesToCharBudget(text: String, maxChars: Int): String {
     if (maxChars <= 0) return ""
     if (text.length <= maxChars) return text
 
@@ -97,14 +97,14 @@ internal fun trimTailLinesToCharBudget(text: String, maxChars: Int): String {
     return text.takeLast(maxChars)
 }
 
-internal fun combineSystemAndUserPrompt(systemInstruction: String, userText: String): String =
+fun combineSystemAndUserPrompt(systemInstruction: String, userText: String): String =
     buildString {
         append(systemInstruction.trim())
         append("\n\n")
         append(userText.trim())
     }
 
-internal fun formatModelLabel(
+fun formatModelLabel(
     baseModelName: String?,
     tier: NanoModelTier,
     channel: NanoReleaseChannel,
@@ -115,7 +115,7 @@ internal fun formatModelLabel(
  * handles model-tier & release-channel client lifecycle, warmup, capability inspection,
  * input token-budget trimming, and streaming/non-streaming execution.
  */
-internal object NanoClientManager {
+object NanoClientManager {
     private const val TAG = "NanoClientManager"
     private const val DEFAULT_TOKEN_LIMIT = 4096
 

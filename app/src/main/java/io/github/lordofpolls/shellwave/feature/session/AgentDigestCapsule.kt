@@ -245,10 +245,11 @@ internal fun AgentDigestCapsule(
                 }
 
                 // Show pending question separately when summary differs from it
-                if (digest.hasQuestion && !digest.question.isNullOrBlank() && digest.question != digest.spokenSummary) {
+                val questionText = digest.question
+                if (digest.hasQuestion && !questionText.isNullOrBlank() && questionText != digest.spokenSummary) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = digest.question,
+                        text = questionText,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,

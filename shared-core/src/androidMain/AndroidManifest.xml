@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Foreground service keeping SSH sessions alive in the background (T021).
+             Fully-qualified name: library manifests merge into the app manifest. -->
+        <service
+            android:name="io.github.lordofpolls.shellwave.service.SessionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps connected SSH terminal sessions open and streaming output while ShellSurge is backgrounded, so remote commands the user started keep running." />
+        </service>
+    </application>
+
+</manifest>

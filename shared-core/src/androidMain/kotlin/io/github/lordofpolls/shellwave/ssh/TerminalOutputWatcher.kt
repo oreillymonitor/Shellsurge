@@ -125,12 +125,12 @@ enum class AgentTurnState {
     RESPONSE_NEEDED,
 }
 
-internal enum class OutputPromptKind(val titleSuffix: String) {
+enum class OutputPromptKind(val titleSuffix: String) {
     COMPLETED("Completed"),
     RESPONSE_NEEDED("Response needed"),
 }
 
-internal fun compactSessionHostLabel(identity: String): String {
+fun compactSessionHostLabel(identity: String): String {
     val trimmed = identity.trim()
     if (trimmed.isEmpty()) return "session"
     val withoutUser = trimmed.substringAfter('@')
@@ -154,10 +154,10 @@ internal fun compactSessionHostLabel(identity: String): String {
     return cleanHost.ifBlank { trimmed }
 }
 
-internal fun formatPromptTitle(label: String, kind: OutputPromptKind): String =
+fun formatPromptTitle(label: String, kind: OutputPromptKind): String =
     "${compactSessionHostLabel(label)} · ${kind.titleSuffix}"
 
-internal fun containsCommandSubmit(
+fun containsCommandSubmit(
     data: ByteArray,
     offset: Int = 0,
     count: Int = data.size,
@@ -180,7 +180,7 @@ private fun containsSubmitOrQuestionByte(data: ByteArray, length: Int): Boolean 
     return false
 }
 
-internal fun extractOutputSnippet(sanitizedTail: String, maxChars: Int = 220): String {
+fun extractOutputSnippet(sanitizedTail: String, maxChars: Int = 220): String {
     val lines = TerminalTextSanitizer.stripTuiChrome(sanitizedTail)
         .map { it.trim() }
         .filter { line ->
@@ -220,7 +220,7 @@ private fun isResponseNeededText(text: String): Boolean {
     return nonPromptTail.any { it.endsWith("?") }
 }
 
-internal fun extractNotificationQuickActions(
+fun extractNotificationQuickActions(
     tail: String,
     kind: OutputPromptKind,
 ): List<NotificationQuickAction> {
@@ -255,7 +255,7 @@ internal fun extractNotificationQuickActions(
 private val VOLATILE_CLOCK_REGEX = Regex("\\b\\d{1,2}:\\d{2}(?::\\d{2})?\\b")
 private val MULTI_SPACE_REGEX = Regex("\\s{2,}")
 
-internal fun screenContentSignature(tail: String): String =
+fun screenContentSignature(tail: String): String =
     TerminalTextSanitizer.stripTuiChrome(tail)
         .map { line ->
             VOLATILE_CLOCK_REGEX.replace(line, "")
@@ -337,7 +337,7 @@ private fun isActivelyRunning(sanitizedTail: String): Boolean {
  * [OutputPromptKind.RESPONSE_NEEDED] or [OutputPromptKind.COMPLETED], or `null` when output is
  * still streaming/in-progress and should not trigger a notification.
  */
-internal fun classifyPromptKind(
+fun classifyPromptKind(
     sanitizedTail: String,
     explicitSignal: TerminalSignal? = null,
     settledAfterIdle: Boolean = false,
@@ -425,7 +425,7 @@ private enum class EvalOutcome {
  * Watches one interactive SSH shell's input/output stream to notify at most once per turn when a
  * command reaches [OutputPromptKind.COMPLETED] or [OutputPromptKind.RESPONSE_NEEDED].
  */
-internal class TerminalOutputWatcher(
+class TerminalOutputWatcher(
     private val scope: CoroutineScope,
     private val label: String,
     private val isEnabled: () -> Boolean,

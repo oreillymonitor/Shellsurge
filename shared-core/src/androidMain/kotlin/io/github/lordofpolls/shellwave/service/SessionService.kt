@@ -1,8 +1,6 @@
 package io.github.lordofpolls.shellwave.service
 
-import io.github.lordofpolls.shellwave.di.appContainer
 
-import io.github.lordofpolls.shellwave.di.AndroidAppContainer
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -14,8 +12,7 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import io.github.lordofpolls.shellwave.MainActivity
-import io.github.lordofpolls.shellwave.R
+import io.github.lordofpolls.shellwave.shared.core.R
 import io.github.lordofpolls.shellwave.ssh.SessionManager
 import io.github.lordofpolls.shellwave.ssh.SessionStatus
 import io.github.lordofpolls.shellwave.ssh.SessionSummary
@@ -53,9 +50,11 @@ private const val ACTION_DISCONNECT_ALL = "io.github.lordofpolls.shellwave.actio
  */
 class SessionService : Service() {
 
-    private val container: AndroidAppContainer by lazy { appContainer() }
+    private val sessionManagerFromApp: SessionManager by lazy {
+        (application as SessionManagerHolder).sessionManager
+    }
 
-    private val sessionManager: SessionManager by lazy { container.sessionManager }
+    private val sessionManager: SessionManager by lazy { sessionManagerFromApp }
 
     private val scope = CoroutineScope(Dispatchers.Main.immediate + Job())
 
@@ -100,15 +99,27 @@ class SessionService : Service() {
         )
     }
 
+    private fun launchIntent(): Intent =
+        packageManager.getLaunchIntentForPackage(packageName)
+            ?: Intent(Intent.ACTION_MAIN).setPackage(packageName)
+
+    companion object {
+        // Must match MainActivity's EXTRA_* values (independent duplicate: the service
+        // cannot reference :app's MainActivity from :shared-core).
+        const val EXTRA_OPEN_SESSIONS = "io.github.lordofpolls.shellwave.extra.OPEN_SESSIONS"
+        const val EXTRA_OPEN_SESSION_ID = "io.github.lordofpolls.shellwave.extra.OPEN_SESSION_ID"
+    }
+
     private fun buildNotification(summaries: List<SessionSummary>): Notification {
         // FLAG_ACTIVITY_NEW_TASK because this PendingIntent is built from a Service context, not an
         // Activity; MainActivity's launchMode="singleTop" (see the manifest) plus this flag means
         // tapping it redelivers to the already-running instance via onNewIntent() rather than
         // stacking a second one: see MainActivity.handleIntent.
         val openSessionsIntent =
-            Intent(this, MainActivity::class.java)
-                .putExtra(MainActivity.EXTRA_OPEN_SESSIONS, true)
-                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            launchIntent().apply {
+                putExtra(EXTRA_OPEN_SESSIONS, true)
+                setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
         val openApp =
             PendingIntent.getActivity(this, 0, openSessionsIntent, PendingIntent.FLAG_IMMUTABLE)
         val disconnectAll =
@@ -146,14 +157,14 @@ class SessionService : Service() {
     }
 }
 
-internal data class NotificationSession(
+data class NotificationSession(
     val label: String,
     val status: SessionStatus,
     val runningTunnels: Int,
 )
 
 
-internal fun notificationTitle(sessions: List<NotificationSession>): String {
+fun notificationTitle(sessions: List<NotificationSession>): String {
     if (sessions.isEmpty()) return "No sessions"
     val total = sessions.size
     val connected = sessions.count { it.status == SessionStatus.CONNECTED }
@@ -174,7 +185,7 @@ internal fun notificationTitle(sessions: List<NotificationSession>): String {
     }
 }
 
-internal fun notificationText(sessions: List<NotificationSession>): String {
+fun notificationText(sessions: List<NotificationSession>): String {
     val uniform = sessions.distinctBy { it.status }.size <= 1
     return sessions.joinToString(", ") { s ->
         val shortName = compactSessionHostLabel(s.label)

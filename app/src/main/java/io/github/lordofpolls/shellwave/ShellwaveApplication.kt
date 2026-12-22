@@ -28,7 +28,10 @@ import java.security.Security
  * "the user left the app" from "the screen rotated", and probing must stop for the first and
  * survive the second.
  */
-class ShellwaveApplication : Application() {
+class ShellwaveApplication : Application(), io.github.lordofpolls.shellwave.service.SessionManagerHolder {
+
+    override val sessionManager: io.github.lordofpolls.shellwave.ssh.SessionManager
+        get() = container.sessionManager
 
     /** The process-wide manual DI graph (T012, replaces Hilt). */
     val container: AndroidAppContainer by lazy { createAndroidAppContainer(applicationContext) }

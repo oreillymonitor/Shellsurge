@@ -66,14 +66,6 @@
             </intent-filter>
         </activity>
 
-        <service
-            android:name=".service.SessionService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keeps connected SSH terminal sessions open and streaming output while ShellSurge is backgrounded, so remote commands the user started keep running." />
-        </service>
 
         <receiver
             android:name=".service.SessionReplyReceiver"

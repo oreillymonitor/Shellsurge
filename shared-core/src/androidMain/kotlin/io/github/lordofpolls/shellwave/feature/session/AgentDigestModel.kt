@@ -28,7 +28,7 @@ data class AgentDigestResult(
     val firstError: String? = null,
 )
 
-internal data class TerminalFacts(
+data class TerminalFacts(
     val headlineFact: String? = null,
     val firstError: String? = null,
     val touchedFiles: List<String> = emptyList(),
@@ -43,8 +43,8 @@ internal data class TerminalFacts(
  * On-device terminal output digest engine combining deterministic TUI parsing & fact extraction
  * with compact 1-2 sentence Gemini Nano narration, plus an intelligent rule-based fallback.
  */
-internal object AgentDigestModel {
-    internal val DIGEST_SYSTEM_INSTRUCTION = """
+object AgentDigestModel {
+    val DIGEST_SYSTEM_INSTRUCTION = """
         You summarize terminal output in 1 to 2 short spoken sentences for a developer.
         Report only concrete results, errors, or questions shown in the terminal text.
         Do not invent details. Use no greetings, bullet points, markdown, or labels.
@@ -80,14 +80,14 @@ internal object AgentDigestModel {
         "provide a request",
     )
 
-    internal fun isNanoRefusal(text: String): Boolean {
+    fun isNanoRefusal(text: String): Boolean {
         val trimmed = text.trim()
         if (trimmed.length < 4) return true
         val lower = trimmed.lowercase()
         return NANO_REFUSAL_PHRASES.any { lower.contains(it) }
     }
 
-    internal fun buildDigestPromptInput(facts: TerminalFacts, turnSnippet: String): String =
+    fun buildDigestPromptInput(facts: TerminalFacts, turnSnippet: String): String =
         buildString {
             appendLine("Summarize this terminal output in 1 to 2 short spoken sentences.")
             val details = buildList {
@@ -154,7 +154,7 @@ internal object AgentDigestModel {
             .replace("`", "")
             .trim()
 
-    internal fun reflowWrappedLines(lines: List<String>): List<String> {
+    fun reflowWrappedLines(lines: List<String>): List<String> {
         val result = mutableListOf<String>()
         for (raw in lines) {
             val line = raw.trim()
@@ -218,7 +218,7 @@ internal object AgentDigestModel {
         }
     }
 
-    internal fun resolveNotificationQuickActions(
+    fun resolveNotificationQuickActions(
         watcherActions: List<NotificationQuickAction>,
         digest: AgentDigestResult,
         isResponseNeeded: Boolean,
@@ -250,7 +250,7 @@ internal object AgentDigestModel {
         return emptyList()
     }
 
-    internal fun formatNotificationTitle(
+    fun formatNotificationTitle(
         isResponseNeeded: Boolean,
         digest: AgentDigestResult,
     ): String {
@@ -265,7 +265,7 @@ internal object AgentDigestModel {
         }
     }
 
-    internal fun formatNotificationBody(
+    fun formatNotificationBody(
         digest: AgentDigestResult,
         fallbackBody: String,
         maxChars: Int = 360,
@@ -297,7 +297,7 @@ internal object AgentDigestModel {
         }
     }
 
-    internal fun extractTerminalFacts(cleanedTurn: String): TerminalFacts {
+    fun extractTerminalFacts(cleanedTurn: String): TerminalFacts {
         val allLines = cleanedTurn.lines().map { it.trim() }.filter { it.isNotEmpty() }
         if (allLines.isEmpty()) return TerminalFacts()
 
@@ -503,7 +503,7 @@ internal object AgentDigestModel {
      * Parses Gemini Nano's response into an AgentDigestResult, gracefully handling
      * JSON, markdown, or plain conversational speech.
      */
-    internal fun extractStructuredResult(response: String): AgentDigestResult {
+    fun extractStructuredResult(response: String): AgentDigestResult {
         // Attempt JSON extraction first if model generated JSON
         val jsonMatch = Regex("\\{.*\\}", RegexOption.DOT_MATCHES_ALL).find(response)?.value
         if (jsonMatch != null) {
@@ -566,7 +566,7 @@ internal object AgentDigestModel {
         )
     }
 
-    internal fun extractNumberedOptions(text: String): List<DigestQuickAction> {
+    fun extractNumberedOptions(text: String): List<DigestQuickAction> {
         val recent = text.lines()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -661,7 +661,7 @@ internal object AgentDigestModel {
         }
     }
 
-    internal fun fallbackAnalyze(output: String): AgentDigestResult =
+    fun fallbackAnalyze(output: String): AgentDigestResult =
         fallbackAnalyzeWithFacts(output, extractTerminalFacts(output))
 
     private fun fallbackAnalyzeWithFacts(output: String, facts: TerminalFacts): AgentDigestResult {

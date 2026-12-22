@@ -15,7 +15,7 @@ import java.io.OutputStream
  * has no POSIX permissions of its own to preserve, and callers can override [permissions] (e.g.
  * `0600` for private prompt attachments).
  */
-internal class UriSourceFile(
+class UriSourceFile(
     private val context: Context,
     private val uri: Uri,
     private val permissions: Int = POSIX_FILE_DEFAULT_PERMISSIONS,
@@ -36,7 +36,7 @@ internal class UriSourceFile(
             ?: throw IOException("Could not open $uri for reading")
 }
 
-internal class UriDestFile(
+class UriDestFile(
     private val context: Context,
     private val uri: Uri,
     private val maxBytes: Long? = null,

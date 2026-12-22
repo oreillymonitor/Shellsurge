@@ -65,7 +65,7 @@ private val LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1", "::1", "0.0.0.0")
 /**
  * Parses an IPv4 dotted-quad literal into 4 unsigned bytes, without triggering DNS resolution.
  */
-internal fun parseIpv4Bytes(host: String): ByteArray? {
+fun parseIpv4Bytes(host: String): ByteArray? {
     val clean = host.trim()
     val parts = clean.split('.')
     if (parts.size != 4) return null
@@ -84,7 +84,7 @@ internal fun parseIpv4Bytes(host: String): ByteArray? {
  * Parses an IPv6 literal (with optional `[...]` brackets, optional `%zone`, `::` compression, or
  * trailing IPv4-mapped suffix) into 16 bytes without triggering DNS resolution.
  */
-internal fun parseIpv6Bytes(host: String): ByteArray? {
+fun parseIpv6Bytes(host: String): ByteArray? {
     var clean = host.trim()
     if (clean.startsWith("[") && clean.endsWith("]")) {
         clean = clean.substring(1, clean.length - 1)
@@ -160,7 +160,7 @@ private fun parseHexGroups(part: String): List<Int>? {
  * Returns true if literal [ipString] falls inside [cidr] (`a.b.c.d/len` or `addr/len`), excluding
  * `/0` default routes so exit-node routes never auto-capture arbitrary hosts.
  */
-internal fun ipMatchesCidr(ipString: String, cidr: String): Boolean {
+fun ipMatchesCidr(ipString: String, cidr: String): Boolean {
     val slashIdx = cidr.indexOf('/')
     if (slashIdx <= 0) return false
     val networkRaw = cidr.substring(0, slashIdx).trim()
@@ -196,7 +196,7 @@ private fun bytesMatchPrefix(a: ByteArray, b: ByteArray, prefixBits: Int): Boole
     return true
 }
 
-internal fun findMatchingSubnetPeer(
+fun findMatchingSubnetPeer(
     hostname: String,
     peers: List<TailscalePeer>,
 ): Pair<TailscalePeer, String>? {
@@ -215,7 +215,7 @@ internal fun findMatchingSubnetPeer(
     return null
 }
 
-internal fun parseTailscaleWebTarget(
+fun parseTailscaleWebTarget(
     url: String,
     isTailscaleHost: (String) -> Boolean,
 ): TailscaleWebTarget? {
@@ -234,7 +234,7 @@ internal fun parseTailscaleWebTarget(
     )
 }
 
-internal fun rewriteUrlToLoopback(originalUrl: String, localPort: Int): String {
+fun rewriteUrlToLoopback(originalUrl: String, localPort: Int): String {
     val uri = runCatching { URI(originalUrl.trim()) }.getOrNull() ?: return "http://127.0.0.1:$localPort"
     val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: "http"
     val path = uri.rawPath.orEmpty()
@@ -243,7 +243,7 @@ internal fun rewriteUrlToLoopback(originalUrl: String, localPort: Int): String {
     return "$scheme://127.0.0.1:$localPort$path$query$fragment"
 }
 
-internal fun parseTailscalePingJson(raw: String): TailscalePingResult =
+fun parseTailscalePingJson(raw: String): TailscalePingResult =
     runCatching {
         val obj = JSONObject(raw)
         TailscalePingResult(
@@ -261,7 +261,7 @@ internal fun parseTailscalePingJson(raw: String): TailscalePingResult =
         TailscalePingResult(error = it.message ?: "Failed to parse ping result")
     }
 
-internal fun parseActiveTcpForwardsJson(raw: String): List<TailscaleWebForward> =
+fun parseActiveTcpForwardsJson(raw: String): List<TailscaleWebForward> =
     runCatching {
         val arr = JSONArray(raw)
         val out = ArrayList<TailscaleWebForward>(arr.length())
@@ -281,7 +281,7 @@ internal fun parseActiveTcpForwardsJson(raw: String): List<TailscaleWebForward> 
         out
     }.getOrDefault(emptyList())
 
-internal fun formatPeerPathBadge(curAddr: String, relay: String): Pair<String, Boolean>? =
+fun formatPeerPathBadge(curAddr: String, relay: String): Pair<String, Boolean>? =
     when {
         curAddr.isNotBlank() -> "Direct" to true
         relay.isNotBlank() -> "DERP ${relay.trim().uppercase(Locale.ROOT)}" to false

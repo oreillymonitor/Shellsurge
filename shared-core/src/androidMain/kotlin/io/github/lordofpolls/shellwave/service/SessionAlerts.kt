@@ -10,8 +10,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
-import io.github.lordofpolls.shellwave.MainActivity
-import io.github.lordofpolls.shellwave.R
+import io.github.lordofpolls.shellwave.shared.core.R
 import io.github.lordofpolls.shellwave.ssh.NotificationQuickAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -356,10 +355,10 @@ open class SessionAlerts constructor(private val context: Context) {
 
     private fun openSessions(requestCode: Int, sessionId: Long? = null): PendingIntent {
         val intent =
-            Intent(context, MainActivity::class.java)
-                .putExtra(MainActivity.EXTRA_OPEN_SESSIONS, true)
+            launchIntent(context)
+                .putExtra(EXTRA_OPEN_SESSIONS, true)
                 .apply {
-                    if (sessionId != null) putExtra(MainActivity.EXTRA_OPEN_SESSION_ID, sessionId)
+                    if (sessionId != null) putExtra(EXTRA_OPEN_SESSION_ID, sessionId)
                 }
                 .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         return PendingIntent.getActivity(
@@ -419,3 +418,11 @@ open class SessionAlerts constructor(private val context: Context) {
 
     private fun bellNotificationId(sessionId: Long) = (BELL_ID_BASE + sessionId).toInt()
 }
+
+// Must match MainActivity's EXTRA_* values (see SessionService companion).
+private const val EXTRA_OPEN_SESSIONS = "io.github.lordofpolls.shellwave.extra.OPEN_SESSIONS"
+private const val EXTRA_OPEN_SESSION_ID = "io.github.lordofpolls.shellwave.extra.OPEN_SESSION_ID"
+
+private fun launchIntent(context: Context): Intent =
+    context.packageManager.getLaunchIntentForPackage(context.packageName)
+        ?: Intent(Intent.ACTION_MAIN).setPackage(context.packageName)

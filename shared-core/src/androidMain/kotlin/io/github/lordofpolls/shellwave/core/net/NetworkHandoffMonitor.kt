@@ -9,7 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-internal enum class NetworkHandoffEvent {
+enum class NetworkHandoffEvent {
     NONE,
     NETWORK_RECOVERED,
     NETWORK_SWITCHED,
@@ -20,7 +20,7 @@ internal enum class NetworkHandoffEvent {
  * observation never triggers a spurious reconnect, stale `onLost` callbacks for superseded
  * interfaces are ignored, and genuine transitions emit recovery vs switch events.
  */
-internal class NetworkHandoffTracker {
+class NetworkHandoffTracker {
     private var activeNetworkId: Long? = null
     private var networkLost: Boolean = false
 
@@ -58,7 +58,7 @@ internal class NetworkHandoffTracker {
  * Observes Android's default network transitions (e.g., Wi-Fi <-> 5G handoffs) while SSH sessions
  * are open, debouncing rapid capability/link flaps before notifying [SessionManager].
  */
-internal class NetworkHandoffMonitor(
+class NetworkHandoffMonitor(
     context: Context,
     private val scope: CoroutineScope,
     private val debounceMs: Long = 500L,

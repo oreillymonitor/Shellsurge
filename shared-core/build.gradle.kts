@@ -35,6 +35,10 @@ kotlin {
                 implementation(libs.androidx.biometric)
                 implementation(libs.androidx.fragment.ktx)
                 implementation(libs.androidx.core)
+                // NanoClientManager (moved with T021) talks to ML Kit Gemini Nano.
+                implementation(libs.mlkit.genai.prompt)
+                // ProcessLifecycleOwner used by SessionAlerts (moved with T021).
+                implementation(libs.androidx.lifecycle.process)
             }
         }
         commonMain {

@@ -4,8 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.RemoteInput
-import io.github.lordofpolls.shellwave.di.AndroidAppContainer
-import io.github.lordofpolls.shellwave.di.appContainer
 import io.github.lordofpolls.shellwave.ssh.SessionManager
 
 /**
@@ -15,12 +13,9 @@ import io.github.lordofpolls.shellwave.ssh.SessionManager
  */
 class SessionReplyReceiver : BroadcastReceiver() {
 
-    private var container: AndroidAppContainer? = null
-
-    private val sessionManager: SessionManager get() = container!!.sessionManager
-
     override fun onReceive(context: Context, intent: Intent) {
-        container = context.appContainer()
+        val sessionManager =
+            (context.applicationContext as SessionManagerHolder).sessionManager
         val sessionId = intent.getLongExtra(EXTRA_SESSION_ID, -1L)
         if (sessionId < 0L) return
 

@@ -7,7 +7,6 @@ import android.os.Build
 import android.system.Os
 import android.system.OsConstants
 import androidx.core.content.edit
-import io.github.lordofpolls.shellwave.BuildConfig
 import java.io.File
 import java.time.Instant
 
@@ -102,7 +101,7 @@ object TailscaleCrashDiagnostics {
 
         return buildString {
             appendLine("=== ShellSurge Crash Diagnostics ===")
-            appendLine("App: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("App: ${appVersionLine(context)}")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
             appendLine("ABIs: $abis | PageSize: ${pageSize ?: "unknown"}")
             ktStage?.let { appendLine("Kotlin stage: $it") }
@@ -159,7 +158,7 @@ object TailscaleCrashDiagnostics {
         }.getOrNull()
 }
 
-internal fun signalName(status: Int): String = when (status) {
+fun signalName(status: Int): String = when (status) {
     4 -> "SIGILL"
     6 -> "SIGABRT"
     7 -> "SIGBUS"
@@ -168,7 +167,7 @@ internal fun signalName(status: Int): String = when (status) {
     else -> "signal $status"
 }
 
-internal fun exitReasonName(reason: Int): String = when (reason) {
+fun exitReasonName(reason: Int): String = when (reason) {
     ApplicationExitInfo.REASON_CRASH -> "CRASH"
     ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
     ApplicationExitInfo.REASON_ANR -> "ANR"
@@ -177,7 +176,7 @@ internal fun exitReasonName(reason: Int): String = when (reason) {
     else -> "REASON($reason)"
 }
 
-internal fun extractReadableTrace(bytes: ByteArray, maxChars: Int = 3_500): String {
+fun extractReadableTrace(bytes: ByteArray, maxChars: Int = 3_500): String {
     if (bytes.isEmpty()) return ""
     val sampleSize = minOf(bytes.size, 2_048)
     var printableCount = 0
@@ -219,4 +218,11 @@ internal fun extractReadableTrace(bytes: ByteArray, maxChars: Int = 3_500): Stri
     }
     val chosen = (if (prioritized.isNotEmpty()) prioritized else runs).take(60)
     return chosen.joinToString("\n").take(maxChars)
+}
+
+private fun appVersionLine(context: Context): String {
+    val info = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0)
+    }.getOrNull() ?: return "unknown"
+    return "${info.versionName ?: "unknown"} (${info.longVersionCode})"
 }

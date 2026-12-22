@@ -29,6 +29,7 @@ kotlin {
                 // must be on the desktop compile classpath to call close() on it.
                 implementation(libs.androidx.room.runtime)
                 implementation(libs.kotlinx.coroutines.swing)
+                implementation(libs.kotlinx.serialization.json)
                 implementation(libs.slf4j.api)
             }
         }

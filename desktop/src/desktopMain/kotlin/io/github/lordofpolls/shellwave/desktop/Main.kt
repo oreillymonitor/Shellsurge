@@ -150,9 +150,14 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     DisposableEffect(tailscaleBackend) {
         onDispose { tailscaleBackend.close() }
     }
-    val vaultCapabilities by masterKey.capabilities.collectAsState()
-    var unlockDismissedForState by remember { mutableStateOf("") }
-    var unlockError by remember { mutableStateOf<String?>(null) }
+    val scriptRunner = remember(container, gate) {
+        io.github.lordofpolls.shellwave.ssh.ScriptRunner(
+            knownHostsFile = dataDir.resolve("known_hosts"),
+            keyValueStore = container.keyValueStore,
+            hostVerificationGate = gate,
+            keyboardInteractiveGate = io.github.lordofpolls.shellwave.ssh.KeyboardInteractiveGate(),
+        )
+    }
     val hosts by container.hostDao.observeAll().collectAsState(initial = emptyList())
     val passwords = remember { mutableStateMapOf<Long, String>() }
     val keyPassphrases = remember { mutableStateMapOf<Long, String>() }
@@ -160,6 +165,8 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     var tabs by remember { mutableStateOf<List<DesktopTab>>(emptyList()) }
     var selectedTabId by remember { mutableStateOf<Long?>(null) }
     var showAddHost by remember { mutableStateOf(false) }
+    var scriptsHost by remember { mutableStateOf<HostEntity?>(null) }
+    val allScripts by container.scriptDao.observeAll().collectAsState(initial = emptyList())
     var passwordPromptFor by remember { mutableStateOf<HostEntity?>(null) }
     var confirmClose by remember { mutableStateOf(false) }
     var fontSizeSp by remember { mutableStateOf(14f) }
@@ -173,6 +180,26 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         }
     }
 
+    suspend fun resolveAuthForHost(host: HostEntity): AuthMethod? {
+        val credential = withContext(Dispatchers.IO) { container.credentialDao.getById(host.credentialId) }
+            ?: return null
+        if (credentialResolver.hasSealedSecret(credential)) {
+            return runCatching {
+                withContext(Dispatchers.IO) { credentialResolver.resolveAuthMethod(credential) }
+            }.getOrNull()
+        }
+        return when (credential.type) {
+            CredentialType.PRIVATE_KEY.name -> {
+                val keyPath = container.keyValueStore.getString("host.${host.id}.keyPath", null)
+                val pem = keyPath?.let { runCatching { File(it).readText() }.getOrNull() } ?: return null
+                AuthMethod.PrivateKey(pem, keyPassphrases[host.id], null)
+            }
+            else -> passwords[host.id]?.let { AuthMethod.Password(it) }
+        }
+    }
+    val vaultCapabilities by masterKey.capabilities.collectAsState()
+    var unlockDismissedForState by remember { mutableStateOf("") }
+    var unlockError by remember { mutableStateOf<String?>(null) }
     fun connect(host: HostEntity, auth: AuthMethod) {
         val label = host.label ?: "${host.hostname}:${host.port}"
         val useTailscale = container.keyValueStore.getBoolean("host.${host.id}.useTailscale", false)
@@ -320,6 +347,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     hosts = hosts,
                     onAddHost = { showAddHost = true },
                     onConnect = ::connectHost,
+                    onScripts = { scriptsHost = it },
                     onLockVault = { masterKey.lock() },
                     vaultUnlocked = vaultCapabilities.isUnlocked,
                     vaultIdleMinutes = container.keyValueStore.getInt(
@@ -440,6 +468,22 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                         }
                     }
                 },
+            )
+        }
+
+        scriptsHost?.let { host ->
+            ScriptsDialog(
+                host = host,
+                scriptRunner = scriptRunner,
+                resolveAuth = { resolveAuthForHost(it) },
+                onInsertRun = { run ->
+                    withContext(Dispatchers.IO) { container.scriptRunDao.insert(run) }
+                },
+                onCreateScript = { script ->
+                    withContext(Dispatchers.IO) { container.scriptDao.insert(script) }
+                },
+                onDismiss = { scriptsHost = null },
+                scripts = allScripts.filter { it.targetHostId == host.id || it.targetHostId == null },
             )
         }
 
@@ -618,6 +662,7 @@ private fun HostSidebar(
     hosts: List<HostEntity>,
     onAddHost: () -> Unit,
     onConnect: (HostEntity) -> Unit,
+    onScripts: (HostEntity) -> Unit = {},
     onLockVault: () -> Unit = {},
     vaultUnlocked: Boolean = true,
     vaultIdleMinutes: Int = DesktopMasterKeyProvider.DEFAULT_IDLE_LOCK_MINUTES,
@@ -649,6 +694,7 @@ private fun HostSidebar(
                 }
                 Button(onClick = { onConnect(host) }) { Text("Connect") }
             }
+            TextButton(onClick = { onScripts(host) }) { Text("▶ Scripts") }
         }
         Spacer(Modifier.padding(6.dp))
         Button(onClick = onAddHost, modifier = Modifier.fillMaxWidth()) {
@@ -1016,6 +1062,194 @@ private fun TailscalePanel(
             ) { Text("Add") }
         }
     }
+}
+
+/** Param definition decoded from `ScriptEntity.paramsJson` (same wire format as Android's). */
+private data class DesktopScriptParam(
+    val name: String,
+    val type: String = "TEXT",
+    val label: String = name,
+    val choices: List<String> = emptyList(),
+)
+
+private fun decodeDesktopScriptParams(json: String): List<DesktopScriptParam> {
+    if (json.isBlank()) return emptyList()
+    val root = runCatching {
+        kotlinx.serialization.json.Json.parseToJsonElement(json)
+    }.getOrNull() ?: return emptyList()
+    val arr = root as? kotlinx.serialization.json.JsonArray ?: return emptyList()
+    return arr.mapNotNull { el ->
+        val obj = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+        fun str(key: String): String? =
+            (obj[key] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNullCompat()
+        val name = str("name") ?: return@mapNotNull null
+        val choices = (obj["choices"] as? kotlinx.serialization.json.JsonArray)
+            ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNullCompat() }
+            ?: emptyList()
+        DesktopScriptParam(
+            name = name,
+            type = str("type") ?: "TEXT",
+            label = str("label") ?: name,
+            choices = choices,
+        )
+    }
+}
+
+private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullCompat(): String? =
+    if (this is kotlinx.serialization.json.JsonNull) null else content
+
+private fun redactSecrets(text: String, secrets: List<String>): String =
+    secrets.fold(text) { acc, s -> if (s.isEmpty()) acc else acc.replace(s, "[REDACTED]") }
+
+/**
+ * Saved-scripts dialog for one host (T044): run CAPTURE-mode scripts through the shared
+ * `ScriptRunner`, substitute `{{params}}` (SECRET values redacted from persisted output),
+ * record `ScriptRunEntity` history, and create simple new scripts. Full editor parity
+ * (param definitions UI, templates, attach/send modes) remains with the shared feature
+ * screens (T024).
+ */
+@Composable
+private fun ScriptsDialog(
+    host: HostEntity,
+    scriptRunner: io.github.lordofpolls.shellwave.ssh.ScriptRunner,
+    resolveAuth: suspend (HostEntity) -> AuthMethod?,
+    onInsertRun: suspend (io.github.lordofpolls.shellwave.core.db.entities.ScriptRunEntity) -> Unit,
+    onCreateScript: suspend (io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity) -> Unit,
+    onDismiss: () -> Unit,
+    scripts: List<io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity>,
+) {
+    val scope = rememberCoroutineScope()
+    var runningScript by remember { mutableStateOf<io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity?>(null) }
+    var paramValues by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var resultText by remember { mutableStateOf<String?>(null) }
+    var newName by remember { mutableStateOf("") }
+    var newSnippet by remember { mutableStateOf("") }
+    var confirmed by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Scripts for ${host.label ?: host.hostname}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (scripts.isEmpty()) {
+                    Text("No saved scripts target this host yet.")
+                }
+                scripts.forEach { script ->
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(script.name, Modifier.weight(1f))
+                        TextButton(onClick = {
+                            runningScript = script
+                            confirmed = !script.confirmBeforeRun
+                            resultText = null
+                            paramValues = decodeDesktopScriptParams(script.paramsJson)
+                                .associate { it.name to "" }
+                        }) { Text("Run") }
+                    }
+                }
+
+                runningScript?.let { script ->
+                    val defs = decodeDesktopScriptParams(script.paramsJson)
+                    Text("Run “${script.name}”", style = MaterialTheme.typography.titleSmall)
+                    defs.forEach { def ->
+                        OutlinedTextField(
+                            value = paramValues[def.name] ?: "",
+                            onValueChange = { paramValues = paramValues + (def.name to it) },
+                            label = { Text(def.label) },
+                            singleLine = true,
+                            visualTransformation = if (def.type == "SECRET") {
+                                PasswordVisualTransformation()
+                            } else {
+                                androidx.compose.ui.text.input.VisualTransformation.None
+                            },
+                        )
+                    }
+                    if (script.confirmBeforeRun && !confirmed) {
+                        TextButton(onClick = { confirmed = true }) { Text("Confirm run") }
+                    }
+                    Button(
+                        enabled = confirmed,
+                        onClick = {
+                            val values = paramValues
+                            scope.launch {
+                                resultText = "Running…"
+                                val auth = resolveAuth(host)
+                                if (auth == null) {
+                                    resultText = "No usable credential for this host (unlock the vault or connect once interactively)."
+                                    return@launch
+                                }
+                                val command = io.github.lordofpolls.shellwave.core.util
+                                    .substituteParams(script.snippet, values)
+                                val startedAt = System.currentTimeMillis()
+                                val result = scriptRunner.runCapture(
+                                    "Script: ${script.name}",
+                                    host.hostname, host.port, host.username, auth, command,
+                                )
+                                val secrets = defs.filter { it.type == "SECRET" }
+                                    .mapNotNull { values[it.name] }.filter { it.isNotEmpty() }
+                                fun marked(text: String, truncated: Boolean) =
+                                    redactSecrets(if (truncated) text + "[truncated]" else text, secrets)
+                                val entity = io.github.lordofpolls.shellwave.core.db.entities.ScriptRunEntity(
+                                    scriptId = script.id,
+                                    startedAt = startedAt,
+                                    finishedAt = System.currentTimeMillis(),
+                                    exitStatus = result.exitStatus,
+                                    stdout = marked(result.stdout, result.stdoutTruncated),
+                                    stderr = marked(result.stderr, result.stderrTruncated),
+                                )
+                                onInsertRun(entity)
+                                resultText = buildString {
+                                    if (result.error != null) {
+                                        append("Error: ${result.error}\n")
+                                    } else {
+                                        append("Exit: ${result.exitStatus}\n")
+                                    }
+                                    if (!entity.stdout.isNullOrBlank()) append(entity.stdout)
+                                    if (!entity.stderr.isNullOrBlank()) append("\n[stderr] ${entity.stderr}")
+                                }
+                            }
+                        },
+                    ) { Text("Execute") }
+                }
+                resultText?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                }
+
+                Spacer(Modifier.padding(8.dp))
+                Text("New script", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(newName, { newName = it }, label = { Text("Name") }, singleLine = true)
+                OutlinedTextField(
+                    newSnippet, { newSnippet = it },
+                    label = { Text("Snippet ({{param}} supported)") },
+                )
+                TextButton(
+                    enabled = newName.isNotBlank() && newSnippet.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            onCreateScript(
+                                io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity(
+                                    name = newName.trim(),
+                                    icon = null,
+                                    color = null,
+                                    targetHostId = host.id,
+                                    snippet = newSnippet,
+                                    mode = "CAPTURE",
+                                    disconnectAfter = false,
+                                    paramsJson = "[]",
+                                    confirmBeforeRun = false,
+                                    createdAt = System.currentTimeMillis(),
+                                )
+                            )
+                            newName = ""
+                            newSnippet = ""
+                        }
+                    },
+                ) { Text("Save script") }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
 }
 
 @Composable

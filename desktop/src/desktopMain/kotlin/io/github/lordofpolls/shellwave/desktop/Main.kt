@@ -79,6 +79,7 @@ import io.github.lordofpolls.shellwave.ssh.AuthMethod
 import io.github.lordofpolls.shellwave.ssh.DesktopSshSession
 import io.github.lordofpolls.shellwave.ssh.HostVerificationGate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -187,6 +188,12 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         }
     }
 
+    val aiKeyStore = remember(masterKey) {
+        io.github.lordofpolls.shellwave.core.ai.AiApiKeyStore(
+            masterKey = masterKey,
+            sealedFile = dataDir.resolve("ai_api_key.sealed"),
+        )
+    }
     suspend fun resolveAuthForHost(host: HostEntity): AuthMethod? {
         val credential = withContext(Dispatchers.IO) { container.credentialDao.getById(host.credentialId) }
             ?: return null
@@ -319,6 +326,48 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         onDispose { tabs.forEach { it.session.disconnect() } }
     }
 
+    // Config portability (T050/T053): export via PlatformFileTransfer, import likewise.
+    suspend fun exportConfig() {
+        val store = container.keyValueStore
+        val settings = mapOf<String, Any?>(
+            "themeMode" to io.github.lordofpolls.shellwave.core.prefs.AppearancePreferences.getThemeMode(store).name,
+            "colourTheme" to io.github.lordofpolls.shellwave.core.prefs.AppearancePreferences.getColourTheme(store).name,
+            "exactSchemeColours" to io.github.lordofpolls.shellwave.core.prefs.AppearancePreferences.getExactSchemeColours(store),
+            "bellMode" to io.github.lordofpolls.shellwave.core.prefs.BellPreferences.get(store).name,
+            "fullWidthTerminal" to io.github.lordofpolls.shellwave.core.prefs.SessionLayoutPreferences.getFullWidthTerminal(store),
+            "hideKeyBarWithKeyboard" to io.github.lordofpolls.shellwave.core.prefs.SessionLayoutPreferences.getHideKeyBarWithKeyboard(store),
+            "reachabilityEnabled" to io.github.lordofpolls.shellwave.core.prefs.ReachabilityPreferences.isEnabled(store),
+            "reachabilityInterval" to io.github.lordofpolls.shellwave.core.prefs.ReachabilityPreferences.interval(store).name,
+            "reachabilityAllowsMetered" to io.github.lordofpolls.shellwave.core.prefs.ReachabilityPreferences.allowsMetered(store),
+            "automationEnabled" to io.github.lordofpolls.shellwave.core.prefs.AutomationPreferences.isEnabled(store),
+            "widgetPinnedScriptIds" to io.github.lordofpolls.shellwave.core.prefs.WidgetPreferences.pinnedScriptIds(store).sorted(),
+            "quickSettingsTileScriptId" to io.github.lordofpolls.shellwave.core.prefs.WidgetPreferences.qsTileScriptId(store),
+        )
+        val json = withContext(Dispatchers.IO) {
+            io.github.lordofpolls.shellwave.feature.settings.buildConfigExport(
+                hosts = container.hostDao.observeAll().first(),
+                credentials = container.credentialDao.observeAll().first(),
+                portForwards = hosts.flatMap { container.portForwardDao.getForHost(it.id) },
+                scripts = container.scriptDao.observeAll().first(),
+                terminalProfiles = container.terminalProfileDao.getAll(),
+                colorSchemes = container.colorSchemeDao.getAll(),
+                keyBarLayouts = container.keyBarLayoutDao.getAll(),
+                settings = settings,
+                exportedAt = java.time.Instant.now().toString(),
+            )
+        }
+        container.platformFileTransfer.saveExportFile("shellsurge-config.json", json.toByteArray(Charsets.UTF_8))
+    }
+
+    suspend fun importConfig() {
+        val picked = container.platformFileTransfer.pickTextFileContent(Long.MAX_VALUE) ?: return
+        val text = picked.bytes.toString(Charsets.UTF_8)
+        val importer = io.github.lordofpolls.shellwave.feature.settings.ConfigImporter(
+            container.database, container.keyValueStore,
+        )
+        withContext(Dispatchers.IO) { importer.importFromJson(text) }
+    }
+
     val windowState = rememberWindowState(
         width = container.keyValueStore.getInt("window.widthDp", 1100).dp,
         height = container.keyValueStore.getInt("window.heightDp", 750).dp,
@@ -399,6 +448,14 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     tailscaleBackend = tailscaleBackend,
                     linkOpener = container.platformLinkOpener,
                     keyValueStore = container.keyValueStore,
+                    aiSettings = {
+                        AiSettingsPanel(
+                            prefs = container.keyValueStore,
+                            onSaveApiKey = { key -> aiKeyStore.save(key) },
+                        )
+                    },
+                    onExportConfig = { scope.launch { runCatching { exportConfig() } } },
+                    onImportConfig = { scope.launch { runCatching { importConfig() } } },
                     modifier = Modifier.width(260.dp).fillMaxHeight(),
                 )
                 Column(Modifier.fillMaxSize()) {
@@ -830,6 +887,9 @@ private fun HostSidebar(
     tailscaleBackend: TailscaleBackend? = null,
     linkOpener: PlatformLinkOpener? = null,
     keyValueStore: KeyValueStore? = null,
+    aiSettings: (@Composable () -> Unit)? = null,
+    onExportConfig: () -> Unit = {},
+    onImportConfig: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -890,6 +950,12 @@ private fun HostSidebar(
                 linkOpener = linkOpener,
                 prefs = keyValueStore,
             )
+        }
+        aiSettings?.invoke()
+        Spacer(Modifier.padding(6.dp))
+        Row {
+            TextButton(onClick = onExportConfig) { Text("Export config") }
+            TextButton(onClick = onImportConfig) { Text("Import config") }
         }
     }
 }
@@ -1536,6 +1602,128 @@ private fun TunnelsDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         },
     )
+}
+
+/**
+ * AI provider settings (T053): provider/endpoint/model + sealed API key, separate
+ * opt-in toggles for prompt refinement and automatic digests, HTTPS enforcement shared
+ * with `AiProviderConfig.validationError`, and an off-device privacy banner whenever a
+ * remote endpoint is enabled. Only non-secret fields reach prefs; the key is sealed
+ * via `AiApiKeyStore` on save.
+ */
+@Composable
+private fun AiSettingsPanel(
+    prefs: io.github.lordofpolls.shellwave.platform.KeyValueStore,
+    onSaveApiKey: suspend (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var providerType by remember {
+        mutableStateOf(
+            runCatching {
+                io.github.lordofpolls.shellwave.core.ai.AiProviderType.valueOf(
+                    prefs.getString("ai.providerType", "DISABLED") ?: "DISABLED"
+                )
+            }.getOrDefault(io.github.lordofpolls.shellwave.core.ai.AiProviderType.DISABLED)
+        )
+    }
+    var baseUrl by remember { mutableStateOf(prefs.getString("ai.baseUrl", "") ?: "") }
+    var modelId by remember { mutableStateOf(prefs.getString("ai.modelId", "") ?: "") }
+    var apiKey by remember { mutableStateOf("") }
+    var refinement by remember { mutableStateOf(prefs.getBoolean("ai.promptRefinementEnabled", false)) }
+    var autoDigest by remember { mutableStateOf(prefs.getBoolean("ai.autoSessionDigestEnabled", false)) }
+    var digestConfirmed by remember { mutableStateOf(prefs.getBoolean("ai.remoteDigestConfirmed", false)) }
+    var saveNote by remember { mutableStateOf<String?>(null) }
+
+    val config = io.github.lordofpolls.shellwave.core.ai.AiProviderConfig(
+        providerType = providerType,
+        baseUrl = baseUrl.trim(),
+        modelId = modelId.trim(),
+        promptRefinementEnabled = refinement,
+        autoSessionDigestEnabled = autoDigest,
+        remoteDigestConfirmed = digestConfirmed,
+    )
+    val validationError = config.validationError()
+    val isRemote = providerType != io.github.lordofpolls.shellwave.core.ai.AiProviderType.DISABLED &&
+        !config.isLoopbackBaseUrl
+
+    Column(Modifier.fillMaxWidth()) {
+        Text("AI assistance (opt-in)", style = MaterialTheme.typography.titleMedium)
+        listOf(
+            io.github.lordofpolls.shellwave.core.ai.AiProviderType.DISABLED to "Disabled",
+            io.github.lordofpolls.shellwave.core.ai.AiProviderType.OPENROUTER to "OpenRouter",
+            io.github.lordofpolls.shellwave.core.ai.AiProviderType.CUSTOM_OPENAI_COMPATIBLE to "Custom / local",
+        ).forEach { (value, label) ->
+            Row {
+                RadioButton(providerType == value, { providerType = value })
+                Text(label, Modifier.padding(top = 12.dp))
+            }
+        }
+        if (providerType != io.github.lordofpolls.shellwave.core.ai.AiProviderType.DISABLED) {
+            OutlinedTextField(
+                baseUrl, { baseUrl = it },
+                label = { Text("Base URL (e.g. https://openrouter.ai/api/v1)") },
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                modelId, { modelId = it },
+                label = { Text("Model ID") },
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                apiKey, { apiKey = it },
+                label = { Text("API key (blank = keep sealed key)") },
+                visualTransformation = PasswordVisualTransformation(), singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row {
+                Checkbox(refinement, { refinement = it })
+                Text("Prompt refinement", Modifier.padding(top = 12.dp))
+            }
+            Row {
+                Checkbox(autoDigest, { autoDigest = it })
+                Text("Automatic session digests", Modifier.padding(top = 12.dp))
+            }
+            if (isRemote && autoDigest) {
+                Row {
+                    Checkbox(digestConfirmed, { digestConfirmed = it })
+                    Text("I understand digests leave this device", Modifier.padding(top = 12.dp))
+                }
+            }
+            if (isRemote && (refinement || autoDigest)) {
+                Text(
+                    "Privacy: prompt/digest text is sent to ${config.baseUrl} and leaves this device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
+            }
+            validationError?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            Button(
+                enabled = validationError == null,
+                onClick = {
+                    prefs.putString("ai.providerType", providerType.name)
+                    prefs.putString("ai.baseUrl", baseUrl.trim())
+                    prefs.putString("ai.modelId", modelId.trim())
+                    prefs.putBoolean("ai.promptRefinementEnabled", refinement)
+                    prefs.putBoolean("ai.autoSessionDigestEnabled", autoDigest)
+                    prefs.putBoolean("ai.remoteDigestConfirmed", digestConfirmed)
+                    val keyToSave = apiKey.trim()
+                    scope.launch {
+                        if (keyToSave.isNotEmpty()) {
+                            onSaveApiKey(keyToSave)
+                            apiKey = ""
+                            saveNote = "Saved (key sealed in vault)."
+                        } else {
+                            saveNote = "Saved."
+                        }
+                    }
+                },
+            ) { Text("Save AI settings") }
+            saveNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
 }
 
 @Composable

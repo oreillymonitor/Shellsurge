@@ -20,13 +20,19 @@
 ### Allowed `finish-args` (Flathub-Compliant)
 ```yaml
 finish-args:
-  - --socket=wayland
-  - --socket=fallback-x11
+  - --socket=x11
   - --share=ipc
   - --device=dri
   - --share=network
   - --socket=ssh-auth
 ```
+
+> **X11, not Wayland (amended after launch failure):** Compose Desktop windows are
+> AWT-backed and require `DISPLAY`. With `wayland`+`fallback-x11`, Flatpak selects
+> Wayland on Wayland sessions and AWT dies with `HeadlessException` ("No X11 DISPLAY
+> variable was set"). `--socket=x11` forces the X11 proxy + `DISPLAY` on both X11 and
+> Wayland+XWayland sessions (GNOME/KDE default). The launcher also backfills `DISPLAY`
+> from any `/tmp/.X11-unix/X<n>` socket when the variable is unset.
 
 ### Explicitly Forbidden Permissions (v1)
 - `--filesystem=host` / `--filesystem=home` (broad filesystem access)

@@ -18,8 +18,12 @@ command: shellsurge
 # Deliberately absent: --filesystem=*, --talk-name=org.freedesktop.secrets,
 # --talk-name=org.freedesktop.Flatpak, --device=all.
 finish-args:
-  - --socket=wayland
-  - --socket=fallback-x11
+  # X11 (not Wayland) is deliberate: Compose Desktop windows are AWT-backed and need a
+  # DISPLAY; --socket=wayland/--socket=fallback-x11 lets Flatpak pick Wayland on
+  # Wayland sessions, which starves AWT of DISPLAY (HeadlessException at launch).
+  # --socket=x11 forces the X11 proxy + DISPLAY on both X11 and Wayland+XWayland
+  # sessions (GNOME/KDE default). Pure-Wayland-without-XWayland is unsupported in v1.
+  - --socket=x11
   - --share=ipc
   - --device=dri
   - --share=network

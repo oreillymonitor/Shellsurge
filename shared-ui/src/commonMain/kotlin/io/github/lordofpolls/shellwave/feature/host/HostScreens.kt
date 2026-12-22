@@ -61,6 +61,8 @@ fun HostListPane(
     onAddHost: () -> Unit,
     onImportConfig: () -> Unit,
     modifier: Modifier = Modifier,
+    /** False when an ancestor already scrolls (nested scrollables crash measure). */
+    scrollable: Boolean = true,
 ) {
     val groupById = remember(groups) { groups.associateBy { it.id } }
     val filtered = remember(hosts, searchQuery) {
@@ -78,7 +80,7 @@ fun HostListPane(
         ordered to ungrouped
     }
 
-    Column(modifier.verticalScroll(rememberScrollState())) {
+    Column(if (scrollable) modifier.verticalScroll(rememberScrollState()) else modifier) {
         Row {
             TextButton(onClick = onImportConfig) { Text("Import ~/.ssh/config…") }
         }

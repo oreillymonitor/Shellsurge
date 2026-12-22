@@ -1258,6 +1258,7 @@ private fun HostSidebar(
             onTunnels = onTunnels,
             onAddHost = onAddHost,
             onImportConfig = onImportSshConfig,
+            scrollable = false,
         )
         if (vaultUnlocked) {
             Spacer(Modifier.padding(6.dp))

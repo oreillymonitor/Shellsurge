@@ -167,6 +167,11 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     var showAddHost by remember { mutableStateOf(false) }
     var scriptsHost by remember { mutableStateOf<HostEntity?>(null) }
     var tunnelsHost by remember { mutableStateOf<HostEntity?>(null) }
+    var editTabId by remember { mutableStateOf<Long?>(null) }
+    var showEditPathPrompt by remember { mutableStateOf(false) }
+    var editRemotePath by remember { mutableStateOf<String?>(null) }
+    var editRemoteText by remember { mutableStateOf<String?>(null) }
+    var editorError by remember { mutableStateOf<String?>(null) }
     var tunnelsVersion by remember { mutableStateOf(0) }
     val allScripts by container.scriptDao.observeAll().collectAsState(initial = emptyList())
     var passwordPromptFor by remember { mutableStateOf<HostEntity?>(null) }
@@ -425,6 +430,10 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                 }
                             },
                             onUserActivity = { masterKey.recordUserActivity() },
+                            onEditRemoteFile = {
+                                editTabId = selected.id
+                                showEditPathPrompt = true
+                            },
                         )
                     }
                 }
@@ -502,6 +511,101 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                             container.keyValueStore.putBoolean("host.$hostId.useTailscale", true)
                         }
                     }
+                },
+            )
+        }
+
+        // Remote editor (T045): path prompt -> SFTP download -> shared editor -> upload.
+        if (showEditPathPrompt) {
+            var pathText by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showEditPathPrompt = false },
+                title = { Text("Open remote file") },
+                text = {
+                    OutlinedTextField(
+                        value = pathText,
+                        onValueChange = { pathText = it },
+                        label = { Text("Remote path (e.g. /etc/hosts or ~/notes.txt)") },
+                        singleLine = true,
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = pathText.isNotBlank(),
+                        onClick = {
+                            val tab = tabs.firstOrNull { it.id == editTabId }
+                            val path = pathText.trim()
+                            showEditPathPrompt = false
+                            if (tab != null) {
+                                scope.launch {
+                                    val buffer = java.io.ByteArrayOutputStream()
+                                    val result = tab.session.downloadFile(
+                                        path,
+                                        io.github.lordofpolls.shellwave.platform.LocalSaveRef(
+                                            displayName = path.substringAfterLast('/').ifBlank { "file" },
+                                            opener = { buffer },
+                                        ),
+                                    )
+                                    result.fold(
+                                        onSuccess = {
+                                            editRemotePath = path
+                                            editRemoteText = buffer.toString(Charsets.UTF_8.name())
+                                        },
+                                        onFailure = { editorError = "Download failed: ${it.message}" },
+                                    )
+                                }
+                            }
+                        },
+                    ) { Text("Open") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showEditPathPrompt = false }) { Text("Cancel") }
+                },
+            )
+        }
+        val editingPath = editRemotePath
+        val editingText = editRemoteText
+        if (editingPath != null && editingText != null) {
+            io.github.lordofpolls.shellwave.feature.session.RemoteTextEditorDialog(
+                title = editingPath,
+                initialText = editingText,
+                onSave = { newText ->
+                    val tab = tabs.firstOrNull { it.id == editTabId }
+                    if (tab != null) {
+                        scope.launch {
+                            val bytes = newText.toByteArray(Charsets.UTF_8)
+                            val result = tab.session.uploadFile(
+                                editingPath,
+                                io.github.lordofpolls.shellwave.platform.LocalFileRef(
+                                    displayName = editingPath.substringAfterLast('/').ifBlank { "file" },
+                                    sizeBytes = bytes.size.toLong(),
+                                    opener = { java.io.ByteArrayInputStream(bytes) },
+                                ),
+                                permissions = io.github.lordofpolls.shellwave.ssh.POSIX_FILE_DEFAULT_PERMISSIONS,
+                            )
+                            result.fold(
+                                onSuccess = {
+                                    editRemotePath = null
+                                    editRemoteText = null
+                                },
+                                onFailure = { editorError = "Save failed: ${it.message}" },
+                            )
+                        }
+                    }
+                },
+                onClose = {
+                    editRemotePath = null
+                    editRemoteText = null
+                },
+            )
+        }
+        editorError?.let { errorText ->
+            AlertDialog(
+                onDismissRequest = { editorError = null },
+                title = { Text("Remote editor") },
+                text = { Text(errorText) },
+                confirmButton = {
+                    TextButton(onClick = { editorError = null }) { Text("OK") }
                 },
             )
         }
@@ -832,6 +936,7 @@ private fun DesktopTerminalView(
     onCloseTab: () -> Unit,
     onCycleTab: (Int) -> Unit,
     onUserActivity: () -> Unit = {},
+    onEditRemoteFile: () -> Unit = {},
 ) {
     DisposableEffect(session) {
         onDispose { /* session lifecycle owned by tab close / window exit */ }
@@ -851,6 +956,9 @@ private fun DesktopTerminalView(
 
     Column(Modifier.fillMaxSize()) {
         BoxWithStatus(status, session.label)
+        Row {
+            TextButton(onClick = onEditRemoteFile) { Text("Open remote file…") }
+        }
         androidx.compose.foundation.layout.Box(
             Modifier
                 .fillMaxSize()

@@ -54,6 +54,9 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import io.github.lordofpolls.shellwave.core.crypto.CredentialType
+import io.github.lordofpolls.shellwave.core.crypto.DesktopCredentialResolver
+import io.github.lordofpolls.shellwave.core.crypto.DesktopMasterKeyProvider
+import io.github.lordofpolls.shellwave.core.crypto.VaultCapabilities
 import io.github.lordofpolls.shellwave.core.db.DesktopDatabaseFactory
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
@@ -110,6 +113,22 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
 
     val scope = rememberCoroutineScope()
     val gate = remember { HostVerificationGate() }
+    // Desktop vault (T034): Secret Portal auto-unlock where available, Argon2id passphrase
+    // otherwise. Secrets are sealed into credential rows; nothing secret reaches prefs.json.
+    val masterKey = remember(container) {
+        DesktopMasterKeyProvider(
+            stateDir = dataDir,
+            idleLockMinutesProvider = {
+                container.keyValueStore.getInt("vaultIdleLockMinutes", DesktopMasterKeyProvider.DEFAULT_IDLE_LOCK_MINUTES)
+            },
+        )
+    }
+    val credentialResolver = remember(container, masterKey) {
+        DesktopCredentialResolver(container.credentialDao, masterKey)
+    }
+    val vaultCapabilities by masterKey.capabilities.collectAsState()
+    var unlockDismissedForState by remember { mutableStateOf("") }
+    var unlockError by remember { mutableStateOf<String?>(null) }
     val hosts by container.hostDao.observeAll().collectAsState(initial = emptyList())
     val passwords = remember { mutableStateMapOf<Long, String>() }
     val keyPassphrases = remember { mutableStateMapOf<Long, String>() }
@@ -149,15 +168,30 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     fun connectHost(host: HostEntity) {
         scope.launch {
             val credential = withContext(Dispatchers.IO) { container.credentialDao.getById(host.credentialId) }
-            when (credential?.type) {
+            if (credential == null) return@launch
+
+            // Sealed rows (everything saved since T034): unseal through the vault. A locked
+            // vault surfaces the unlock dialog instead of a half-opened tab.
+            if (credentialResolver.hasSealedSecret(credential)) {
+                val auth = runCatching {
+                    withContext(Dispatchers.IO) { credentialResolver.resolveAuthMethod(credential) }
+                }.getOrElse {
+                    unlockDismissedForState = "" // re-show the unlock dialog
+                    return@launch
+                }
+                if (auth != null) {
+                    connect(host, auth)
+                    return@launch
+                }
+            }
+
+            // Legacy rows (pre-T034): key file path / in-memory password still work, and a
+            // prompted password is sealed into the row so the next connect needs no prompt.
+            when (credential.type) {
                 CredentialType.PRIVATE_KEY.name -> {
                     val keyPath = container.keyValueStore.getString("host.${host.id}.keyPath", null)
                     val pem = keyPath?.let { runCatching { File(it).readText() }.getOrNull() }
-                    if (pem == null) {
-                        // No readable key file recorded - surface via a tab-less failure is
-                        // confusing; the add-host dialog is where the path gets fixed.
-                        return@launch
-                    }
+                    if (pem == null) return@launch
                     val cert = keyPath.removeSuffix(".pub").let { base ->
                         val certFile = File("$base-cert.pub")
                         if (certFile.exists()) runCatching { certFile.readText() }.getOrNull() else null
@@ -253,6 +287,14 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     hosts = hosts,
                     onAddHost = { showAddHost = true },
                     onConnect = ::connectHost,
+                    onLockVault = { masterKey.lock() },
+                    vaultUnlocked = vaultCapabilities.isUnlocked,
+                    vaultIdleMinutes = container.keyValueStore.getInt(
+                        "vaultIdleLockMinutes", DesktopMasterKeyProvider.DEFAULT_IDLE_LOCK_MINUTES,
+                    ),
+                    onVaultIdleMinutesChange = { minutes ->
+                        container.keyValueStore.putInt("vaultIdleLockMinutes", minutes)
+                    },
                     modifier = Modifier.width(260.dp).fillMaxHeight(),
                 )
                 Column(Modifier.fillMaxSize()) {
@@ -283,6 +325,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                     selectedTabId = tabs[(idx + dir).mod(tabs.size)].id
                                 }
                             },
+                            onUserActivity = { masterKey.recordUserActivity() },
                         )
                     }
                 }
@@ -295,20 +338,48 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                 onSave = { draft ->
                     showAddHost = false
                     scope.launch {
-                        val credentialId = withContext(Dispatchers.IO) {
-                            container.credentialDao.insert(
-                                CredentialEntity(
-                                    type = draft.authType.name,
+                        // Secrets are sealed into the credential row at save time (T034);
+                        // nothing secret is kept in prefs or in-memory maps for new hosts.
+                        val credentialId = runCatching {
+                            withContext(Dispatchers.IO) {
+                            when (draft.authType) {
+                                CredentialType.PASSWORD -> credentialResolver.sealNewCredential(
+                                    type = CredentialType.PASSWORD,
                                     label = draft.hostname,
-                                    keystoreAlias = null,
-                                    secretIv = null,
-                                    secretCiphertext = null,
-                                    passphraseIv = null,
-                                    passphraseCiphertext = null,
-                                    publicKeyText = null,
-                                    createdAt = System.currentTimeMillis(),
+                                    secret = draft.password.toByteArray(Charsets.UTF_8),
                                 )
-                            )
+                                CredentialType.PRIVATE_KEY -> {
+                                    val pem = DesktopCredentialResolver.readKeyFile(draft.keyPath)
+                                    credentialResolver.sealNewCredential(
+                                        type = CredentialType.PRIVATE_KEY,
+                                        label = draft.hostname,
+                                        secret = pem?.toByteArray(Charsets.UTF_8),
+                                        passphrase = draft.passphrase.takeIf { it.isNotEmpty() }
+                                            ?.toByteArray(Charsets.UTF_8),
+                                        publicKeyText = pem?.let {
+                                            DesktopCredentialResolver.publicKeyLineOf(it, draft.passphrase, draft.label)
+                                        },
+                                    )
+                                }
+                                else -> container.credentialDao.insert(
+                                    CredentialEntity(
+                                        type = draft.authType.name,
+                                        label = draft.hostname,
+                                        keystoreAlias = null,
+                                        secretIv = null,
+                                        secretCiphertext = null,
+                                        passphraseIv = null,
+                                        passphraseCiphertext = null,
+                                        publicKeyText = null,
+                                        createdAt = System.currentTimeMillis(),
+                                    )
+                                )
+                            }
+                            }
+                        }.getOrElse {
+                            unlockDismissedForState = ""
+                            unlockError = "Vault is locked — unlock it to save this host."
+                            return@launch
                         }
                         val hostId = withContext(Dispatchers.IO) {
                             container.hostDao.insert(
@@ -323,16 +394,75 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                 )
                             )
                         }
-                        when (draft.authType) {
-                            CredentialType.PASSWORD ->
-                                passwords[hostId] = draft.password
-                            CredentialType.PRIVATE_KEY -> {
-                                container.keyValueStore.putString("host.$hostId.keyPath", draft.keyPath)
-                                draft.passphrase.takeIf { it.isNotEmpty() }?.let { keyPassphrases[hostId] = it }
-                            }
-                            else -> Unit
+                        // Legacy rows only: remember where the key file lives so pre-T034
+                        // hosts keep connecting. New sealed rows never consult this.
+                        if (draft.authType == CredentialType.PRIVATE_KEY) {
+                            container.keyValueStore.putString("host.$hostId.keyPath", draft.keyPath)
                         }
                     }
+                },
+            )
+        }
+
+        // Master-key unlock/setup (T034): shown while the passphrase vault is locked or
+        // uninitialized, until dismissed for this exact state (a later lock re-shows it).
+        val vaultStateKey = "${vaultCapabilities.mode}-${vaultCapabilities.lockState}"
+        val vaultLocked = vaultCapabilities.requiresSetup ||
+            (vaultCapabilities.mode == io.github.lordofpolls.shellwave.core.crypto.VaultUnlockMode.PASSPHRASE &&
+                !vaultCapabilities.isUnlocked)
+        if (vaultLocked && unlockDismissedForState != vaultStateKey) {
+            var vaultPassword by remember(vaultStateKey) { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { unlockDismissedForState = vaultStateKey },
+                title = {
+                    Text(
+                        if (vaultCapabilities.requiresSetup) "Create master passphrase"
+                        else "Unlock vault"
+                    )
+                },
+                text = {
+                    Column {
+                        Text(
+                            if (vaultCapabilities.requiresSetup) {
+                                "No Secret Portal was found, so credentials are sealed with " +
+                                    "a master passphrase (Argon2id). Choose one — it is not stored."
+                            } else {
+                                "Enter your master passphrase to unlock saved credentials."
+                            }
+                        )
+                        OutlinedTextField(
+                            value = vaultPassword,
+                            onValueChange = { vaultPassword = it },
+                            label = { Text("Master passphrase") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                        )
+                        unlockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = vaultPassword.isNotEmpty(),
+                        onClick = {
+                            val pw = vaultPassword.toCharArray()
+                            vaultPassword = ""
+                            scope.launch {
+                                masterKey.unlockWithPassphrase(pw).fold(
+                                    onSuccess = {
+                                        unlockError = null
+                                        unlockDismissedForState = vaultStateKey
+                                    },
+                                    onFailure = {
+                                        unlockError = "Could not unlock: ${it.message}"
+                                    },
+                                )
+                                pw.fill('\u0000')
+                            }
+                        },
+                    ) { Text(if (vaultCapabilities.requiresSetup) "Create & unlock" else "Unlock") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { unlockDismissedForState = vaultStateKey }) { Text("Not now") }
                 },
             )
         }
@@ -346,7 +476,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text("Password (kept in memory only for now)") },
+                        label = { Text("Password (sealed into the vault on connect)") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                     )
@@ -355,6 +485,22 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     TextButton(onClick = {
                         passwords[host.id] = password
                         passwordPromptFor = null
+                        // Upgrade the legacy row in place so the next connect needs no prompt.
+                        scope.launch {
+                            runCatching {
+                                val credential = withContext(Dispatchers.IO) {
+                                    container.credentialDao.getById(host.credentialId)
+                                }
+                                if (credential != null) {
+                                    withContext(Dispatchers.IO) {
+                                        credentialResolver.sealIntoExisting(
+                                            credential,
+                                            password.toByteArray(Charsets.UTF_8),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         connect(host, AuthMethod.Password(password))
                     }) { Text("Connect") }
                 },
@@ -432,6 +578,10 @@ private fun HostSidebar(
     hosts: List<HostEntity>,
     onAddHost: () -> Unit,
     onConnect: (HostEntity) -> Unit,
+    onLockVault: () -> Unit = {},
+    vaultUnlocked: Boolean = true,
+    vaultIdleMinutes: Int = DesktopMasterKeyProvider.DEFAULT_IDLE_LOCK_MINUTES,
+    onVaultIdleMinutesChange: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -460,6 +610,26 @@ private fun HostSidebar(
         Spacer(Modifier.padding(6.dp))
         Button(onClick = onAddHost, modifier = Modifier.fillMaxWidth()) {
             Text("Add host")
+        }
+        if (vaultUnlocked) {
+            Spacer(Modifier.padding(6.dp))
+            Button(onClick = onLockVault, modifier = Modifier.fillMaxWidth()) {
+                Text("Lock Vault")
+            }
+            var idleText by remember(vaultIdleMinutes) { mutableStateOf(vaultIdleMinutes.toString()) }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                OutlinedTextField(
+                    value = idleText,
+                    onValueChange = { idleText = it.filter { c -> c.isDigit() } },
+                    label = { Text("Idle lock (min, 0=never)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    enabled = idleText.toIntOrNull() != null,
+                    onClick = { idleText.toIntOrNull()?.let(onVaultIdleMinutesChange) },
+                ) { Text("Apply") }
+            }
         }
     }
 }
@@ -505,6 +675,7 @@ private fun DesktopTerminalView(
     onNewTab: () -> Unit,
     onCloseTab: () -> Unit,
     onCycleTab: (Int) -> Unit,
+    onUserActivity: () -> Unit = {},
 ) {
     DisposableEffect(session) {
         onDispose { /* session lifecycle owned by tab close / window exit */ }
@@ -532,6 +703,7 @@ private fun DesktopTerminalView(
                 .focusable()
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    onUserActivity()
                     val ctrl = event.isCtrlPressed
                     val shift = event.isShiftPressed
                     val alt = event.isAltPressed
@@ -615,7 +787,10 @@ private fun DesktopTerminalView(
                     val minTop = -(emu?.screen?.activeTranscriptRows ?: 0)
                     topRow = (topRow + delta).coerceIn(minTop, 0)
                 },
-                onActivate = { runCatching { focusRequester.requestFocus() } },
+                onActivate = {
+                    onUserActivity()
+                    runCatching { focusRequester.requestFocus() }
+                },
                 topRowProvider = { topRow },
             )
         }

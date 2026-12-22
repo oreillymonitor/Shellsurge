@@ -52,6 +52,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import io.github.lordofpolls.shellwave.core.crypto.CredentialType
@@ -165,6 +167,8 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
 
     var tabs by remember { mutableStateOf<List<DesktopTab>>(emptyList()) }
     var selectedTabId by remember { mutableStateOf<Long?>(null) }
+    var splitTabId by remember { mutableStateOf<Long?>(null) }
+    var sidebarCollapsed by remember { mutableStateOf(false) }
     var showAddHost by remember { mutableStateOf(false) }
     var scriptsHost by remember { mutableStateOf<HostEntity?>(null) }
     var tunnelsHost by remember { mutableStateOf<HostEntity?>(null) }
@@ -186,6 +190,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         val tab = tabs.firstOrNull { it.id == id } ?: return
         tab.session.disconnect()
         tabs = tabs.filterNot { it.id == id }
+        if (splitTabId == id) splitTabId = null
         if (selectedTabId == id) {
             selectedTabId = tabs.firstOrNull()?.id
         }
@@ -371,10 +376,22 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         withContext(Dispatchers.IO) { importer.importFromJson(text) }
     }
 
+    val savedPosX = container.keyValueStore.getInt("window.posX", -1)
+    val savedPosY = container.keyValueStore.getInt("window.posY", -1)
     val windowState = rememberWindowState(
         width = container.keyValueStore.getInt("window.widthDp", 1100).dp,
         height = container.keyValueStore.getInt("window.heightDp", 750).dp,
+        position = if (savedPosX >= 0 && savedPosY >= 0) {
+            WindowPosition.Absolute(savedPosX.dp, savedPosY.dp)
+        } else {
+            WindowPosition.PlatformDefault
+        },
     )
+    LaunchedEffect(Unit) {
+        if (container.keyValueStore.getBoolean("window.isMaximized", false)) {
+            windowState.placement = WindowPlacement.Maximized
+        }
+    }
     var lastWindowW = windowState.size.width.value
     var lastWindowH = windowState.size.height.value
     SideEffect {
@@ -385,6 +402,11 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         onDispose {
             container.keyValueStore.putInt("window.widthDp", lastWindowW.toInt())
             container.keyValueStore.putInt("window.heightDp", lastWindowH.toInt())
+            (windowState.position as? WindowPosition.Absolute)?.let { pos ->
+                container.keyValueStore.putInt("window.posX", pos.x.value.toInt())
+                container.keyValueStore.putInt("window.posY", pos.y.value.toInt())
+            }
+            container.keyValueStore.putBoolean("window.isMaximized", windowState.placement == WindowPlacement.Maximized)
         }
     }
 
@@ -502,21 +524,81 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     onImportConfig = { scope.launch { runCatching { importConfig() } } },
                     onShowShortcuts = { showShortcuts = true },
                     onShowAbout = { showAbout = true },
-                    modifier = Modifier.width(260.dp).fillMaxHeight(),
+                    collapsed = sidebarCollapsed,
+                    onToggleCollapsed = { sidebarCollapsed = !sidebarCollapsed },
+                    modifier = Modifier.width(if (sidebarCollapsed) 52.dp else 260.dp).fillMaxHeight(),
                 )
                 Column(Modifier.fillMaxSize()) {
                     TabStrip(
                         tabs = tabs,
                         selectedId = selectedTabId,
+                        splitId = splitTabId,
                         onSelect = { selectedTabId = it },
+                        onToggleSplit = { id ->
+                            splitTabId = if (splitTabId == id) null else id
+                        },
                         onClose = ::closeTab,
                     )
                     val selected = tabs.firstOrNull { it.id == selectedTabId }
+                    val splitTab = tabs.firstOrNull { it.id == splitTabId }
                     if (selected == null) {
                         Text(
                             "Add a host on the left, then Connect to open a terminal.",
                             modifier = Modifier.padding(16.dp),
                         )
+                    } else if (splitTab != null && splitTab.id != selected.id) {
+                        Row(Modifier.fillMaxSize()) {
+                            androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxHeight()) {
+                                TerminalPaneForTab(
+                                    tab = selected,
+                                    fontSizeSp = fontSizeSp,
+                                    clipboard = container.platformClipboard,
+                                    linkOpener = container.platformLinkOpener,
+                                    onFontZoom = { delta -> fontSizeSp = (fontSizeSp + delta).coerceIn(8f, 32f) },
+                                    onNewTab = { showAddHost = true },
+                                    onCloseTab = { closeTab(selected.id) },
+                                    onCycleTab = { dir ->
+                                        val idx = tabs.indexOfFirst { it.id == selected.id }
+                                        if (idx >= 0 && tabs.isNotEmpty()) {
+                                            selectedTabId = tabs[(idx + dir).mod(tabs.size)].id
+                                        }
+                                    },
+                                    onUserActivity = { masterKey.recordUserActivity() },
+                                    onEditRemoteFile = {
+                                        editTabId = selected.id
+                                        showEditPathPrompt = true
+                                    },
+                                    onBrowseFiles = { browseTabId = selected.id },
+                                )
+                            }
+                            androidx.compose.foundation.layout.Box(
+                                Modifier.width(2.dp).fillMaxHeight()
+                                    .background(MaterialTheme.colorScheme.outlineVariant),
+                            )
+                            androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxHeight()) {
+                                TerminalPaneForTab(
+                                    tab = splitTab,
+                                    fontSizeSp = fontSizeSp,
+                                    clipboard = container.platformClipboard,
+                                    linkOpener = container.platformLinkOpener,
+                                    onFontZoom = { delta -> fontSizeSp = (fontSizeSp + delta).coerceIn(8f, 32f) },
+                                    onNewTab = { showAddHost = true },
+                                    onCloseTab = { closeTab(splitTab.id) },
+                                    onCycleTab = { dir ->
+                                        val idx = tabs.indexOfFirst { it.id == splitTab.id }
+                                        if (idx >= 0 && tabs.isNotEmpty()) {
+                                            selectedTabId = tabs[(idx + dir).mod(tabs.size)].id
+                                        }
+                                    },
+                                    onUserActivity = { masterKey.recordUserActivity() },
+                                    onEditRemoteFile = {
+                                        editTabId = splitTab.id
+                                        showEditPathPrompt = true
+                                    },
+                                    onBrowseFiles = { browseTabId = splitTab.id },
+                                )
+                            }
+                        }
                     } else {
                         DesktopTerminalView(
                             session = selected.session,
@@ -991,15 +1073,35 @@ private fun HostSidebar(
     onImportConfig: () -> Unit = {},
     onShowShortcuts: () -> Unit = {},
     onShowAbout: () -> Unit = {},
+    collapsed: Boolean = false,
+    onToggleCollapsed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    if (collapsed) {
+        Column(
+            modifier
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(4.dp),
+        ) {
+            TextButton(onClick = onToggleCollapsed) { Text("»") }
+            hosts.forEach { host ->
+                TextButton(onClick = onToggleCollapsed) {
+                    Text((host.label ?: host.hostname).take(1).uppercase())
+                }
+            }
+        }
+        return
+    }
     Column(
         modifier
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(8.dp)
             .verticalScroll(rememberScrollState()),
     ) {
-        Text("Hosts", style = MaterialTheme.typography.titleMedium)
+        Row {
+            TextButton(onClick = onToggleCollapsed) { Text("«") }
+            Text("Hosts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
+        }
         Spacer(Modifier.padding(4.dp))
         if (hosts.isEmpty()) {
             Text("No hosts yet.", style = MaterialTheme.typography.bodySmall)
@@ -1071,6 +1173,8 @@ private fun TabStrip(
     selectedId: Long?,
     onSelect: (Long) -> Unit,
     onClose: (Long) -> Unit,
+    splitId: Long? = null,
+    onToggleSplit: (Long) -> Unit = {},
 ) {
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
@@ -1087,6 +1191,12 @@ private fun TabStrip(
             ) {
                 Text(tab.label, style = MaterialTheme.typography.bodyMedium)
                 Text(
+                    if (splitId == tab.id) " ⧉" else " ☐",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (splitId == tab.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clickable { onToggleSplit(tab.id) }.padding(horizontal = 2.dp),
+                )
+                Text(
                     "  ✕",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.clickable { onClose(tab.id) }.padding(horizontal = 4.dp),
@@ -1094,6 +1204,36 @@ private fun TabStrip(
             }
         }
     }
+}
+
+/** One pane of a possibly-split terminal area (T025): binds a tab to its view. */
+@Composable
+private fun TerminalPaneForTab(
+    tab: DesktopTab,
+    fontSizeSp: Float,
+    clipboard: PlatformClipboard,
+    linkOpener: io.github.lordofpolls.shellwave.platform.PlatformLinkOpener,
+    onFontZoom: (Float) -> Unit,
+    onNewTab: () -> Unit,
+    onCloseTab: () -> Unit,
+    onCycleTab: (Int) -> Unit,
+    onUserActivity: () -> Unit = {},
+    onEditRemoteFile: () -> Unit = {},
+    onBrowseFiles: () -> Unit = {},
+) {
+    DesktopTerminalView(
+        session = tab.session,
+        fontSizeSp = fontSizeSp,
+        clipboard = clipboard,
+        linkOpener = linkOpener,
+        onFontZoom = onFontZoom,
+        onNewTab = onNewTab,
+        onCloseTab = onCloseTab,
+        onCycleTab = onCycleTab,
+        onUserActivity = onUserActivity,
+        onEditRemoteFile = onEditRemoteFile,
+        onBrowseFiles = onBrowseFiles,
+    )
 }
 
 @Composable

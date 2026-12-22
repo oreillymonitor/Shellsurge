@@ -173,6 +173,8 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     var editRemotePath by remember { mutableStateOf<String?>(null) }
     var editRemoteText by remember { mutableStateOf<String?>(null) }
     var editorError by remember { mutableStateOf<String?>(null) }
+    var showShortcuts by remember { mutableStateOf(false) }
+    var showAbout by remember { mutableStateOf(false) }
     var tunnelsVersion by remember { mutableStateOf(0) }
     val allScripts by container.scriptDao.observeAll().collectAsState(initial = emptyList())
     var passwordPromptFor by remember { mutableStateOf<HostEntity?>(null) }
@@ -456,6 +458,8 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     },
                     onExportConfig = { scope.launch { runCatching { exportConfig() } } },
                     onImportConfig = { scope.launch { runCatching { importConfig() } } },
+                    onShowShortcuts = { showShortcuts = true },
+                    onShowAbout = { showAbout = true },
                     modifier = Modifier.width(260.dp).fillMaxHeight(),
                 )
                 Column(Modifier.fillMaxSize()) {
@@ -663,6 +667,48 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                 text = { Text(errorText) },
                 confirmButton = {
                     TextButton(onClick = { editorError = null }) { Text("OK") }
+                },
+            )
+        }
+
+        if (showShortcuts) {
+            AlertDialog(
+                onDismissRequest = { showShortcuts = false },
+                title = { Text("Keyboard shortcuts") },
+                text = {
+                    Column {
+                        Text("App shortcuts (never steal PTY keys):")
+                        Text("Ctrl+Shift+C — Copy selection")
+                        Text("Ctrl+Shift+V — Paste")
+                        Text("Ctrl+Shift+T — New tab (add host)")
+                        Text("Ctrl+Shift+W — Close tab")
+                        Text("Ctrl+Tab / Ctrl+Shift+Tab — Cycle tabs")
+                        Text("Ctrl+= / Ctrl+- / Ctrl+0 — Font zoom / reset")
+                        Spacer(Modifier.padding(4.dp))
+                        Text("Terminal keys pass through unchanged: Ctrl+C/D/Z/L/R, Alt+*, Tab, Esc, F1–F12.")
+                        Text("Mouse: drag to select (copies to PRIMARY), double-click word, triple-click line, middle-click pastes PRIMARY, Ctrl+click opens links, right-click menu.")
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showShortcuts = false }) { Text("Close") }
+                },
+            )
+        }
+        if (showAbout) {
+            AlertDialog(
+                onDismissRequest = { showAbout = false },
+                title = { Text("ShellSurge for Linux") },
+                text = {
+                    Column {
+                        Text("SSH and terminal client with embedded Tailscale (tsnet), sharing its engine, vault and configuration format with the Android app.")
+                        Spacer(Modifier.padding(4.dp))
+                        Text("Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).")
+                        Text("Terminal engine: vendored Termux terminal-core (GPLv3, see terminal-core/VENDORING.md).")
+                        Text("Full third-party notices ship in the NOTICE file of the source distribution.")
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showAbout = false }) { Text("Close") }
                 },
             )
         }
@@ -890,6 +936,8 @@ private fun HostSidebar(
     aiSettings: (@Composable () -> Unit)? = null,
     onExportConfig: () -> Unit = {},
     onImportConfig: () -> Unit = {},
+    onShowShortcuts: () -> Unit = {},
+    onShowAbout: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -956,6 +1004,10 @@ private fun HostSidebar(
         Row {
             TextButton(onClick = onExportConfig) { Text("Export config") }
             TextButton(onClick = onImportConfig) { Text("Import config") }
+        }
+        Row {
+            TextButton(onClick = onShowShortcuts) { Text("Keyboard shortcuts") }
+            TextButton(onClick = onShowAbout) { Text("About") }
         }
     }
 }

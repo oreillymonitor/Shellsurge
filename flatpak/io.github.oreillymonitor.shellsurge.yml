@@ -1,0 +1,43 @@
+# ShellSurge Linux Desktop — Flatpak manifest (T054, specs/001-linux-desktop-client).
+#
+# Distribution model: this manifest packages *prebuilt* artifacts staged by the
+# release workflow (see .github/workflows/release.yml):
+#   flatpak/prebuilt/shellsurge/          <- :desktop:createDistributable output
+#   flatpak/prebuilt/shellsurge-tsbridge  <- go build ./cmd/tsbridge (tailscale-bridge)
+# flatpak-builder then assembles the signed .flatpak bundle offline. For a Flathub
+# submission the same app builds from vendored sources instead (gradle offline repo
+# via flatpak-gradle-generator + `go mod vendor`); that generated manifest lives in
+# the flathub repo and is not maintained here.
+app-id: io.github.oreillymonitor.shellsurge
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: shellsurge
+
+# Flathub-compliant minimal permissions (contracts/flatpak-sandbox.md §2).
+# Deliberately absent: --filesystem=*, --talk-name=org.freedesktop.secrets,
+# --talk-name=org.freedesktop.Flatpak, --device=all.
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --share=network
+  - --socket=ssh-auth
+
+modules:
+  - name: shellsurge
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 prebuilt/shellsurge-tsbridge /app/bin/shellsurge-tsbridge
+      - cp -r prebuilt/shellsurge /app/shellsurge
+      - install -Dm755 flatpak/shellsurge-launcher.sh /app/bin/shellsurge
+      - install -Dm644 flatpak/io.github.oreillymonitor.shellsurge.desktop
+          /app/share/applications/io.github.oreillymonitor.shellsurge.desktop
+      - install -Dm644 flatpak/io.github.oreillymonitor.shellsurge.metainfo.xml
+          /app/share/metainfo/io.github.oreillymonitor.shellsurge.metainfo.xml
+      - install -Dm644 flatpak/icon-512.png
+          /app/share/icons/hicolor/512x512/apps/io.github.oreillymonitor.shellsurge.png
+    sources:
+      - type: dir
+        path: .

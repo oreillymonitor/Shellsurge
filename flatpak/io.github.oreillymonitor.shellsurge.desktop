@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=ShellSurge
+Comment=SSH and terminal client with embedded Tailscale
+Exec=shellsurge %u
+Icon=io.github.oreillymonitor.shellsurge
+Terminal=false
+Type=Application
+Categories=Network;Utility;TerminalEmulator;
+Keywords=ssh;sftp;terminal;tailscale;remote;
+StartupWMClass=io.github.oreillymonitor.shellsurge
+MimeType=x-scheme-handler/ssh;

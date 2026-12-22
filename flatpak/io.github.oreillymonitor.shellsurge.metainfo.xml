@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.oreillymonitor.shellsurge</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>ShellSurge</name>
+  <summary>SSH and terminal client with embedded Tailscale</summary>
+  <developer id="io.github.oreillymonitor">
+    <name>oreillymonitor</name>
+  </developer>
+
+  <description>
+    <p>
+      ShellSurge is an SSH and terminal client for remote development. Manage saved
+      hosts and credentials in an encrypted vault, open interactive terminal sessions,
+      transfer files over SFTP, forward ports, run saved scripts, and reach tailnet
+      machines through the embedded userspace Tailscale node — no root, no TUN device,
+      and no host tailscaled required.
+    </p>
+    <p>
+      The Linux desktop build shares its SSH engine, credential vault, configuration
+      format, and embedded-tailnet bridge with the Android app, and runs in a strict
+      Flatpak sandbox using desktop portals for secrets, files, links, and notifications.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.oreillymonitor.shellsurge.desktop</launchable>
+  <provides>
+    <binary>shellsurge</binary>
+    <mediatype>x-scheme-handler/ssh</mediatype>
+  </provides>
+
+  <categories>
+    <category>Network</category>
+    <category>Utility</category>
+    <category>TerminalEmulator</category>
+  </categories>
+  <keywords>
+    <keyword>ssh</keyword>
+    <keyword>sftp</keyword>
+    <keyword>terminal</keyword>
+    <keyword>tailscale</keyword>
+  </keywords>
+
+  <url type="homepage">https://github.com/oreillymonitor/Shellsurge</url>
+  <url type="bugtracker">https://github.com/oreillymonitor/Shellsurge/issues</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/oreillymonitor/Shellsurge/master/assets/screenshots/terminal.png</image>
+      <caption>Interactive SSH terminal session</caption>
+    </screenshot>
+  </screenshots>
+
+  <releases>
+    <release version="1.16.16" date="2026-12-20">
+      <description>
+        <p>Android release baseline for the shared-core extraction underpinning the Linux desktop port.</p>
+      </description>
+    </release>
+  </releases>
+
+  <content_rating type="oars-1.1"/>
+</component>

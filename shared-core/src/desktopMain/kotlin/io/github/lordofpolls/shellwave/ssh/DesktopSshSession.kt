@@ -412,6 +412,132 @@ class DesktopSshSession(
         }
     }
 
+    // --- Port forwards (T044): same sshj mechanics as Android's SshConnection ----------
+
+    private val localForwarders = java.util.concurrent.ConcurrentHashMap<Long, net.schmizz.sshj.connection.channel.direct.LocalPortForwarder>()
+    private val remoteForwards = java.util.concurrent.ConcurrentHashMap<Long, net.schmizz.sshj.connection.channel.forwarded.RemotePortForwarder.Forward>()
+    private val dynamicForwarders = java.util.concurrent.ConcurrentHashMap<Long, Socks5Forwarder>()
+
+    /** Fires when a forward's accept loop ends (deliberate stop or IO failure). Set by the UI layer. */
+    @Volatile
+    var onForwardStopped: (forwardId: Long, error: String?) -> Unit = { _, _ -> }
+
+    suspend fun startLocalForward(
+        forwardId: Long,
+        bindAddress: String,
+        bindPort: Int,
+        targetHost: String,
+        targetPort: Int,
+    ): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val ssh = requireClient()
+                val serverSocket = java.net.ServerSocket()
+                serverSocket.reuseAddress = true
+                serverSocket.bind(java.net.InetSocketAddress(bindAddress, bindPort))
+                val forwarder = ssh.newLocalPortForwarder(
+                    net.schmizz.sshj.connection.channel.direct.Parameters(
+                        bindAddress, bindPort, targetHost, targetPort,
+                    ),
+                    serverSocket,
+                )
+                localForwarders[forwardId] = forwarder
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        forwarder.listen()
+                        onForwardStopped(forwardId, null)
+                    } catch (e: IOException) {
+                        logger.warn("local forward {} stopped: {}", forwardId, e.message)
+                        onForwardStopped(forwardId, e.message ?: "Forward stopped unexpectedly")
+                    } finally {
+                        localForwarders.remove(forwardId)
+                    }
+                }
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun startRemoteForward(
+        forwardId: Long,
+        bindAddress: String,
+        bindPort: Int,
+        targetHost: String,
+        targetPort: Int,
+    ): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val forward = requireClient().remotePortForwarder.bind(
+                    net.schmizz.sshj.connection.channel.forwarded.RemotePortForwarder.Forward(bindAddress, bindPort),
+                    net.schmizz.sshj.connection.channel.forwarded.SocketForwardingConnectListener(
+                        java.net.InetSocketAddress(targetHost, targetPort),
+                    ),
+                )
+                remoteForwards[forwardId] = forward
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun startDynamicForward(
+        forwardId: Long,
+        bindAddress: String,
+        bindPort: Int,
+    ): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val serverSocket = java.net.ServerSocket()
+                serverSocket.reuseAddress = true
+                serverSocket.bind(java.net.InetSocketAddress(bindAddress, bindPort))
+                val forwarder = Socks5Forwarder(requireClient(), serverSocket, scope)
+                dynamicForwarders[forwardId] = forwarder
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        forwarder.listen()
+                        onForwardStopped(forwardId, null)
+                    } catch (e: IOException) {
+                        logger.warn("dynamic forward {} stopped: {}", forwardId, e.message)
+                        onForwardStopped(forwardId, e.message ?: "Forward stopped unexpectedly")
+                    } finally {
+                        dynamicForwarders.remove(forwardId)
+                    }
+                }
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun stopForward(forwardId: Long) {
+        withContext(Dispatchers.IO) {
+            localForwarders.remove(forwardId)?.let { runCatching { it.close() } }
+            remoteForwards.remove(forwardId)?.let { forward ->
+                runCatching { requireClient().remotePortForwarder.cancel(forward) }
+            }
+            dynamicForwarders.remove(forwardId)?.let { runCatching { it.close() } }
+        }
+    }
+
+    fun stopAllForwards() {
+        localForwarders.values.forEach { runCatching { it.close() } }
+        localForwarders.clear()
+        val ssh = client
+        remoteForwards.values.forEach { forward ->
+            if (ssh != null) runCatching { ssh.remotePortForwarder.cancel(forward) }
+        }
+        remoteForwards.clear()
+        dynamicForwarders.values.forEach { runCatching { it.close() } }
+        dynamicForwarders.clear()
+    }
+
     /** Resize the emulator (Main) and the remote PTY. Safe to call from the UI thread. */
     fun resize(cols: Int, rows: Int) {
         val emu = emulator ?: return
@@ -455,6 +581,7 @@ class DesktopSshSession(
     }
 
     private fun closeTransport() {
+        stopAllForwards()
         runCatching { shell?.close() }
         runCatching { client?.disconnect() }
         shell = null

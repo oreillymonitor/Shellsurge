@@ -166,6 +166,8 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     var selectedTabId by remember { mutableStateOf<Long?>(null) }
     var showAddHost by remember { mutableStateOf(false) }
     var scriptsHost by remember { mutableStateOf<HostEntity?>(null) }
+    var tunnelsHost by remember { mutableStateOf<HostEntity?>(null) }
+    var tunnelsVersion by remember { mutableStateOf(0) }
     val allScripts by container.scriptDao.observeAll().collectAsState(initial = emptyList())
     var passwordPromptFor by remember { mutableStateOf<HostEntity?>(null) }
     var confirmClose by remember { mutableStateOf(false) }
@@ -215,12 +217,44 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             notificationSessionId = tabId,
             notificationHostId = host.id,
         )
-        val tab = DesktopTab(id = tabId, label = label, session = session)
+        val forwardManager = io.github.lordofpolls.shellwave.ssh.PortForwardManager(
+            startLocal = { id, bind, bindPort, targetHost, targetPort ->
+                session.startLocalForward(id, bind, bindPort, targetHost, targetPort)
+            },
+            startRemote = { id, bind, bindPort, targetHost, targetPort ->
+                session.startRemoteForward(id, bind, bindPort, targetHost, targetPort)
+            },
+            startDynamic = { id, bind, bindPort ->
+                session.startDynamicForward(id, bind, bindPort)
+            },
+            stopForwardCallback = { id -> session.stopForward(id) },
+            onUpdated = { tunnelsVersion++ },
+        )
+        session.onForwardStopped = { forwardId, error ->
+            forwardManager.handleStopped(forwardId, error)
+        }
+        val tab = DesktopTab(
+            id = tabId, label = label, session = session,
+            hostId = host.id, forwardManager = forwardManager,
+        )
         tabs = tabs + tab
         selectedTabId = tab.id
         session.connect(host.hostname, host.port, host.username, auth)
         scope.launch {
             withContext(Dispatchers.IO) { container.hostDao.touchLastConnected(host.id, System.currentTimeMillis()) }
+        }
+        // Auto-start this host's flagged forwards once connected (T044).
+        scope.launch {
+            var autoStarted = false
+            session.status.collect { st ->
+                if (!autoStarted && st is DesktopSshSession.Status.Connected) {
+                    autoStarted = true
+                    val forwards = withContext(Dispatchers.IO) {
+                        container.portForwardDao.getForHost(host.id)
+                    }
+                    forwards.filter { it.autoStart }.forEach { forwardManager.start(it) }
+                }
+            }
         }
     }
 
@@ -348,6 +382,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     onAddHost = { showAddHost = true },
                     onConnect = ::connectHost,
                     onScripts = { scriptsHost = it },
+                    onTunnels = { tunnelsHost = it },
                     onLockVault = { masterKey.lock() },
                     vaultUnlocked = vaultCapabilities.isUnlocked,
                     vaultIdleMinutes = container.keyValueStore.getInt(
@@ -468,6 +503,24 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                         }
                     }
                 },
+            )
+        }
+
+        tunnelsHost?.let { host ->
+            @Suppress("UNUSED_EXPRESSION")
+            tunnelsVersion // read so manager-driven recomposition refreshes the dialog
+            val hostTab = tabs.firstOrNull { it.hostId == host.id }
+            TunnelsDialog(
+                host = host,
+                tab = hostTab,
+                scope = scope,
+                loadForwards = {
+                    withContext(Dispatchers.IO) { container.portForwardDao.getForHost(host.id) }
+                },
+                onCreateForward = { forward ->
+                    withContext(Dispatchers.IO) { container.portForwardDao.insert(forward) }
+                },
+                onDismiss = { tunnelsHost = null },
             )
         }
 
@@ -643,6 +696,8 @@ private data class DesktopTab(
     val id: Long,
     val label: String,
     val session: DesktopSshSession,
+    val hostId: Long,
+    val forwardManager: io.github.lordofpolls.shellwave.ssh.PortForwardManager,
 )
 
 private data class HostDraft(
@@ -663,6 +718,7 @@ private fun HostSidebar(
     onAddHost: () -> Unit,
     onConnect: (HostEntity) -> Unit,
     onScripts: (HostEntity) -> Unit = {},
+    onTunnels: (HostEntity) -> Unit = {},
     onLockVault: () -> Unit = {},
     vaultUnlocked: Boolean = true,
     vaultIdleMinutes: Int = DesktopMasterKeyProvider.DEFAULT_IDLE_LOCK_MINUTES,
@@ -694,7 +750,10 @@ private fun HostSidebar(
                 }
                 Button(onClick = { onConnect(host) }) { Text("Connect") }
             }
-            TextButton(onClick = { onScripts(host) }) { Text("▶ Scripts") }
+            Row {
+                TextButton(onClick = { onScripts(host) }) { Text("▶ Scripts") }
+                TextButton(onClick = { onTunnels(host) }) { Text("⇄ Tunnels") }
+            }
         }
         Spacer(Modifier.padding(6.dp))
         Button(onClick = onAddHost, modifier = Modifier.fillMaxWidth()) {
@@ -1244,6 +1303,125 @@ private fun ScriptsDialog(
                         }
                     },
                 ) { Text("Save script") }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+/**
+ * Port-forwards dialog for one host (T044): list stored forwards with live tunnel state
+ * for the host's open tab, start/stop toggles through the tab's shared
+ * `PortForwardManager`, and a create form (LOCAL/REMOTE/DYNAMIC).
+ */
+@Composable
+private fun TunnelsDialog(
+    host: HostEntity,
+    tab: DesktopTab?,
+    scope: kotlinx.coroutines.CoroutineScope,
+    loadForwards: suspend () -> List<io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity>,
+    onCreateForward: suspend (io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var forwards by remember(host.id) {
+        mutableStateOf<List<io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity>>(emptyList())
+    }
+    var type by remember { mutableStateOf("LOCAL") }
+    var bindPort by remember { mutableStateOf("8080") }
+    var targetHost by remember { mutableStateOf("") }
+    var targetPort by remember { mutableStateOf("22") }
+    var autoStart by remember { mutableStateOf(false) }
+
+    LaunchedEffect(host.id) {
+        forwards = loadForwards()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Tunnels for ${host.label ?: host.hostname}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (tab == null) {
+                    Text("Connect to this host first to start or stop tunnels live.")
+                }
+                if (forwards.isEmpty()) {
+                    Text("No port forwards saved for this host yet.")
+                }
+                forwards.forEach { forward ->
+                    val tunnel = tab?.forwardManager?.tunnels?.get(forward.id)
+                    Row(Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "${forward.type} ${forward.bindAddress ?: "127.0.0.1"}:${forward.bindPort}" +
+                                    if (forward.type == "DYNAMIC") " (SOCKS5)" else
+                                        " → ${forward.targetHost}:${forward.targetPort}",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                tunnel?.let { "${it.state}${it.error?.let { e -> " — $e" } ?: ""}" } ?: "not started this session",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        if (tab != null) {
+                            val running = tunnel?.state == io.github.lordofpolls.shellwave.ssh.TunnelState.RUNNING
+                            TextButton(onClick = {
+                                scope.launch {
+                                    if (running) tab.forwardManager.stop(forward.id)
+                                    else tab.forwardManager.start(forward)
+                                }
+                            }) { Text(if (running) "Stop" else "Start") }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.padding(8.dp))
+                Text("New forward", style = MaterialTheme.typography.titleSmall)
+                Row {
+                    listOf("LOCAL", "REMOTE", "DYNAMIC").forEach { candidate ->
+                        RadioButton(type == candidate, { type = candidate })
+                        Text(candidate, Modifier.padding(top = 12.dp))
+                    }
+                }
+                OutlinedTextField(
+                    bindPort, { bindPort = it.filter { c -> c.isDigit() } },
+                    label = { Text("Bind port") }, singleLine = true,
+                )
+                if (type != "DYNAMIC") {
+                    OutlinedTextField(
+                        targetHost, { targetHost = it },
+                        label = { Text("Target host") }, singleLine = true,
+                    )
+                    OutlinedTextField(
+                        targetPort, { targetPort = it.filter { c -> c.isDigit() } },
+                        label = { Text("Target port") }, singleLine = true,
+                    )
+                }
+                Row {
+                    Checkbox(autoStart, { autoStart = it })
+                    Text("Start automatically on connect", Modifier.padding(top = 12.dp))
+                }
+                TextButton(
+                    enabled = bindPort.toIntOrNull() != null &&
+                        (type == "DYNAMIC" || (targetHost.isNotBlank() && targetPort.toIntOrNull() != null)),
+                    onClick = {
+                        scope.launch {
+                            onCreateForward(
+                                io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity(
+                                    hostId = host.id,
+                                    type = type,
+                                    bindAddress = "127.0.0.1",
+                                    bindPort = bindPort.toInt(),
+                                    targetHost = targetHost.trim().ifBlank { null },
+                                    targetPort = targetPort.toIntOrNull(),
+                                    autoStart = autoStart,
+                                )
+                            )
+                            forwards = loadForwards()
+                        }
+                    },
+                ) { Text("Save forward") }
             }
         },
         confirmButton = {

@@ -151,7 +151,24 @@ class SkiaTerminalRenderer(fontSizePx: Float) {
             }
             paint.color = textColor
             val baseline = topY + metrics.ascent
-            canvas.drawString(String(line, startCharIndex, runWidthChars), left, baseline, font, paint)
+            val textStr = String(line, startCharIndex, runWidthChars)
+            // Fit-to-grid scaling (as in Android's renderer): fallback fonts may advance
+            // wide (CJK) glyphs by one cell instead of two, misplacing everything after
+            // them. Scale the run horizontally about its left edge when the measured
+            // advance disagrees with the column width.
+            val measured = font.measureTextWidth(textStr)
+            val expected = runWidthColumns * metrics.fontWidth
+            val saveCount = if (measured > 0f && kotlin.math.abs(measured - expected) > 0.01f * expected) {
+                val count = canvas.save()
+                canvas.translate(left, 0f)
+                canvas.scale(expected / measured, 1f)
+                canvas.translate(-left, 0f)
+                count
+            } else {
+                -1
+            }
+            canvas.drawString(textStr, left, baseline, font, paint)
+            if (saveCount >= 0) canvas.restoreToCount(saveCount)
             if (underline) {
                 val fm = font.metrics
                 val y = baseline + (fm.underlinePosition ?: (fm.descent * 0.8f))

@@ -63,7 +63,7 @@ description: "Dependency-ordered implementation tasks for ShellSurge Linux Deskt
 
 ### Tests for User Story 1
 
-- [ ] T017 [P] [US1] Add headless `DrawScope` `TerminalRenderer` tests (wide chars, ANSI colors/attributes, cursor styles, selection highlights, OSC 8 underlines) in `shared-ui/src/desktopTest/kotlin/io/github/lordofpolls/shellwave/terminal/TerminalRendererTest.kt`
+- [x] T017 [P] [US1] Add headless `DrawScope` `TerminalRenderer` tests (wide chars, ANSI colors/attributes, cursor styles, selection highlights, OSC 8 underlines) in `shared-ui/src/desktopTest/kotlin/io/github/lordofpolls/shellwave/terminal/TerminalRendererTest.kt` — landed as bitmap pixel tests in `desktop/src/desktopTest/.../TerminalRendererTest.kt` against the production `SkiaTerminalRenderer` (plain glyphs, SGR red, wide-char advance incl. fit-scaling fix it caught, block cursor). Shared `DrawScope` renderer pixel tests deferred until it becomes the Android renderer (T027 parity)
 - [x] T018 [P] [US1] Add desktop keyboard shortcut vs. PTY passthrough (`Ctrl+C/D/Z/L/R`, `Alt+*`, `Tab`, `Esc`, `F1–F12`) unit tests in `desktop/src/desktopTest/kotlin/io/github/lordofpolls/shellwave/desktop/DesktopKeyCaptureTest.kt` — landed with `DesktopKeyCapture` (incl. modifier-junk-drop + US-layout fallback for undefined codepoints)
 
 ### Implementation for User Story 1

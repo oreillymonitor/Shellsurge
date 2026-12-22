@@ -40,8 +40,14 @@ kotlin {
                 implementation(libs.jetbrains.compose.components.resources)
             }
         }
+        getByName("androidMain") {
+            dependencies {
+                implementation(project(":terminal-core"))
+            }
+        }
         getByName("desktopMain") {
             dependencies {
+                implementation(project(":terminal-core-jvm-shim"))
                 implementation(compose.desktop.currentOs)
             }
         }

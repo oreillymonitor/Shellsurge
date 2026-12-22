@@ -25,6 +25,9 @@ kotlin {
                 implementation(project(":terminal-core-jvm-shim"))
                 implementation(compose.desktop.currentOs)
                 implementation(libs.jetbrains.compose.material3)
+                // ShellwaveDatabase (from :shared-core) extends RoomDatabase; the supertype
+                // must be on the desktop compile classpath to call close() on it.
+                implementation(libs.androidx.room.runtime)
                 implementation(libs.kotlinx.coroutines.swing)
                 implementation(libs.slf4j.api)
             }

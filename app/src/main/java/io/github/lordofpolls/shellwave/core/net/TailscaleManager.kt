@@ -638,6 +638,18 @@ constructor(
         updated?.let { _watchedPeers.value = it }
     }
 
+    /** Loopback SOCKS5 coordinates for the shared backend contract (T038); null while down. */
+    open fun proxyCredentials(): SocksProxyCredentials? {
+        val node = activeNode ?: return null
+        val snap = _status.value
+        if (!snap.isRunning) return null
+        val port = runCatching { node.proxyPort() }.getOrDefault(0).takeIf { it > 0 } ?: snap.proxyPort
+        val user = runCatching { node.proxyUsername() }.getOrDefault("")
+        val pass = runCatching { node.proxyPassword() }.getOrDefault("")
+        if (port <= 0 || user.isEmpty() || pass.isEmpty()) return null
+        return SocksProxyCredentials(port = port, username = user, password = pass)
+    }
+
     open fun socketFactory(): SocketFactory? {
         val node = activeNode ?: return null
         val snap = _status.value

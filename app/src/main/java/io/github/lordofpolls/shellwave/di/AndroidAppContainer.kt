@@ -9,6 +9,7 @@ import io.github.lordofpolls.shellwave.core.crypto.VaultCrypto
 import io.github.lordofpolls.shellwave.core.db.createShellwaveDatabase
 import io.github.lordofpolls.shellwave.core.net.HostReachabilityProbe
 import io.github.lordofpolls.shellwave.core.net.TailscaleManager
+import io.github.lordofpolls.shellwave.core.net.AndroidTailscaleBackend
 import io.github.lordofpolls.shellwave.feature.settings.AndroidConfigExporter
 import io.github.lordofpolls.shellwave.feature.settings.AndroidConfigImporter
 import io.github.lordofpolls.shellwave.platform.AndroidPlatformClipboard
@@ -89,6 +90,11 @@ class AndroidAppContainer(
     // --- Session machinery ---
     val sessionAlerts: SessionAlerts by lazy { SessionAlerts(appContext) }
     val tailscaleManager: TailscaleManager by lazy { TailscaleManager(appContext) }
+
+    /** Shared-contract facade over [tailscaleManager] (T038). */
+    val tailscaleBackend: AndroidTailscaleBackend by lazy {
+        AndroidTailscaleBackend(tailscaleManager, appContext.keyValueStore())
+    }
 
     val scriptRunner: ScriptRunner by lazy {
         ScriptRunner(

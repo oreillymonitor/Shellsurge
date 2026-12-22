@@ -1,8 +1,6 @@
 package io.github.lordofpolls.shellwave.ssh
 
-import io.github.lordofpolls.shellwave.platform.keyValueStore
-
-import android.content.Context
+import io.github.lordofpolls.shellwave.platform.KeyValueStore
 import io.github.lordofpolls.shellwave.core.prefs.SupportPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -20,9 +18,9 @@ import java.security.PublicKey
 import java.util.concurrent.TimeUnit
 
 /** A script emitting 100 MB must not put 100 MB into SQLite. */
-internal const val CAPTURE_STREAM_CAP_BYTES = 256 * 1024
+const val CAPTURE_STREAM_CAP_BYTES = 256 * 1024
 
-internal const val CAPTURE_TIMEOUT_MS = 120_000L
+const val CAPTURE_TIMEOUT_MS = 120_000L
 
 /**
  * [stdout]/[stderr] arrive already capped to [CAPTURE_STREAM_CAP_BYTES]; the truncation flags let
@@ -60,7 +58,8 @@ data class CaptureResult(
  */
 class ScriptRunner
 constructor(
-    private val context: Context,
+    private val knownHostsFile: File,
+    private val keyValueStore: KeyValueStore,
     private val hostVerificationGate: HostVerificationGate,
     private val keyboardInteractiveGate: KeyboardInteractiveGate,
 ) {
@@ -86,7 +85,7 @@ constructor(
         hops: List<ProxyHop> = emptyList(),
     ): CaptureResult {
         val knownHosts = TofuKnownHostsVerifier(
-            File(context.filesDir, KNOWN_HOSTS_FILE_NAME),
+            knownHostsFile,
             hostVerificationGate,
             0L,
             runLabel
@@ -131,7 +130,7 @@ constructor(
         backgroundRefusal(runLabel, authMethod, hops)?.let {
             return CaptureResult("", "", false, false, null, error = it)
         }
-        val knownHosts = BackgroundKnownHostsVerifier(File(context.filesDir, KNOWN_HOSTS_FILE_NAME))
+        val knownHosts = BackgroundKnownHostsVerifier(knownHostsFile)
         return connectExecCapture(hostname, port, username, authMethod, command, knownHosts, hops)
     }
 
@@ -145,7 +144,7 @@ constructor(
         hops: List<ProxyHop> = emptyList(),
     ): CaptureResult =
         withContext(Dispatchers.IO) {
-            SupportPreferences.recordUse(context.keyValueStore())
+            SupportPreferences.recordUse(keyValueStore)
             val ssh = newSshClient()
             var chainResources: ProxyChainResources = ProxyChainResources(emptyList(), emptyList())
             var timedOut = false
@@ -211,7 +210,7 @@ constructor(
  * Structural, so it applies even if the app happens to be on screen: a trigger run never answers a
  * prompt. Covers every hop, since finding out on hop 2 would mean hanging mid-chain.
  */
-internal fun backgroundRefusal(runLabel: String, authMethod: AuthMethod, hops: List<ProxyHop>): String? {
+fun backgroundRefusal(runLabel: String, authMethod: AuthMethod, hops: List<ProxyHop>): String? {
     val methods = listOf(authMethod) + hops.map { it.authMethod }
     return when {
         methods.any { it is AuthMethod.KeyboardInteractive } ->
@@ -228,7 +227,7 @@ internal fun backgroundRefusal(runLabel: String, authMethod: AuthMethod, hops: L
  * key is refused synchronously by returning `false`. [refusalReason] records which case happened,
  * so the caller can report something specific instead of a bare exception.
  */
-internal class BackgroundKnownHostsVerifier(file: File) : OpenSSHKnownHosts(file) {
+class BackgroundKnownHostsVerifier(file: File) : OpenSSHKnownHosts(file) {
     var refusalReason: String? = null
         private set
 
@@ -260,7 +259,7 @@ internal class BackgroundKnownHostsVerifier(file: File) : OpenSSHKnownHosts(file
  * nothing about connecting, authenticating or host keys: everything above that line differs between
  * the callers, and this is exactly the part that does not.
  */
-internal suspend fun execAndCollect(ssh: SSHClient, command: String): CaptureResult =
+suspend fun execAndCollect(ssh: SSHClient, command: String): CaptureResult =
     coroutineScope {
         // Must stay the plain call: the forwarding session subclass here would extend agent
         // forwarding into the headless runner.

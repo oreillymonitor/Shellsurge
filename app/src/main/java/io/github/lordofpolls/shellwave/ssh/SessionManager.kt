@@ -53,7 +53,6 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.net.SocketFactory
 
 /** Shared with `ScriptRunner`'s capture mode so a script run and an interactive session trust the same known_hosts file. */
-internal const val KNOWN_HOSTS_FILE_NAME = "known_hosts"
 private const val RECONNECT_INITIAL_DELAY_MS = 2_000L
 private const val RECONNECT_MAX_DELAY_MS = 30_000L
 
@@ -66,34 +65,10 @@ private const val RECONNECT_MAX_DELAY_MS = 30_000L
  */
 private const val FALLBACK_ACCENT_ARGB = 0xFF4D7C0F.toInt()
 
-/**
- * A forward bound to `0.0.0.0` is reachable from every device on the user's network, well beyond
- * this phone, so loopback-only is the default and a blank [PortForwardEntity.bindAddress] falls
- * back to it. Binding to all interfaces only ever happens when a user types `0.0.0.0` themselves in
- * TunnelsSection, which spells out the consequence next to the field.
- */
-internal const val LOOPBACK_ADDRESS = "127.0.0.1"
-
-/** `BindException` means "port already in use" - the common, expected failure. */
-private fun describeForwardFailure(e: Throwable): String =
-    if (e is java.net.BindException) "Port already in use" else e.message
-        ?: "Failed to start forward"
-
 internal const val AGENT_OFF_FOR_TAB =
     "Agent forwarding is off for this tab. Connect from the host list to forward again."
 
 enum class SessionStatus { CONNECTING, CONNECTED, RECONNECTING, DISCONNECTED, FAILED }
-
-/**
- * `RUNNING`/`FAILED` mirror [SshConnection.startLocalForward]/[SshConnection.startRemoteForward]'s
- * `Result`; `STOPPED` is either a deliberate SessionManager.stopForward or
- * [SshConnection.onForwardStopped] firing with no error. A forward with no entry in
- * [SessionSummary.tunnels] has never been started this session: neither stopped nor failed.
- */
-enum class TunnelState { RUNNING, FAILED, STOPPED }
-
-/** See `TunnelState`'s doc; [error] is non-null only for [TunnelState.FAILED]. */
-data class TunnelStatus(val forwardId: Long, val state: TunnelState, val error: String? = null)
 
 /** Single-shot cached turn digest shared between background notifications and the in-tab capsule. */
 data class CachedTurnDigest(
@@ -314,7 +289,34 @@ constructor(
         val pendingAutoDigest: AtomicBoolean = AtomicBoolean(false),
         @Volatile var cachedDigest: CachedTurnDigest? = null,
         @Volatile var digestJob: Job? = null,
-    )
+    ) {
+
+    /**
+     * Per-session forward state machine (T042): transport callbacks read [connection] at call
+     * time so a reconnect's fresh connection is used; [onUpdated] folds manager state back
+     * into this entry's published [tunnels] snapshot.
+     */
+    val forwardManager: PortForwardManager by lazy {
+        PortForwardManager(
+            startLocal = { id, bind, bindPort, host, targetPort ->
+                connection.startLocalForward(id, bind, bindPort, host, targetPort)
+            },
+            startRemote = { id, bind, bindPort, host, targetPort ->
+                connection.startRemoteForward(id, bind, bindPort, host, targetPort)
+            },
+            startDynamic = { id, bind, bindPort ->
+                connection.startDynamicForward(id, bind, bindPort)
+            },
+            stopForwardCallback = { id -> connection.stopForward(id) },
+            onUpdated = { tunnels = it },
+        )
+    }
+
+    fun clearTunnels() {
+        tunnels = emptyMap()
+        forwardManager.clear()
+    }
+    }
 
     /**
      * Connects immediately if any other session has already measured a terminal size.
@@ -758,8 +760,7 @@ constructor(
     /** SessionsScreen/TunnelsSection's per-forward "Stop" action. */
     suspend fun stopForward(sessionId: Long, forwardId: Long) {
         val entry = entries[sessionId] ?: return
-        entry.connection.stopForward(forwardId)
-        entry.tunnels = entry.tunnels + (forwardId to TunnelStatus(forwardId, TunnelState.STOPPED))
+        entry.forwardManager.stop(forwardId)
         publish()
     }
 
@@ -770,64 +771,12 @@ constructor(
      * an unrecognised `type` string. Both can only come from a stale or corrupt row.
      */
     private suspend fun startForwardInternal(entry: Entry, forward: PortForwardEntity) {
-        val bindAddress = forward.bindAddress?.takeIf { it.isNotBlank() } ?: LOOPBACK_ADDRESS
-        val targetHost = forward.targetHost
-        val targetPort = forward.targetPort
-        val result =
-            when (runCatching { PortForwardType.valueOf(forward.type) }.getOrNull()) {
-                PortForwardType.LOCAL ->
-                    if (targetHost == null || targetPort == null) {
-                        Result.failure(IllegalStateException("Local forward is missing a target host/port"))
-                    } else {
-                        entry.connection.startLocalForward(
-                            forward.id,
-                            bindAddress,
-                            forward.bindPort,
-                            targetHost,
-                            targetPort
-                        )
-                    }
-
-                PortForwardType.REMOTE ->
-                    if (targetHost == null || targetPort == null) {
-                        Result.failure(IllegalStateException("Remote forward is missing a target host/port"))
-                    } else {
-                        entry.connection.startRemoteForward(
-                            forward.id,
-                            bindAddress,
-                            forward.bindPort,
-                            targetHost,
-                            targetPort
-                        )
-                    }
-
-                PortForwardType.DYNAMIC -> entry.connection.startDynamicForward(
-                    forward.id,
-                    bindAddress,
-                    forward.bindPort
-                )
-
-                null -> Result.failure(IllegalStateException("Unrecognised forward type: ${forward.type}"))
-            }
-        entry.tunnels =
-            entry.tunnels +
-                    (forward.id to
-                            result.fold(
-                                onSuccess = { TunnelStatus(forward.id, TunnelState.RUNNING) },
-                                onFailure = {
-                                    TunnelStatus(
-                                        forward.id,
-                                        TunnelState.FAILED,
-                                        describeForwardFailure(it)
-                                    )
-                                },
-                            ))
+        entry.forwardManager.start(forward)
     }
 
     private fun handleForwardStopped(id: Long, forwardId: Long, error: String?) {
         val entry = entries[id] ?: return
-        val state = if (error != null) TunnelState.FAILED else TunnelState.STOPPED
-        entry.tunnels = entry.tunnels + (forwardId to TunnelStatus(forwardId, state, error))
+        entry.forwardManager.handleStopped(forwardId, error)
         publish()
     }
 
@@ -853,7 +802,7 @@ constructor(
         // FAILED from a previous attempt would otherwise look live across a reconnect that hasn't
         // auto-started anything yet. handleDisconnected() also clears this (see its own doc) for
         // the gap between a drop and the next attemptConnect().
-        entry.tunnels = emptyMap()
+        entry.clearTunnels()
         publish()
         val knownHosts = TofuKnownHostsVerifier(
             File(context.filesDir, KNOWN_HOSTS_FILE_NAME),
@@ -1001,7 +950,7 @@ constructor(
         // stays occupied and the next start fails. A local forward's ServerSocket is independent of
         // the now-dead ssh transport, so nothing else would close it in the meantime.
         entry.connection.stopAllForwards()
-        entry.tunnels = emptyMap()
+        entry.clearTunnels()
         // Not connected any more, so there is no uptime to show: see SessionSummary
         // .connectedAtElapsedRealtime. attemptConnect() clears this too, but a drop that never gets
         // as far as a retry (a clean exit) has no attemptConnect() coming.
@@ -1043,7 +992,7 @@ constructor(
                         entry.outputWatcher?.cancel()
                         entry.generation.incrementAndGet()
                         entry.connection.stopAllForwards()
-                        entry.tunnels = emptyMap()
+                        entry.clearTunnels()
                         entry.connectedAtElapsedRealtime = null
                         entry.status = SessionStatus.RECONNECTING
                         entry.error = "Network changed - reconnecting"

@@ -224,8 +224,8 @@ class ScriptTriggerService : Service() {
         )
         val finishedAt = System.currentTimeMillis()
 
-        if (result.error != null) {
-            notifyOutcome(script.name, result.error)
+        result.error?.let { errorText ->
+            notifyOutcome(script.name, errorText)
             return
         }
 

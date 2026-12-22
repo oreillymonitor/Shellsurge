@@ -94,8 +94,9 @@ internal fun TmuxSheet(
         val result = runCatching { connection.execCapture(TMUX_INSPECT_COMMAND) }
         inspectState = result.fold(
             onSuccess = { cap ->
-                if (cap.error != null) {
-                    TmuxInspectResult.Error(cap.error)
+                val capError = cap.error
+                if (capError != null) {
+                    TmuxInspectResult.Error(capError)
                 } else {
                     parseTmuxInspectOutput(
                         stdout = cap.stdout,

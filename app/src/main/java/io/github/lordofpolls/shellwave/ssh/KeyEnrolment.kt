@@ -47,7 +47,7 @@ constructor(private val scriptRunner: ScriptRunner) {
         val result =
             scriptRunner.runCapture(runLabel, hostname, port, username, authMethod, command, hops)
         return when {
-            result.error != null -> KeyEnrolmentResult(false, result.error)
+            result.error != null -> KeyEnrolmentResult(false, result.error!!)
             ENROLMENT_OK_MARKER in result.stdout && ENROLMENT_FAIL_MARKER !in result.stdout ->
                 KeyEnrolmentResult(true, "Key installed on $username@$hostname.")
 

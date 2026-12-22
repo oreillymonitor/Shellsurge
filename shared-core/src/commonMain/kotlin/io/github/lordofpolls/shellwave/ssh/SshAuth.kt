@@ -17,7 +17,7 @@ import javax.net.SocketFactory
  * shell. A headless [ScriptRunner] capture run is short-lived enough that this mostly never fires,
  * but it costs nothing to set the same way.
  */
-internal const val KEEPALIVE_INTERVAL_SECONDS = 15
+const val KEEPALIVE_INTERVAL_SECONDS = 15
 
 // sshj's 30s default bounds the KEX wait the host key dialog blocks inside. Comparing a
 // fingerprint against the server and typing OVERRIDE on a phone keyboard takes longer than that.
@@ -36,7 +36,7 @@ private const val KEX_TIMEOUT_MS = 180_000
  * [hostKeyVerifier] is mandatory, same as `SshConnection.connect`: there is no accept-all fallback
  * anywhere in this codebase.
  */
-internal fun connectAndAuthenticate(
+fun connectAndAuthenticate(
     ssh: SSHClient,
     host: String,
     port: Int,
@@ -63,7 +63,7 @@ internal fun connectAndAuthenticate(
  * [hostKeyVerifier] applies the same policy as a direct connection, never relaxed for a hop, and
  * the [AuthMethod] branches are shared via [authenticate] so the two paths cannot drift.
  */
-internal fun connectViaAndAuthenticate(
+fun connectViaAndAuthenticate(
     ssh: SSHClient,
     directConnection: DirectConnection,
     username: String,
@@ -86,7 +86,7 @@ private fun authenticate(ssh: SSHClient, username: String, authMethod: AuthMetho
         is AuthMethod.PrivateKey ->
             ssh.authPublickey(username, keyProviderFor(authMethod).gatedBy(authMethod.signApproval, signTarget))
         is AuthMethod.HardwareKey ->
-            ssh.authPublickey(username, keyProviderFor(authMethod).gatedBy(authMethod.signApproval, signTarget))
+            ssh.authPublickey(username, hardwareKeyProviderFor(authMethod).gatedBy(authMethod.signApproval, signTarget))
         // TODO: this path is broken. sshj throws NullPointerException inside `UserAuthImpl.handle`
         // and reports it as "Exhausted available authentication methods". Reproduces identically on
         // an unoptimized debug build, so it is not R8. Not yet root-caused past that.
@@ -98,8 +98,15 @@ private fun authenticate(ssh: SSHClient, username: String, authMethod: AuthMetho
     }
 }
 
+/**
+ * Platform hook for [AuthMethod.HardwareKey] credentials: Android resolves the
+ * Keystore-backed key (`HardwareKey.kt`); desktop has no Keystore keys and must go
+ * through the host agent (T033) instead — its actual throws until that wiring lands.
+ */
+expect fun hardwareKeyProviderFor(authMethod: AuthMethod.HardwareKey): KeyProvider
+
 /** The seam [authenticate]'s `PrivateKey` branch uses - a certificate goes through [loadKeysWithCertificate], otherwise the bare key. */
-internal fun keyProviderFor(authMethod: AuthMethod.PrivateKey): KeyProvider {
+fun keyProviderFor(authMethod: AuthMethod.PrivateKey): KeyProvider {
     val certificate = authMethod.certificate
     if (certificate != null) {
         return loadKeysWithCertificate(authMethod.privateKeyPem, certificate, authMethod.passphrase)

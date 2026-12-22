@@ -16,6 +16,9 @@ import java.security.PublicKey
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 
+/** OpenSSH known_hosts file name inside the platform data/files dir (T042). */
+const val KNOWN_HOSTS_FILE_NAME = "known_hosts"
+
 /** OpenSSH's shape. [net.schmizz.sshj.common.SecurityUtils.getFingerprint] is MD5. */
 fun sha256Fingerprint(key: PublicKey): String {
     val blob = Buffer.PlainBuffer().putPublicKey(key).compactData

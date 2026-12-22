@@ -108,3 +108,6 @@ fun keyProviderFor(authMethod: AuthMethod.HardwareKey): KeyProvider {
         override fun getType(): KeyType = KeyType.ECDSA256
     }
 }
+
+actual fun hardwareKeyProviderFor(authMethod: AuthMethod.HardwareKey): KeyProvider =
+    keyProviderFor(authMethod)

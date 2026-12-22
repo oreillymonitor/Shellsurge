@@ -21,6 +21,7 @@ import io.github.lordofpolls.shellwave.service.SessionAlerts
 import io.github.lordofpolls.shellwave.ssh.HostVerificationGate
 import io.github.lordofpolls.shellwave.ssh.KeyEnrolment
 import io.github.lordofpolls.shellwave.ssh.KeyboardInteractiveGate
+import io.github.lordofpolls.shellwave.ssh.KNOWN_HOSTS_FILE_NAME
 import io.github.lordofpolls.shellwave.ssh.ScriptRunner
 import io.github.lordofpolls.shellwave.ssh.SessionManager
 import io.github.lordofpolls.shellwave.ssh.SignatureGate
@@ -91,7 +92,8 @@ class AndroidAppContainer(
 
     val scriptRunner: ScriptRunner by lazy {
         ScriptRunner(
-            context = appContext,
+            knownHostsFile = java.io.File(appContext.filesDir, KNOWN_HOSTS_FILE_NAME),
+            keyValueStore = appContext.keyValueStore(),
             hostVerificationGate = hostVerificationGate,
             keyboardInteractiveGate = keyboardInteractiveGate,
         )

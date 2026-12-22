@@ -56,6 +56,16 @@ class DesktopSshSession(
     private val _frame = MutableStateFlow(0)
     val frame: StateFlow<Int> = _frame.asStateFlow()
 
+    /** OSC 8 hyperlinks seen on the wire (T023 link opening); scanned in the pump loop. */
+    private val osc8Tracker = io.github.lordofpolls.shellwave.terminal.Osc8LinkTracker()
+    private val _osc8Links = MutableStateFlow<List<io.github.lordofpolls.shellwave.terminal.Osc8Hyperlink>>(emptyList())
+    val osc8Links: StateFlow<List<io.github.lordofpolls.shellwave.terminal.Osc8Hyperlink>> = _osc8Links.asStateFlow()
+
+    /** DEC mouse-tracking mode (T023 scroll routing); scanned in the pump loop. */
+    private val mouseModeTracker = io.github.lordofpolls.shellwave.terminal.TerminalMouseModeTracker()
+    private val _mouseMode = MutableStateFlow(io.github.lordofpolls.shellwave.terminal.TerminalMouseModeState())
+    val mouseMode: StateFlow<io.github.lordofpolls.shellwave.terminal.TerminalMouseModeState> = _mouseMode.asStateFlow()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var connJob: Job? = null
 
@@ -128,6 +138,10 @@ class DesktopSshSession(
                 val newShell = withContext(Dispatchers.IO) { ssh.startSession().apply { allocateDefaultPTY() }.startShell() }
                 shell = newShell
                 stdin = newShell.outputStream
+                osc8Tracker.clear()
+                _osc8Links.value = emptyList()
+                mouseModeTracker.clear()
+                _mouseMode.value = io.github.lordofpolls.shellwave.terminal.TerminalMouseModeState()
                 val emu = withContext(Dispatchers.Main) {
                     TerminalEmulator(this@DesktopSshSession, cols, rows, 0, 0, 4096, sessionClient).also {
                         emulator = it
@@ -143,6 +157,10 @@ class DesktopSshSession(
                         val n = input.read(buf)
                         if (n < 0) break
                         val copy = buf.copyOf(n)
+                        osc8Tracker.scan(copy)
+                        _osc8Links.value = osc8Tracker.snapshot()
+                        mouseModeTracker.scan(copy)
+                        _mouseMode.value = mouseModeTracker.snapshot()
                         withContext(Dispatchers.Main) {
                             emu.append(copy, copy.size)
                             bumpFrame()

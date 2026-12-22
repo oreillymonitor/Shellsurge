@@ -8,9 +8,9 @@ import java.awt.datatransfer.StringSelection
 import java.util.concurrent.TimeUnit
 
 /**
- * Desktop clipboard via the AWT system clipboard. PRIMARY-selection reads are not
- * exposed by AWT; middle-click paste lands with the desktop pointer overlay (T023)
- * using a native selection source.
+ * Desktop clipboard via the AWT system clipboard. PRIMARY selection is not exposed by
+ * AWT, so it goes through `xsel`/`xclip` subprocesses when present (X11; on Wayland
+ * there is no cross-client PRIMARY, helpers are absent and calls degrade to null/no-op).
  */
 class DesktopPlatformClipboard : PlatformClipboard {
     override fun copyText(label: String, text: String) {
@@ -23,7 +23,42 @@ class DesktopPlatformClipboard : PlatformClipboard {
         else clipboard.getData(DataFlavor.stringFlavor) as? String
     }.getOrNull()
 
-    override fun pastePrimarySelection(): String? = null
+    override fun pastePrimarySelection(): String? {
+        for (cmd in primaryReadCommands) {
+            runCommandWithTimeout(*cmd, timeoutMs = 600L)?.let { out ->
+                return out.takeIf { it.isNotEmpty() }
+            }
+        }
+        return null
+    }
+
+    override fun copyPrimarySelection(text: String) {
+        if (text.isEmpty()) return
+        for (cmd in primaryWriteCommands) {
+            val written = runCatching {
+                val process = ProcessBuilder(*cmd).start()
+                process.outputStream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                if (process.waitFor(600, TimeUnit.MILLISECONDS)) {
+                    process.exitValue() == 0
+                } else {
+                    process.destroyForcibly()
+                    false
+                }
+            }.getOrDefault(false)
+            if (written) return
+        }
+    }
+
+    private companion object {
+        val primaryReadCommands: List<Array<String>> = listOf(
+            arrayOf("xsel", "--primary", "--output"),
+            arrayOf("xclip", "-selection", "primary", "-o"),
+        )
+        val primaryWriteCommands: List<Array<String>> = listOf(
+            arrayOf("xsel", "--primary", "--input"),
+            arrayOf("xclip", "-selection", "primary", "-i"),
+        )
+    }
 }
 
 /** Desktop link opening via `xdg-open` (inside Flatpak this routes through the OpenURI portal). */

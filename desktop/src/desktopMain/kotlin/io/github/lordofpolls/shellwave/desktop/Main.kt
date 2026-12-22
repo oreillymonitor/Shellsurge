@@ -273,6 +273,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                             session = selected.session,
                             fontSizeSp = fontSizeSp,
                             clipboard = container.platformClipboard,
+                            linkOpener = container.platformLinkOpener,
                             onFontZoom = { delta -> fontSizeSp = (fontSizeSp + delta).coerceIn(8f, 32f) },
                             onNewTab = { showAddHost = true },
                             onCloseTab = { closeTab(selected.id) },
@@ -499,6 +500,7 @@ private fun DesktopTerminalView(
     session: DesktopSshSession,
     fontSizeSp: Float,
     clipboard: PlatformClipboard,
+    linkOpener: io.github.lordofpolls.shellwave.platform.PlatformLinkOpener,
     onFontZoom: (Float) -> Unit,
     onNewTab: () -> Unit,
     onCloseTab: () -> Unit,
@@ -514,6 +516,7 @@ private fun DesktopTerminalView(
         SkiaTerminalRenderer(with(density) { fontSizeSp.sp.toPx() })
     }
     val focusRequester = remember(session) { FocusRequester() }
+    var topRow by remember(session) { mutableStateOf(0) }
     var lastGrid by remember(session) { mutableStateOf(80 to 24) }
     val scope = rememberCoroutineScope()
 
@@ -575,6 +578,7 @@ private fun DesktopTerminalView(
                         cursorApp = emu.isCursorKeysApplicationMode,
                         keypadApp = emu.isKeypadApplicationMode,
                     ) ?: return@onPreviewKeyEvent false
+                    topRow = 0 // typing always returns to the live bottom, like every terminal
                     session.writeInput(bytes)
                     true
                 }
@@ -591,8 +595,29 @@ private fun DesktopTerminalView(
                 @Suppress("UNUSED_EXPRESSION")
                 frame // read in draw phase: redraws without recomposing on new output
                 val emu = session.emulator ?: return@Canvas
-                with(renderer) { render(emu) }
+                with(renderer) { render(emu, topRow = topRow) }
             }
+            io.github.lordofpolls.shellwave.terminal.DesktopTerminalPointerOverlay(
+                emulatorProvider = { session.emulator },
+                fontWidthPx = renderer.metrics.fontWidth,
+                lineHeightPx = renderer.metrics.lineHeight,
+                clipboard = clipboard,
+                linkOpener = linkOpener,
+                osc8Links = { session.osc8Links.value },
+                mouseMode = { session.mouseMode.value },
+                onPasteText = { text ->
+                    topRow = 0
+                    session.writeInput(text.toByteArray(Charsets.UTF_8))
+                },
+                onMouseBytes = { session.writeInput(it) },
+                onScrollRows = { delta ->
+                    val emu = session.emulator
+                    val minTop = -(emu?.screen?.activeTranscriptRows ?: 0)
+                    topRow = (topRow + delta).coerceIn(minTop, 0)
+                },
+                onActivate = { runCatching { focusRequester.requestFocus() } },
+                topRowProvider = { topRow },
+            )
         }
     }
 }

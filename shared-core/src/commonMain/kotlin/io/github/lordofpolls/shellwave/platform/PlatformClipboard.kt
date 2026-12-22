@@ -13,4 +13,11 @@ interface PlatformClipboard {
      * Null on Android and where the platform cannot provide it.
      */
     fun pastePrimarySelection(): String?
+
+    /**
+     * Publishes [text] as the PRIMARY selection (X11 selection-on-copy convention the
+     * desktop pointer overlay uses on drag release). No-op by default (Android has no
+     * PRIMARY selection); desktop overrides best-effort via xsel/xclip.
+     */
+    fun copyPrimarySelection(text: String) = Unit
 }

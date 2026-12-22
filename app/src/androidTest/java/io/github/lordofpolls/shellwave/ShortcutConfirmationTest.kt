@@ -3,7 +3,7 @@ package io.github.lordofpolls.shellwave
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import io.github.lordofpolls.shellwave.core.db.DatabaseModule
+import io.github.lordofpolls.shellwave.core.db.createShellwaveDatabase
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity
@@ -43,7 +43,7 @@ class ShortcutConfirmationTest {
         button?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
     @Test fun externalShortcutRequiresConsentOnColdAndWarmLaunch() = runBlocking {
-        val db = DatabaseModule.provideDatabase(context)
+        val db = createShellwaveDatabase(context)
         val credential = CredentialEntity(type = "PASSWORD", label = null, keystoreAlias = null,
             secretIv = null, secretCiphertext = null, passphraseIv = null, passphraseCiphertext = null,
             publicKeyText = null, createdAt = 0)

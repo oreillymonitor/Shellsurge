@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.glance
 
+import io.github.lordofpolls.shellwave.di.appContainer
+
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.runtime.collectAsState
@@ -28,7 +30,6 @@ import androidx.glance.layout.padding
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import dagger.hilt.android.EntryPointAccessors
 import io.github.lordofpolls.shellwave.MainActivity
 import io.github.lordofpolls.shellwave.core.net.sendMagicPacket
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +46,7 @@ import kotlinx.coroutines.withContext
  */
 internal suspend fun wakeHostWithToast(context: Context, hostId: Long) {
     val hostDao =
-        EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java).hostDao()
+        context.appContainer().hostDao
     val host = hostDao.getById(hostId)
     val mac = host?.macAddress
     val message = when {
@@ -77,7 +78,7 @@ class WakeHostAction : ActionCallback {
 class WolWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val hostDao =
-            EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java).hostDao()
+            context.appContainer().hostDao
         val wolHosts = hostDao.observeAll().map { hosts -> hosts.filter { it.macAddress != null } }
         val initialHosts = wolHosts.first()
 

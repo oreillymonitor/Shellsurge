@@ -5,7 +5,6 @@ import io.github.lordofpolls.shellwave.platform.keyValueStore
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.prefs.ReachabilityPreferences
@@ -26,8 +25,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.InetSocketAddress
 import java.net.Socket
-import javax.inject.Inject
-import javax.inject.Singleton
 
 enum class Reachability { UP, DOWN, UNKNOWN }
 
@@ -55,11 +52,9 @@ private const val PROBE_TIMEOUT_MS = 3_000
  *
  * Proxied hosts are not probed; see [hostsToProbe].
  */
-@Singleton
 class HostReachabilityProbe
-@Inject
 constructor(
-    @ApplicationContext private val context: Context,
+    private val context: Context,
     private val hostDao: HostDao,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

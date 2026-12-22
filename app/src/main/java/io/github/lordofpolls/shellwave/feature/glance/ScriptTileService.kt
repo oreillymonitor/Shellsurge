@@ -1,10 +1,13 @@
 package io.github.lordofpolls.shellwave.feature.glance
 
+import io.github.lordofpolls.shellwave.di.appContainer
+
+import io.github.lordofpolls.shellwave.di.AndroidAppContainer
+
 import io.github.lordofpolls.shellwave.platform.keyValueStore
 
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import dagger.hilt.android.AndroidEntryPoint
 import io.github.lordofpolls.shellwave.core.db.dao.ScriptDao
 import io.github.lordofpolls.shellwave.core.prefs.WidgetPreferences
 import io.github.lordofpolls.shellwave.service.ScriptTriggerService
@@ -13,14 +16,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 // A QS tile can be tapped from the lock screen panel, hence unlockAndRun around the trigger.
-@AndroidEntryPoint
 class ScriptTileService : TileService() {
 
-    @Inject
-    lateinit var scriptDao: ScriptDao
+    private val container: AndroidAppContainer by lazy { appContainer() }
+
+    private val scriptDao: ScriptDao by lazy { container.scriptDao }
 
     private val scope = CoroutineScope(Dispatchers.Main.immediate + Job())
 

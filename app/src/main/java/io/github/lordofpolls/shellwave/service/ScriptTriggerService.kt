@@ -1,5 +1,9 @@
 package io.github.lordofpolls.shellwave.service
 
+import io.github.lordofpolls.shellwave.di.appContainer
+
+import io.github.lordofpolls.shellwave.di.AndroidAppContainer
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,7 +18,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import dagger.hilt.android.AndroidEntryPoint
 import io.github.lordofpolls.shellwave.MainActivity
 import io.github.lordofpolls.shellwave.R
 import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
@@ -34,7 +37,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
-import javax.inject.Inject
 
 private const val CHANNEL_ID = "background_script_runs"
 private const val RUNNING_NOTIFICATION_ID = 100
@@ -99,23 +101,19 @@ class InFlightRunCounter {
  * This service still never prompts and never holds an activity; it only forwards that token. See
  * `TriggerAuthStash`'s class doc for the contract that back door keeps.
  */
-@AndroidEntryPoint
 class ScriptTriggerService : Service() {
 
-    @Inject
-    lateinit var scriptDao: ScriptDao
+    private val container: AndroidAppContainer by lazy { appContainer() }
 
-    @Inject
-    lateinit var hostDao: HostDao
+    private val scriptDao: ScriptDao by lazy { container.scriptDao }
 
-    @Inject
-    lateinit var credentialVault: CredentialVault
+    private val hostDao: HostDao by lazy { container.hostDao }
 
-    @Inject
-    lateinit var scriptRunner: ScriptRunner
+    private val credentialVault: CredentialVault by lazy { container.credentialVault }
 
-    @Inject
-    lateinit var scriptRunDao: ScriptRunDao
+    private val scriptRunner: ScriptRunner by lazy { container.scriptRunner }
+
+    private val scriptRunDao: ScriptRunDao by lazy { container.scriptRunDao }
 
     private val scope = CoroutineScope(Dispatchers.Main.immediate + Job())
     private val inFlightRuns = InFlightRunCounter()

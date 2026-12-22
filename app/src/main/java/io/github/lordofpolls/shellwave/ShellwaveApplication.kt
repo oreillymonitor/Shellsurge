@@ -5,7 +5,8 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
-import dagger.hilt.android.HiltAndroidApp
+import io.github.lordofpolls.shellwave.di.AndroidAppContainer
+import io.github.lordofpolls.shellwave.di.createAndroidAppContainer
 import io.github.lordofpolls.shellwave.core.db.dao.CredentialDao
 import io.github.lordofpolls.shellwave.core.net.HostReachabilityProbe
 import io.github.lordofpolls.shellwave.core.net.TailscaleCrashDiagnostics
@@ -16,7 +17,6 @@ import kotlinx.coroutines.launch
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.io.File
 import java.security.Security
-import javax.inject.Inject
 
 /**
  * Android ships a stripped-down "BC" security provider. sshj needs the full BouncyCastle
@@ -28,14 +28,13 @@ import javax.inject.Inject
  * "the user left the app" from "the screen rotated", and probing must stop for the first and
  * survive the second.
  */
-@HiltAndroidApp
 class ShellwaveApplication : Application() {
 
-    @Inject
-    lateinit var reachabilityProbe: HostReachabilityProbe
+    /** The process-wide manual DI graph (T012, replaces Hilt). */
+    val container: AndroidAppContainer by lazy { createAndroidAppContainer(applicationContext) }
 
-    @Inject
-    lateinit var credentialDao: CredentialDao
+    private val reachabilityProbe: HostReachabilityProbe by lazy { container.hostReachabilityProbe }
+    private val credentialDao: CredentialDao by lazy { container.credentialDao }
 
     override fun onCreate() {
         val startedAt = System.currentTimeMillis()

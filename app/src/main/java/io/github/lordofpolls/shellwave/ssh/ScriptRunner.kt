@@ -3,7 +3,6 @@ package io.github.lordofpolls.shellwave.ssh
 import io.github.lordofpolls.shellwave.platform.keyValueStore
 
 import android.content.Context
-import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.lordofpolls.shellwave.core.prefs.SupportPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -19,8 +18,6 @@ import java.io.File
 import java.io.InputStream
 import java.security.PublicKey
 import java.util.concurrent.TimeUnit
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /** A script emitting 100 MB must not put 100 MB into SQLite. */
 internal const val CAPTURE_STREAM_CAP_BYTES = 256 * 1024
@@ -61,11 +58,9 @@ data class CaptureResult(
  * [CaptureResult.error] carries a message `ScriptTriggerService` can show, distinguishing an
  * unknown host from a changed key.
  */
-@Singleton
 class ScriptRunner
-@Inject
 constructor(
-    @ApplicationContext private val context: Context,
+    private val context: Context,
     private val hostVerificationGate: HostVerificationGate,
     private val keyboardInteractiveGate: KeyboardInteractiveGate,
 ) {

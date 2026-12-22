@@ -4,22 +4,23 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.RemoteInput
-import dagger.hilt.android.AndroidEntryPoint
+import io.github.lordofpolls.shellwave.di.AndroidAppContainer
+import io.github.lordofpolls.shellwave.di.appContainer
 import io.github.lordofpolls.shellwave.ssh.SessionManager
-import javax.inject.Inject
 
 /**
  * Handles inline quick actions (`Yes` / `No`) and Direct Reply (`RemoteInput`) from command
  * output notifications, routing replies back to the originating live SSH session without opening
  * the app.
  */
-@AndroidEntryPoint
 class SessionReplyReceiver : BroadcastReceiver() {
 
-    @Inject
-    lateinit var sessionManager: SessionManager
+    private var container: AndroidAppContainer? = null
+
+    private val sessionManager: SessionManager get() = container!!.sessionManager
 
     override fun onReceive(context: Context, intent: Intent) {
+        container = context.appContainer()
         val sessionId = intent.getLongExtra(EXTRA_SESSION_ID, -1L)
         if (sessionId < 0L) return
 

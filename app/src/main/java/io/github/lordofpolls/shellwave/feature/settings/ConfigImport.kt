@@ -6,7 +6,6 @@ import android.content.Context
 import android.net.Uri
 import androidx.glance.appwidget.updateAll
 import androidx.room.withTransaction
-import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.lordofpolls.shellwave.core.crypto.CredentialType
 import io.github.lordofpolls.shellwave.core.db.ShellwaveDatabase
 import io.github.lordofpolls.shellwave.core.db.dao.ColorSchemeDao
@@ -33,8 +32,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * Everything [buildConfigExport] wrote, with the exporting device's ids still on it. Nothing reuses
@@ -273,11 +270,9 @@ private data class InsertedRows(
     val scriptIds: Map<Long, Long>,
 )
 
-@Singleton
 class ConfigImporter
-@Inject
 constructor(
-    @ApplicationContext private val context: Context,
+    private val context: Context,
     private val db: ShellwaveDatabase,
 ) {
     suspend fun readFrom(uri: Uri): ConfigImportSummary =

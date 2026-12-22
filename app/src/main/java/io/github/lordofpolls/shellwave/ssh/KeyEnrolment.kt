@@ -1,8 +1,6 @@
 package io.github.lordofpolls.shellwave.ssh
 
 import io.github.lordofpolls.shellwave.core.util.posixQuote
-import javax.inject.Inject
-import javax.inject.Singleton
 
 internal const val ENROLMENT_OK_MARKER = "SHELLWAVE_ENROLL_OK"
 internal const val ENROLMENT_FAIL_MARKER = "SHELLWAVE_ENROLL_FAIL"
@@ -22,9 +20,7 @@ data class KeyEnrolmentResult(val success: Boolean, val message: String)
  * whether the read-back found the key or not. A failed `mkdir`/`chmod`/`touch` never reaches either `echo`,
  * leaving stdout with neither marker, which also counts as failure.
  */
-@Singleton
 class KeyEnrolment
-@Inject
 constructor(private val scriptRunner: ScriptRunner) {
     /**
      * Enrolment rides on [authMethod], the host's existing authentication, instead of establishing new

@@ -11,8 +11,6 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /** Ciphertext plus the GCM IV it was sealed with. Never reuse an IV - see `VaultCrypto.seal`. */
 data class SealedBox(val iv: ByteArray, val ciphertext: ByteArray)
@@ -69,8 +67,7 @@ private const val GCM_TAG_BITS = 128
  * This class holds and uses keys; when biometric confirmation is required is decided by whoever
  * calls [newEncryptCipher]/[newDecryptCipher] with a biometric alias.
  */
-@Singleton
-class VaultCrypto @Inject constructor() {
+class VaultCrypto constructor() {
 
     // Lazy so JVM tests can construct this without an AndroidKeyStore; only loading a key needs one.
     private val keyStore: KeyStore by lazy { KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) } }

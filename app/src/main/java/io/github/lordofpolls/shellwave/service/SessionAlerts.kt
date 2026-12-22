@@ -10,7 +10,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
-import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.lordofpolls.shellwave.MainActivity
 import io.github.lordofpolls.shellwave.R
 import io.github.lordofpolls.shellwave.ssh.NotificationQuickAction
@@ -19,8 +18,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
-import javax.inject.Inject
-import javax.inject.Singleton
 
 private const val CHANNEL_ID = "session_alerts"
 private const val COMMAND_OUTPUT_CHANNEL_ID = "command_output"
@@ -43,8 +40,7 @@ private const val PEER_ONLINE_ID_BASE = 4_000_000
  * 12+ toast from a background app is dropped silently - and a toast when it isn't, where a banner
  * over the user's own terminal would be noise.
  */
-@Singleton
-open class SessionAlerts @Inject constructor(@ApplicationContext private val context: Context) {
+open class SessionAlerts constructor(private val context: Context) {
 
     // Toast and ProcessLifecycleOwner are both main-thread-only; callers are on whatever thread
     // noticed the drop.

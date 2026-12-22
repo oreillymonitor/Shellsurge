@@ -13,8 +13,6 @@ import io.github.lordofpolls.shellwave.ssh.deleteHardwareKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * `ConfigImporter` creates rows with the sealed columns empty, because the export deliberately
@@ -34,9 +32,7 @@ private fun CredentialEntity.hasSealedSecret(): Boolean =
  * used directly everywhere else; this exists because sealing/unsealing is one job split across
  * [VaultCrypto], [BiometricGate] and [KeyboardInteractiveGate].
  */
-@Singleton
 open class CredentialVault
-@Inject
 constructor(
     private val vaultCrypto: VaultCrypto,
     private val credentialDao: CredentialDao,

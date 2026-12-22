@@ -6,7 +6,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.util.Log
 import androidx.annotation.VisibleForTesting
-import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.lordofpolls.shellwave.core.prefs.TailscalePreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,8 +30,6 @@ import java.lang.reflect.InvocationTargetException
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.Locale
-import javax.inject.Inject
-import javax.inject.Singleton
 import javax.net.SocketFactory
 
 private const val TAG = "TailscaleManager"
@@ -335,11 +332,9 @@ internal fun parseTailscalePeersJson(raw: String): List<TailscalePeer> {
  * Manages the embedded userspace Tailscale (`tsnet`) lifecycle, interactive OAuth/AuthKey state,
  * MagicDNS loopback [SocketFactory], and live Tailnet peer directory without Android `VpnService`.
  */
-@Singleton
 open class TailscaleManager
-@Inject
 constructor(
-    @ApplicationContext private val context: Context,
+    private val context: Context,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()

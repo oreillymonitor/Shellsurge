@@ -1,11 +1,14 @@
 package io.github.lordofpolls.shellwave.service
 
+import io.github.lordofpolls.shellwave.di.appContainer
+
+import io.github.lordofpolls.shellwave.di.AndroidAppContainer
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
-import dagger.hilt.android.AndroidEntryPoint
 import io.github.lordofpolls.shellwave.core.crypto.CredentialVault
 import io.github.lordofpolls.shellwave.core.crypto.isBiometricCancellation
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
@@ -14,19 +17,16 @@ import io.github.lordofpolls.shellwave.ssh.resolveProxyChain
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.UUID
-import javax.inject.Inject
 
-@AndroidEntryPoint
 class WidgetTrampolineActivity : FragmentActivity() {
 
-    @Inject
-    lateinit var scriptDao: ScriptDao
+    private val container: AndroidAppContainer by lazy { appContainer() }
 
-    @Inject
-    lateinit var hostDao: HostDao
+    private val scriptDao: ScriptDao by lazy { container.scriptDao }
 
-    @Inject
-    lateinit var credentialVault: CredentialVault
+    private val hostDao: HostDao by lazy { container.hostDao }
+
+    private val credentialVault: CredentialVault by lazy { container.credentialVault }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

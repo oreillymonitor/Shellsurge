@@ -1,5 +1,9 @@
 package io.github.lordofpolls.shellwave.service
 
+import io.github.lordofpolls.shellwave.di.appContainer
+
+import io.github.lordofpolls.shellwave.di.AndroidAppContainer
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,7 +14,6 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import dagger.hilt.android.AndroidEntryPoint
 import io.github.lordofpolls.shellwave.MainActivity
 import io.github.lordofpolls.shellwave.R
 import io.github.lordofpolls.shellwave.ssh.SessionManager
@@ -23,7 +26,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 private const val CHANNEL_ID = "sessions"
 private const val NOTIFICATION_ID = 1
@@ -49,11 +51,11 @@ private const val ACTION_DISCONNECT_ALL = "io.github.lordofpolls.shellwave.actio
  * require `POST_NOTIFICATIONS`; only [android.app.NotificationManager.notify] does, and this class
  * never calls it.
  */
-@AndroidEntryPoint
 class SessionService : Service() {
 
-    @Inject
-    lateinit var sessionManager: SessionManager
+    private val container: AndroidAppContainer by lazy { appContainer() }
+
+    private val sessionManager: SessionManager by lazy { container.sessionManager }
 
     private val scope = CoroutineScope(Dispatchers.Main.immediate + Job())
 

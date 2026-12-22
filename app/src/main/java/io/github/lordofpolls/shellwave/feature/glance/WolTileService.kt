@@ -1,10 +1,13 @@
 package io.github.lordofpolls.shellwave.feature.glance
 
+import io.github.lordofpolls.shellwave.di.appContainer
+
+import io.github.lordofpolls.shellwave.di.AndroidAppContainer
+
 import io.github.lordofpolls.shellwave.platform.keyValueStore
 
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import dagger.hilt.android.AndroidEntryPoint
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.prefs.WidgetPreferences
 import kotlinx.coroutines.CoroutineScope
@@ -12,14 +15,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 // A wake takes no credential, so onClick sends the packet directly - no unlockAndRun needed.
-@AndroidEntryPoint
 class WolTileService : TileService() {
 
-    @Inject
-    lateinit var hostDao: HostDao
+    private val container: AndroidAppContainer by lazy { appContainer() }
+
+    private val hostDao: HostDao by lazy { container.hostDao }
 
     private val scope = CoroutineScope(Dispatchers.Main.immediate + Job())
 

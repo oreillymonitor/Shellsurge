@@ -1,5 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.glance
 
+import io.github.lordofpolls.shellwave.di.appContainer
+
 import io.github.lordofpolls.shellwave.core.prefs.pinnedScriptIdsFlow
 
 import io.github.lordofpolls.shellwave.platform.keyValueStore
@@ -28,7 +30,6 @@ import androidx.glance.layout.padding
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import dagger.hilt.android.EntryPointAccessors
 import io.github.lordofpolls.shellwave.MainActivity
 import io.github.lordofpolls.shellwave.core.prefs.WidgetPreferences
 import io.github.lordofpolls.shellwave.feature.scripts.ScriptMode
@@ -39,7 +40,7 @@ import kotlinx.coroutines.flow.first
 class ScriptWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val scriptDao =
-            EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java).scriptDao()
+            context.appContainer().scriptDao
         val pinnedScripts =
             scriptDao.observeAll().combine(pinnedScriptIdsFlow(context)) {
                     scripts,

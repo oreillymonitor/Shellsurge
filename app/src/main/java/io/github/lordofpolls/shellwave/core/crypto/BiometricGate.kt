@@ -10,8 +10,6 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.suspendCancellableCoroutine
 import javax.crypto.Cipher
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -48,8 +46,7 @@ private const val APP_LOCK_AUTHENTICATORS =
  *   `CryptoObject`. The caller prompts with this, then retries the whole Keystore operation from
  *   scratch inside the window the prompt opened.
  */
-@Singleton
-class BiometricGate @Inject constructor() {
+class BiometricGate constructor() {
 
     /** The `CryptoObject` form - [VaultCrypto.ALIAS_BIOMETRIC] only. */
     suspend fun authenticate(

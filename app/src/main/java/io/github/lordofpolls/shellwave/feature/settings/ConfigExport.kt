@@ -4,7 +4,6 @@ import io.github.lordofpolls.shellwave.platform.keyValueStore
 
 import android.content.Context
 import android.net.Uri
-import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.lordofpolls.shellwave.core.db.ShellwaveDatabase
 import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
@@ -26,8 +25,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.time.Instant
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /** The export format's own version, not the database's. */
 const val CONFIG_EXPORT_VERSION = 1
@@ -169,11 +166,9 @@ private fun jsonOf(vararg pairs: Pair<String, Any?>): JSONObject =
         }
     }
 
-@Singleton
 class ConfigExporter
-@Inject
 constructor(
-    @ApplicationContext private val context: Context,
+    private val context: Context,
     private val db: ShellwaveDatabase,
 ) {
     suspend fun writeTo(uri: Uri) {

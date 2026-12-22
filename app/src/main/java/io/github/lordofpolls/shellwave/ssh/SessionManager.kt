@@ -7,7 +7,6 @@ import android.content.Intent
 import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
-import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.lordofpolls.shellwave.core.db.dao.ColorSchemeDao
 import io.github.lordofpolls.shellwave.core.db.dao.HostDao
 import io.github.lordofpolls.shellwave.core.db.dao.PortForwardDao
@@ -51,8 +50,6 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-import javax.inject.Inject
-import javax.inject.Singleton
 import javax.net.SocketFactory
 
 /** Shared with `ScriptRunner`'s capture mode so a script run and an interactive session trust the same known_hosts file. */
@@ -171,11 +168,9 @@ data class SessionSummary(
  * and rows being needed to allocate the PTY. [openSession] registers it and returns an id;
  * [beginConnectIfNeeded] is called once a measurement exists, and is idempotent.
  */
-@Singleton
 class SessionManager
-@Inject
 constructor(
-    @ApplicationContext private val context: Context,
+    private val context: Context,
     private val hostDao: HostDao,
     private val terminalProfileDao: TerminalProfileDao,
     private val colorSchemeDao: ColorSchemeDao,

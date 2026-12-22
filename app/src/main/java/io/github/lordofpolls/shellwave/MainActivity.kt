@@ -1,5 +1,9 @@
 package io.github.lordofpolls.shellwave
 
+import io.github.lordofpolls.shellwave.di.appContainer
+
+import io.github.lordofpolls.shellwave.di.AndroidAppContainer
+
 import io.github.lordofpolls.shellwave.platform.keyValueStore
 
 import androidx.compose.material3.AlertDialog
@@ -72,7 +76,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import dagger.hilt.android.AndroidEntryPoint
 import io.github.lordofpolls.shellwave.core.billing.SupporterBilling
 import io.github.lordofpolls.shellwave.core.billing.SupporterState
 import io.github.lordofpolls.shellwave.core.crypto.BiometricGate
@@ -178,7 +181,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import javax.inject.Inject
 
 /**
  * Screens pushed on top of whichever [AppDestination] tab is selected, except
@@ -268,8 +270,9 @@ private data class PendingCredentialSave(
     val password: String,
 )
 
-@AndroidEntryPoint
 class MainActivity : FragmentActivity() {
+
+    private val container: AndroidAppContainer by lazy { appContainer() }
 
     companion object {
         /** Set on the notification's PendingIntent by buildNotification - see [handleIntent]. */
@@ -285,70 +288,51 @@ class MainActivity : FragmentActivity() {
         const val EXTRA_OPEN_HOST_ID = "io.github.lordofpolls.shellwave.extra.OPEN_HOST_ID"
     }
 
-    @Inject
-    lateinit var hostDao: HostDao
+    internal val hostDao: HostDao by lazy { container.hostDao }
 
-    @Inject
-    lateinit var groupDao: GroupDao
+    internal val groupDao: GroupDao by lazy { container.groupDao }
 
-    @Inject
-    lateinit var credentialDao: CredentialDao
+    internal val credentialDao: CredentialDao by lazy { container.credentialDao }
 
-    @Inject
-    lateinit var credentialVault: CredentialVault
+    internal val credentialVault: CredentialVault by lazy { container.credentialVault }
 
-    @Inject
-    lateinit var hostVerificationGate: HostVerificationGate
+    internal val hostVerificationGate: HostVerificationGate by lazy { container.hostVerificationGate }
 
-    @Inject
-    lateinit var keyboardInteractiveGate: KeyboardInteractiveGate
+    internal val keyboardInteractiveGate: KeyboardInteractiveGate by lazy { container.keyboardInteractiveGate }
 
-    @Inject
-    lateinit var sessionManager: SessionManager
+    internal val sessionManager: SessionManager by lazy { container.sessionManager }
 
-    @Inject
-    lateinit var scriptDao: ScriptDao
+    internal val scriptDao: ScriptDao by lazy { container.scriptDao }
 
-    @Inject
-    lateinit var scriptRunDao: ScriptRunDao
+    internal val scriptRunDao: ScriptRunDao by lazy { container.scriptRunDao }
 
-    @Inject
-    lateinit var terminalProfileDao: TerminalProfileDao
+    internal val terminalProfileDao: TerminalProfileDao by lazy { container.terminalProfileDao }
 
-    @Inject
-    lateinit var colorSchemeDao: ColorSchemeDao
+    internal val colorSchemeDao: ColorSchemeDao by lazy { container.colorSchemeDao }
 
-    @Inject
-    lateinit var keyBarLayoutDao: KeyBarLayoutDao
+    internal val keyBarLayoutDao: KeyBarLayoutDao by lazy { container.keyBarLayoutDao }
 
-    @Inject
-    lateinit var portForwardDao: PortForwardDao
+    internal val portForwardDao: PortForwardDao by lazy { container.portForwardDao }
 
-    @Inject
-    lateinit var scriptRunner: ScriptRunner
+    internal val scriptRunner: ScriptRunner by lazy { container.scriptRunner }
 
-    @Inject
-    lateinit var configExporter: ConfigExporter
+    internal val configExporter: ConfigExporter by lazy { container.configExporter }
 
-    @Inject
-    lateinit var configImporter: ConfigImporter
+    internal val configImporter: ConfigImporter by lazy { container.configImporter }
 
-    @Inject
-    lateinit var keyEnrolment: KeyEnrolment
+    internal val keyEnrolment: KeyEnrolment by lazy { container.keyEnrolment }
 
-    @Inject
-    lateinit var reachabilityProbe: HostReachabilityProbe
+    internal val reachabilityProbe: HostReachabilityProbe by lazy { container.hostReachabilityProbe }
 
-    @Inject
-    lateinit var tailscaleManager: TailscaleManager
+    internal val tailscaleManager: TailscaleManager by lazy { container.tailscaleManager }
 
-    @Inject lateinit var supporterBilling: SupporterBilling
+    internal val supporterBilling: SupporterBilling by lazy { container.supporterBilling }
 
-    @Inject lateinit var sessionAlerts: SessionAlerts
+    internal val sessionAlerts: SessionAlerts by lazy { container.sessionAlerts }
 
-    @Inject lateinit var signatureGate: SignatureGate
+    internal val signatureGate: SignatureGate by lazy { container.signatureGate }
 
-    @Inject lateinit var biometricGate: BiometricGate
+    internal val biometricGate: BiometricGate by lazy { container.biometricGate }
 
     private val appLocked = mutableStateOf(false)
     private var backgroundedAtElapsedMs: Long? = null

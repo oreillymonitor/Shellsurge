@@ -2,7 +2,6 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
-    alias(libs.plugins.hilt)
 }
 
 // Signing config comes from SHELLWAVE_RELEASE_STORE_FILE / _STORE_PASSWORD / _KEY_ALIAS /
@@ -207,8 +206,7 @@ dependencies {
     implementation(libs.androidx.core)
     implementation(libs.androidx.lifecycle.process)
 
-    implementation(libs.hilt.android)
-    ksp(libs.hilt.compiler)
+    // Hilt removed in T012: manual AppContainer DI (see di/AndroidAppContainer.kt).
 
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

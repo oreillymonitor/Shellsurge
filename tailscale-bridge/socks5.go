@@ -103,6 +103,8 @@ func (s *socks5Server) acceptLoop() {
 			if s.ctx.Err() != nil {
 				return
 			}
+			// A persistent error (EMFILE, ENFILE) must not hot-spin the loop.
+			time.Sleep(50 * time.Millisecond)
 			continue
 		}
 		s.wg.Add(1)

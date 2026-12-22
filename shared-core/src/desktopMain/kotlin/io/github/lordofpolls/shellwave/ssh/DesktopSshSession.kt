@@ -3,12 +3,19 @@ package io.github.lordofpolls.shellwave.ssh
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalOutput
 import com.termux.terminal.TerminalSessionClient
+import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
+import io.github.lordofpolls.shellwave.terminal.DEFAULT_COLOR_SCHEME
+import io.github.lordofpolls.shellwave.terminal.TerminalCursorStyle
+import io.github.lordofpolls.shellwave.terminal.applyColorSchemeAsDefault
+import io.github.lordofpolls.shellwave.terminal.toEngineConstant
+import io.github.lordofpolls.shellwave.core.prefs.BellMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,6 +68,19 @@ class DesktopSshSession(
     private val notifier: io.github.lordofpolls.shellwave.platform.PlatformNotifier? = null,
     private val notificationSessionId: Long = 0L,
     private val notificationHostId: Long? = null,
+    /**
+     * Terminal appearance (Android parity): the colour scheme becomes the engine's default before
+     * the emulator is constructed (exactly Android's `SessionManager.attemptConnect` rule), the
+     * cursor style is served to the engine through [TerminalSessionClient.getTerminalCursorStyle],
+     * and [transcriptRows] sizes the scrollback buffer.
+     */
+    private val colorScheme: ColorSchemeEntity = DEFAULT_COLOR_SCHEME,
+    private val cursorStyle: TerminalCursorStyle = TerminalCursorStyle.BLOCK,
+    private val cursorBlink: Boolean = false,
+    private val transcriptRows: Int = TerminalEmulator.DEFAULT_TERMINAL_TRANSCRIPT_ROWS,
+    private val bellMode: BellMode = BellMode.SILENT,
+    /** Android parity (`SessionManager`): command-finished alerts respect the notification pref. */
+    private val commandNotificationsEnabled: () -> Boolean = { true },
 ) : TerminalOutput() {
 
     sealed interface Status {
@@ -91,6 +111,14 @@ class DesktopSshSession(
     private val _mouseMode = MutableStateFlow(io.github.lordofpolls.shellwave.terminal.TerminalMouseModeState())
     val mouseMode: StateFlow<io.github.lordofpolls.shellwave.terminal.TerminalMouseModeState> = _mouseMode.asStateFlow()
 
+    /**
+     * Ticks (currentTimeMillis) on every terminal bell. AUDIT_REPORT.md §2.2 flagged `onBell` as a
+     * no-op; the UI observes this and honours [bellMode]: NOTIFY posts a desktop notification,
+     * VISIBLE flashes a BEL chip, SILENT records nothing the user can see.
+     */
+    private val _bell = MutableStateFlow(0L)
+    val bell: StateFlow<Long> = _bell.asStateFlow()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var connJob: Job? = null
 
@@ -107,7 +135,7 @@ class DesktopSshSession(
 
     private val sessionClient = object : TerminalSessionClient {
         override fun onTerminalCursorStateChange(state: Boolean) = Unit
-        override fun getTerminalCursorStyle(): Int? = null
+        override fun getTerminalCursorStyle(): Int? = cursorStyle.toEngineConstant()
         override fun logError(tag: String, message: String) { logger.error("{}: {}", tag, message) }
         override fun logWarn(tag: String, message: String) { logger.warn("{}: {}", tag, message) }
         override fun logInfo(tag: String, message: String) { logger.info("{}: {}", tag, message) }
@@ -123,7 +151,18 @@ class DesktopSshSession(
     override fun titleChanged(oldTitle: String, newTitle: String) = Unit
     override fun onCopyTextToClipboard(text: String) = Unit
     override fun onPasteTextFromClipboard() = Unit
-    override fun onBell() = Unit
+    override fun onBell() {
+        if (bellMode == BellMode.SILENT) return
+        _bell.update { System.currentTimeMillis() }
+        if (bellMode == BellMode.NOTIFY) {
+            notifier?.notifySessionAlert(
+                sessionId = notificationSessionId,
+                title = "Bell",
+                body = label,
+                hostId = notificationHostId,
+            )
+        }
+    }
     override fun onColorsChanged() { bumpFrame() }
 
     fun connect(
@@ -140,6 +179,10 @@ class DesktopSshSession(
         _status.value = Status.Connecting
         connJob = scope.launch {
             try {
+                // Fail closed before opening any socket for auth methods not yet supported on desktop.
+                if (auth is AuthMethod.HardwareKey || auth is AuthMethod.TailscaleSsh) {
+                    throw IllegalStateException("${auth::class.simpleName} is not available on desktop yet (US2/US3)")
+                }
                 val ssh = withContext(Dispatchers.IO) {
                     newSshClient().apply {
                         socketFactoryProvider()?.let { socketFactory = it }
@@ -169,9 +212,24 @@ class DesktopSshSession(
                 notificationScanner = TerminalNotificationScanner()
                 mouseModeTracker.clear()
                 _mouseMode.value = io.github.lordofpolls.shellwave.terminal.TerminalMouseModeState()
+                // Android parity (SessionManager.attemptConnect): the stored scheme becomes the
+                // engine default *before* the emulator exists, so its constructor resets from it.
+                applyColorSchemeAsDefault(colorScheme)
                 val emu = withContext(Dispatchers.Main) {
-                    TerminalEmulator(this@DesktopSshSession, cols, rows, 0, 0, 4096, sessionClient).also {
+                    TerminalEmulator(this@DesktopSshSession, cols, rows, 0, 0, transcriptRows, sessionClient).also {
                         emulator = it
+                        if (cursorBlink) {
+                            // The engine exposes the blink state; something must toggle it and
+                            // request frames. One ticker per session, cancelled with the scope.
+                            it.setCursorBlinkingEnabled(true)
+                            scope.launch {
+                                while (true) {
+                                    delay(CURSOR_BLINK_INTERVAL_MS)
+                                    it.setCursorBlinkState(!it.shouldCursorBeVisible())
+                                    bumpFrame()
+                                }
+                            }
+                        }
                     }
                 }
                 _status.value = Status.Connected
@@ -196,6 +254,9 @@ class DesktopSshSession(
                     }
                 }
                 _status.update { Status.Disconnected("remote closed") }
+            } catch (e: CancellationException) {
+                verifier?.let { gate.cancel(it) }
+                throw e
             } catch (e: Exception) {
                 // A timed-out attempt must not leave a pending TOFU decision able to trust a key
                 // after the user has moved on - same rule as Android's HostVerificationGate.
@@ -399,6 +460,7 @@ class DesktopSshSession(
                     hostId = notificationHostId,
                 )
                 is TerminalSignal.CommandFinished -> {
+                    if (!commandNotificationsEnabled()) return
                     val code = signal.exitCode
                     notify.notifySessionAlert(
                         sessionId = notificationSessionId,
@@ -554,7 +616,11 @@ class DesktopSshSession(
     /** User keystrokes, already encoded to PTY bytes by the key-capture layer. */
     fun writeInput(bytes: ByteArray) = writeStdin(bytes, 0, bytes.size)
 
+    /** One extra frame; used by the settings screen after live-recolouring open sessions. */
+    fun requestRedraw() = bumpFrame()
+
     fun disconnect() {
+        verifier?.let { gate.cancel(it) }
         connJob?.cancel()
         _status.value = Status.Disconnected("closed by user")
         closeTransport()
@@ -589,7 +655,27 @@ class DesktopSshSession(
         client = null
     }
 
-    private companion object {
-        val logger = LoggerFactory.getLogger("DesktopSshSession")
+    companion object {
+        private val logger = LoggerFactory.getLogger("DesktopSshSession")
+        private const val CURSOR_BLINK_INTERVAL_MS = 500L
+
+        /**
+         * Builds the connect-time socket factory provider for a host. Fail closed (audit H1):
+         * when [useTailscale] is true and the tailnet backend has no proxy socket factory, throw
+         * instead of returning null so sshj never falls back to dialing the public network.
+         */
+        fun socketFactoryProviderFor(
+            useTailscale: Boolean,
+            backendSocketFactory: () -> javax.net.SocketFactory?,
+        ): () -> javax.net.SocketFactory? = {
+            if (useTailscale) {
+                backendSocketFactory()
+                    ?: throw IllegalStateException(
+                        "Tailscale is not running; start the tailnet or turn off this host's Tailscale route",
+                    )
+            } else {
+                null
+            }
+        }
     }
 }

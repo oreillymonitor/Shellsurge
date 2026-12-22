@@ -121,7 +121,7 @@ class OpenAiCompatibleTextBackendTest {
         val http500 = backend(config, exchange = exchange).generateText(request())
         assertNull(http500.text)
         assertTrue(http500.unavailableNotice!!.contains("500"))
-        assertTrue(http500.unavailableNotice!!.contains("server exploded"))
+        assertTrue(http500.unavailableNotice.contains("server exploded"))
     }
 
     @Test

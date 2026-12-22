@@ -3,6 +3,7 @@ package io.github.lordofpolls.shellwave.platform
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -25,9 +26,19 @@ class DesktopPlatformServicesTest {
             assertNull(clipboard.pastePrimarySelection())
             return
         }
-        clipboard.copyText("test", "shellsurge-clipboard-probe")
-        assertEquals("shellsurge-clipboard-probe", clipboard.pasteText())
-        assertNull(clipboard.pastePrimarySelection())
+        val prior = clipboard.pasteText()
+        val probe = "shellsurge-clipboard-probe-${System.nanoTime()}"
+        try {
+            clipboard.copyText("test", probe)
+            assertEquals(probe, clipboard.pasteText())
+            // Primary selection is independent of the clipboard; a live desktop may already hold
+            // unrelated X11 PRIMARY text, so assert the probe did not leak into PRIMARY.
+            assertNotEquals(probe, clipboard.pastePrimarySelection())
+        } finally {
+            if (prior != null) {
+                clipboard.copyText("restore", prior)
+            }
+        }
     }
 
     @Test

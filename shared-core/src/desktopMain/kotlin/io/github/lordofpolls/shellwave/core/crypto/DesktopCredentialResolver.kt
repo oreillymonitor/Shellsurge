@@ -88,7 +88,7 @@ class DesktopCredentialResolver(
             masterKey.unseal(
                 alias,
                 SealedBox(credential.passphraseIv, credential.passphraseCiphertext),
-            )?.toString(Charsets.UTF_8)
+            ).toString(Charsets.UTF_8)
         } else {
             null
         }

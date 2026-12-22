@@ -23,6 +23,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -35,9 +36,15 @@ class DesktopTailscaleBackendTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private class FakeDaemon(val socketPath: Path, private val startDelayMs: Long = 0L) : AutoCloseable {
+    private class FakeDaemon(
+        val socketPath: Path,
+        private val startDelayMs: Long = 0L,
+        private val stopDelayMs: Long = 0L,
+        private val statusBody: String = """{"state":"Running","selfHostname":"desktop","proxyPort":12345,"peersVersion":7}""",
+    ) : AutoCloseable {
         val startBody = AtomicReference<String?>(null)
         val stopped = AtomicReference(false)
+        val stopCount = AtomicInteger(0)
         val logoutCalled = AtomicReference(false)
         private val server: ServerSocketChannel =
             ServerSocketChannel.open(StandardProtocolFamily.UNIX).apply {
@@ -91,6 +98,8 @@ class DesktopTailscaleBackendTest {
                     Triple("200 OK", """{"ok":true}""", false)
                 }
                 "/stop" -> {
+                    if (stopDelayMs > 0) Thread.sleep(stopDelayMs)
+                    stopCount.incrementAndGet()
                     stopped.set(true)
                     Triple("200 OK", """{"ok":true}""", false)
                 }
@@ -100,7 +109,7 @@ class DesktopTailscaleBackendTest {
                 }
                 "/status" -> Triple(
                     "200 OK",
-                    """{"state":"Running","selfHostname":"desktop","proxyPort":12345,"peersVersion":7}""",
+                    statusBody,
                     true, // exercise chunked decoding on the hottest path
                 )
                 "/proxy-auth" -> Triple("200 OK", """{"port":12345,"username":"u1","password":"p1"}""", false)
@@ -301,5 +310,150 @@ class DesktopTailscaleBackendTest {
         assertEquals(homeFallback, DesktopTailscaleBackend.defaultSocketPath("relative/run"))
         assertEquals(homeFallback, DesktopTailscaleBackend.defaultSocketPath("   "))
         assertEquals(homeFallback, DesktopTailscaleBackend.defaultSocketPath(null))
+    }
+
+    @Test
+    fun closePostsStopResetsFlowsAndIsIdempotent() = runBlocking {
+        val sock = tmp.root.toPath().resolve("tsbridge-close.sock")
+        FakeDaemon(sock).use { daemon ->
+            val backend = DesktopTailscaleBackend(
+                stateDir = tmp.newFolder("tsclose"),
+                socketPath = sock,
+                tsbridgeBinary = null,
+            )
+            val result = backend.start(
+                TailscaleConfig(enabled = true, hostname = "desktop", controlUrl = ""),
+                authKey = null,
+            )
+            assertTrue("start failed: ${result.exceptionOrNull()}", result.isSuccess)
+            withTimeout(5_000) { backend.status.first { it.isRunning } }
+            assertNotNull(backend.socketFactory())
+
+            backend.close()
+            assertEquals("close must send /stop once", 1, daemon.stopCount.get())
+            assertEquals("Stopped", backend.status.value.state)
+            assertTrue(backend.peers.value.isEmpty())
+            assertTrue(backend.forwards.value.isEmpty())
+            assertNull(backend.socketFactory())
+
+            // Double close (window dispose + JVM shutdown hook) must be a fast no-op.
+            val start = System.currentTimeMillis()
+            backend.close()
+            assertTrue("second close must return immediately", System.currentTimeMillis() - start < 1_000L)
+            assertEquals("second close must not re-send /stop", 1, daemon.stopCount.get())
+        }
+    }
+
+    @Test
+    fun closeBoundedAgainstHungStopAndKillsSpawnedDaemon() = runBlocking {
+        val dir = tmp.newFolder("tshung")
+        val sock = dir.toPath().resolve("tsbridge.sock")
+        val pidFile = dir.toPath().resolve("daemon.pid")
+        val stubBin = dir.toPath().resolve("shellsurge-tsbridge-stub").also { path ->
+            Files.writeString(path, "#!/bin/sh\necho $$ > \"$pidFile\"\nexec sleep 60\n")
+            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"))
+        }
+
+        val daemonRef = AtomicReference<FakeDaemon?>(null)
+        val daemonStarter = Thread {
+            Thread.sleep(150)
+            daemonRef.set(FakeDaemon(sock, stopDelayMs = 10_000L))
+        }.apply { isDaemon = true; start() }
+
+        val backend = DesktopTailscaleBackend(
+            stateDir = dir,
+            socketPath = sock,
+            tsbridgeBinary = stubBin,
+            stopTimeoutMs = 300L,
+        )
+        try {
+            val result = backend.start(
+                TailscaleConfig(enabled = true, hostname = "desktop", controlUrl = ""),
+                authKey = null,
+            )
+            assertTrue("start failed: ${result.exceptionOrNull()}", result.isSuccess)
+            val pid = Files.readString(pidFile).trim().toLong()
+            assertTrue("spawned stub daemon should be alive before close", ProcessHandle.of(pid).map { it.isAlive }.orElse(false))
+
+            val startedAt = System.currentTimeMillis()
+            backend.close()
+            val elapsedMs = System.currentTimeMillis() - startedAt
+            assertTrue("close must be bounded against hung /stop, took ${elapsedMs}ms", elapsedMs < 4_000L)
+            assertFalse(
+                "spawned daemon pid=$pid must not leak after close",
+                ProcessHandle.of(pid).map { it.isAlive }.orElse(false),
+            )
+        } finally {
+            daemonStarter.join(1_000)
+            daemonRef.get()?.close()
+            if (Files.exists(pidFile)) {
+                val pid = Files.readString(pidFile).trim().toLongOrNull()
+                pid?.let { ProcessHandle.of(it).ifPresent { ph -> ph.destroyForcibly() } }
+            }
+        }
+    }
+
+    @Test
+    fun startFailsCleanlyWithoutLeakingSpawnedDaemon() = runBlocking {
+        val dir = tmp.newFolder("tsstartfail")
+        val sock = dir.toPath().resolve("never-served.sock")
+        val pidFile = dir.toPath().resolve("daemon.pid")
+        val stubBin = dir.toPath().resolve("shellsurge-tsbridge-stub").also { path ->
+            Files.writeString(path, "#!/bin/sh\necho $$ > \"$pidFile\"\nexec sleep 60\n")
+            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"))
+        }
+
+        val backend = DesktopTailscaleBackend(
+            stateDir = dir,
+            socketPath = sock,
+            tsbridgeBinary = stubBin,
+            daemonStartTimeoutMs = 400L,
+        )
+        try {
+            val result = backend.start(
+                TailscaleConfig(enabled = true, hostname = "desktop", controlUrl = ""),
+                authKey = null,
+            )
+            assertTrue("start must fail when daemon never serves /health", result.isFailure)
+            assertTrue("stub daemon should have recorded its pid", Files.exists(pidFile))
+            val pid = Files.readString(pidFile).trim().toLong()
+            assertFalse(
+                "timed-out start must shut down spawned daemon pid=$pid",
+                ProcessHandle.of(pid).map { it.isAlive }.orElse(false),
+            )
+        } finally {
+            backend.close()
+            if (Files.exists(pidFile)) {
+                val pid = Files.readString(pidFile).trim().toLongOrNull()
+                pid?.let { ProcessHandle.of(it).ifPresent { ph -> ph.destroyForcibly() } }
+            }
+        }
+    }
+
+    @Test
+    fun needsLoginStatusSurfacesAuthUrl() = runBlocking {
+        val sock = tmp.root.toPath().resolve("tsbridge-login.sock")
+        FakeDaemon(
+            sock,
+            statusBody = """{"state":"NeedsLogin","authUrl":"https://login.tailscale.com/a/test123"}""",
+        ).use {
+            val backend = DesktopTailscaleBackend(
+                stateDir = tmp.newFolder("tslogin"),
+                socketPath = sock,
+                tsbridgeBinary = null,
+            )
+            try {
+                val result = backend.start(
+                    TailscaleConfig(enabled = true, hostname = "desktop", controlUrl = ""),
+                    authKey = null,
+                )
+                assertTrue("start failed: ${result.exceptionOrNull()}", result.isSuccess)
+                val status = withTimeout(5_000) { backend.status.first { it.needsLogin } }
+                assertTrue(status.needsLogin)
+                assertEquals("https://login.tailscale.com/a/test123", status.authUrl)
+            } finally {
+                backend.close()
+            }
+        }
     }
 }

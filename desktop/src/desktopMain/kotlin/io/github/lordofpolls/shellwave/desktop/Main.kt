@@ -2,25 +2,17 @@ package io.github.lordofpolls.shellwave.desktop
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,11 +21,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -48,7 +41,6 @@ import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
@@ -57,12 +49,17 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import io.github.lordofpolls.shellwave.core.crypto.CredentialType
+import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
+import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
+import io.github.lordofpolls.shellwave.core.prefs.BellPreferences
+import io.github.lordofpolls.shellwave.core.prefs.NotificationPreferences
+import io.github.lordofpolls.shellwave.core.prefs.TailscalePreferences
+import io.github.lordofpolls.shellwave.terminal.TerminalCursorStyle
+import io.github.lordofpolls.shellwave.terminal.TerminalFontFamily
+import io.github.lordofpolls.shellwave.ui.design.asComposeFontFamily
 import io.github.lordofpolls.shellwave.core.crypto.DesktopCredentialResolver
 import io.github.lordofpolls.shellwave.core.crypto.DesktopMasterKeyProvider
-import io.github.lordofpolls.shellwave.core.crypto.VaultCapabilities
-import io.github.lordofpolls.shellwave.core.net.BackendTailscalePeer
 import io.github.lordofpolls.shellwave.core.net.DesktopTailscaleBackend
-import io.github.lordofpolls.shellwave.core.net.TailscaleBackend
 import io.github.lordofpolls.shellwave.core.net.TailscaleConfig
 import io.github.lordofpolls.shellwave.core.db.DesktopDatabaseFactory
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
@@ -74,12 +71,49 @@ import io.github.lordofpolls.shellwave.platform.DesktopFileTransfer
 import io.github.lordofpolls.shellwave.platform.DesktopPlatformLinkOpener
 import io.github.lordofpolls.shellwave.platform.DesktopPlatformNotifier
 import io.github.lordofpolls.shellwave.platform.DesktopSystemAppearanceProvider
-import io.github.lordofpolls.shellwave.platform.KeyValueStore
 import io.github.lordofpolls.shellwave.platform.PlatformClipboard
 import io.github.lordofpolls.shellwave.platform.PlatformLinkOpener
 import io.github.lordofpolls.shellwave.ssh.AuthMethod
 import io.github.lordofpolls.shellwave.ssh.DesktopSshSession
 import io.github.lordofpolls.shellwave.ssh.HostVerificationGate
+import io.github.lordofpolls.shellwave.core.prefs.AppearancePreferences
+import io.github.lordofpolls.shellwave.core.prefs.ThemeMode
+import io.github.lordofpolls.shellwave.desktop.theme.DesktopDims
+import io.github.lordofpolls.shellwave.desktop.theme.ShellSurgeDesktopTheme
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopDestination
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopShell
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopTabStrip
+import io.github.lordofpolls.shellwave.desktop.ui.HostsPane
+import io.github.lordofpolls.shellwave.desktop.ui.KeysPane
+import io.github.lordofpolls.shellwave.desktop.ui.ScriptsPane
+import io.github.lordofpolls.shellwave.desktop.ui.SessionsPane
+import io.github.lordofpolls.shellwave.desktop.ui.SettingsPane
+import io.github.lordofpolls.shellwave.desktop.ui.TerminalSettingsSection
+import io.github.lordofpolls.shellwave.desktop.ui.DEFAULT_QUICK_BAR_KEYS
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopQuickBar
+import io.github.lordofpolls.shellwave.desktop.ui.QuickBarKey
+import io.github.lordofpolls.shellwave.desktop.ui.decodeQuickBarKeys
+import io.github.lordofpolls.shellwave.desktop.ui.quickBarRows
+import io.github.lordofpolls.shellwave.desktop.ui.QuickBarOutput
+import io.github.lordofpolls.shellwave.desktop.ui.quickBarSpecialOutput
+import io.github.lordofpolls.shellwave.desktop.ui.quickBarTextBytes
+import io.github.lordofpolls.shellwave.desktop.ui.StripTab
+import io.github.lordofpolls.shellwave.desktop.ui.AiSettingsPanel
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopTextField
+import io.github.lordofpolls.shellwave.desktop.ui.DestructiveTextButton
+import io.github.lordofpolls.shellwave.desktop.ui.SftpBrowserDialog
+import io.github.lordofpolls.shellwave.desktop.ui.ScriptsDialog
+import io.github.lordofpolls.shellwave.desktop.ui.SectionLabel
+import io.github.lordofpolls.shellwave.desktop.ui.ShortcutRow
+import io.github.lordofpolls.shellwave.desktop.ui.TailscalePanel
+import io.github.lordofpolls.shellwave.desktop.ui.TerminalToolbar
+import io.github.lordofpolls.shellwave.desktop.ui.TunnelsDialog
+import io.github.lordofpolls.shellwave.ui.design.FingerprintBlock
+import io.github.lordofpolls.shellwave.ui.design.MachineText
+import io.github.lordofpolls.shellwave.ui.design.StatusColors
+import io.github.lordofpolls.shellwave.ui.design.Wordmark
+import io.github.lordofpolls.shellwave.ui.design.crit
+import io.github.lordofpolls.shellwave.desktop.ui.WelcomePane
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -176,12 +210,24 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     // Embedded Tailscale (T040): spawns shellsurge-tsbridge on Start; state under dataDir.
     val tailscaleBackend = remember(container, masterKey) {
         DesktopTailscaleBackend(
-            stateDir = dataDir.resolve("tailscale"),
+            stateDir = tailscaleStateDir,
             masterKey = masterKey,
         )
     }
-    DisposableEffect(tailscaleBackend) {
-        onDispose { tailscaleBackend.close() }
+    DisposableEffect(tailscaleBackend, guard) {
+        // Window dispose covers a normal exit; SIGTERM/SIGINT (systemd stop, Ctrl+C in a
+        // terminal) never runs Compose disposal, so the same cleanup rides a JVM hook. Both
+        // are idempotent and bounded: the backend's stop request is wall-clocked, and the
+        // guard only unlinks a socket it owns.
+        val hook = Thread({
+            runCatching { tailscaleBackend.close() }
+            runCatching { guard.close() }
+        }, "shellsurge-exit")
+        Runtime.getRuntime().addShutdownHook(hook)
+        onDispose {
+            Runtime.getRuntime().removeShutdownHook(hook)
+            tailscaleBackend.close()
+        }
     }
     val scriptRunner = remember(container, gate) {
         io.github.lordofpolls.shellwave.ssh.ScriptRunner(
@@ -218,7 +264,90 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     val allScripts by container.scriptDao.observeAll().collectAsState(initial = emptyList())
     var passwordPromptFor by remember { mutableStateOf<HostEntity?>(null) }
     var confirmClose by remember { mutableStateOf(false) }
-    var fontSizeSp by remember { mutableStateOf(14f) }
+    var fontSizeSp by remember { mutableStateOf<Float?>(null) }
+
+    // Terminal appearance (Android parity): one profile row + one scheme row in Room, loaded once
+    // and applied through every session (constructor) and view (render). `fontSizeSp` stays a
+    // transient zoom on top of the persisted size - exactly Android's pinch-zoom semantics.
+    var terminalProfile by remember {
+        mutableStateOf(io.github.lordofpolls.shellwave.terminal.DEFAULT_TERMINAL_PROFILE)
+    }
+    var colorScheme by remember {
+        mutableStateOf(io.github.lordofpolls.shellwave.terminal.DEFAULT_COLOR_SCHEME)
+    }
+    LaunchedEffect(Unit) {
+        container.terminalProfileDao.getDefault()?.let { terminalProfile = it }
+        container.colorSchemeDao.getDefault()?.let { colorScheme = it }
+        fontSizeSp = fontSizeSp ?: terminalProfile.fontSizeSp
+    }
+    // Quick bar (Android key-bar adaptation): visibility persists in prefs.json under the
+    // same store as the other desktop view state; keys come from the first saved key-bar
+    // layout row (config bundles import them), else the built-in default set.
+    var quickBarVisible by remember {
+        mutableStateOf(container.keyValueStore.getBoolean("quickbar.visible", true))
+    }
+    fun toggleQuickBar() {
+        quickBarVisible = !quickBarVisible
+        container.keyValueStore.putBoolean("quickbar.visible", quickBarVisible)
+    }
+    var quickBarKeys by remember { mutableStateOf(DEFAULT_QUICK_BAR_KEYS) }
+    var quickBarRowCount by remember { mutableStateOf(1) }
+    LaunchedEffect(Unit) {
+        val layout = container.keyBarLayoutDao.getAll().firstOrNull()
+        if (layout != null) {
+            quickBarKeys = decodeQuickBarKeys(layout.keysJson)
+            quickBarRowCount = quickBarRows(layout.rows)
+        }
+    }
+
+    // Insert on first edit, update the same row thereafter - Android's TerminalSettingsScreen.save.
+    fun saveTerminalProfile(updated: TerminalProfileEntity) {
+        terminalProfile = updated
+        scope.launch {
+            if (updated.id == 0L) {
+                terminalProfile = updated.copy(id = container.terminalProfileDao.insert(updated))
+            } else {
+                container.terminalProfileDao.update(updated)
+            }
+        }
+    }
+    fun saveColorScheme(updated: ColorSchemeEntity) {
+        colorScheme = updated
+        scope.launch {
+            if (updated.id == 0L) {
+                colorScheme = updated.copy(id = container.colorSchemeDao.insert(updated))
+            } else {
+                container.colorSchemeDao.update(updated)
+            }
+        }
+    }
+    // Android's two application points (SessionManager): the stored scheme becomes the engine
+    // default for emulators constructed from here on, and any already-open session is recoloured
+    // in place, index by index through the engine's own parser.
+    fun applyTerminalAppearance() {
+        io.github.lordofpolls.shellwave.terminal.applyColorSchemeAsDefault(colorScheme)
+        tabs.forEach { tab ->
+            tab.session.emulator?.let { emu ->
+                io.github.lordofpolls.shellwave.terminal.applyColorSchemeLive(colorScheme, emu.mColors)
+                tab.session.requestRedraw()
+            }
+        }
+    }
+
+    // Shell + theme state. Read once: SharedPreferences-style reads re-parse prefs.json.
+    var destination by remember { mutableStateOf(DesktopDestination.HOSTS) }
+    var themeMode by remember { mutableStateOf(AppearancePreferences.getThemeMode(container.keyValueStore)) }
+    var colourTheme by remember { mutableStateOf(AppearancePreferences.getColourTheme(container.keyValueStore)) }
+    val systemDark by container.systemAppearance.isSystemDark.collectAsState()
+    val darkTheme = when (themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    val initialSidebarWidthDp = remember {
+        container.keyValueStore.getInt("sidebar.widthDp", DesktopDims.sidebarDefault.value.toInt())
+    }
+    val credentials by container.credentialDao.observeAll().collectAsState(initial = emptyList())
 
     fun closeTab(id: Long) {
         val tab = tabs.firstOrNull { it.id == id } ?: return
@@ -294,7 +423,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     val pem = DesktopCredentialResolver.readKeyFile(draft.keyPath)
                     val changed = existing == null || pem != null &&
                         (draft.keyPath != storedKeyPath || draft.passphrase.isNotBlank())
-                    if (!changed && existing != null) {
+                    if (!changed) {
                         existing.credentialId
                     } else {
                         credentialResolver.sealNewCredential(
@@ -421,19 +550,8 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             label = label,
             knownHostsFile = dataDir.resolve("known_hosts"),
             gate = gate,
-            socketFactoryProvider = {
-                if (useTailscale) {
-                    // Fail closed (audit H1): with the tailnet down, a null factory would
-                    // silently fall back to sshj's direct socket, sending credentials to
-                    // whatever answers the bare hostname on the public network. The throw
-                    // lands in DesktopSshSession's connect try and becomes Status.Failed.
-                    tailscaleBackend.socketFactory()
-                        ?: throw IllegalStateException(
-                            "Tailscale is not running; start the tailnet or turn off this host's Tailscale route",
-                        )
-                } else {
-                    null
-                }
+            socketFactoryProvider = DesktopSshSession.socketFactoryProviderFor(useTailscale) {
+                tailscaleBackend.socketFactory()
             },
             notifier = container.platformNotifier,
             notificationSessionId = tabId,
@@ -620,6 +738,22 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         }
     }
 
+    // Android parity: `tailscale_auto_start` brings the embedded node up on launch. Only when the
+    // feature flag itself is on, and failures surface only through the status panel.
+    LaunchedEffect(Unit) {
+        val store = container.keyValueStore
+        if (TailscalePreferences.isEnabled(store) && TailscalePreferences.isAutoStartEnabled(store)) {
+            tailscaleBackend.start(
+                TailscaleConfig(
+                    enabled = true,
+                    hostname = TailscalePreferences.getHostname(store),
+                    controlUrl = TailscalePreferences.getControlUrl(store),
+                    authKeyPresent = store.getBoolean("tailscale.authKeyPresent", false),
+                ),
+            )
+        }
+    }
+
     // Single-instance activation (T026): a secondary launch (or an ssh:// click via the
     // desktop entry's x-scheme-handler) raises this window and routes the URI through the
     // normal saved-host connect path — TOFU verification is never bypassed.
@@ -665,15 +799,26 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     ) {
         SideEffect {
             awtWindowRef.value = window
+            window.minimumSize = java.awt.Dimension(DesktopDims.MIN_WINDOW_WIDTH_PX, DesktopDims.MIN_WINDOW_HEIGHT_PX)
             // Drag-and-drop file upload onto the window (T043): AWT DropTarget because
             // CMP 1.12 desktop exposes no public Modifier.dragAndDropTarget. Drops land
             // in the selected tab's home directory over its live SFTP session.
+            // dragEnter/dragOver accept the file-list flavour so the drag cursor shows
+            // copy feedback while a drop is possible; dropActionChanged re-evaluates the
+            // same way when the modifier key changes mid-drag (AUDIT_REPORT.md §2.2).
             window.dropTarget = java.awt.dnd.DropTarget().apply {
                 addDropTargetListener(object : java.awt.dnd.DropTargetListener {
-                    override fun dragEnter(dtde: java.awt.dnd.DropTargetDragEvent) = Unit
-                    override fun dragExit(dtde: java.awt.dnd.DropTargetEvent) = Unit
-                    override fun dragOver(dtde: java.awt.dnd.DropTargetDragEvent) = Unit
-                    override fun dropActionChanged(dtde: java.awt.dnd.DropTargetDragEvent) = Unit
+                    fun acceptIfSupported(dtde: java.awt.dnd.DropTargetDragEvent) {
+                        if (dtde.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.javaFileListFlavor)) {
+                            dtde.acceptDrag(java.awt.dnd.DnDConstants.ACTION_COPY)
+                        } else {
+                            dtde.rejectDrag()
+                        }
+                    }
+                    override fun dragEnter(dtde: java.awt.dnd.DropTargetDragEvent) = acceptIfSupported(dtde)
+                    override fun dragOver(dtde: java.awt.dnd.DropTargetDragEvent) = acceptIfSupported(dtde)
+                    override fun dropActionChanged(dtde: java.awt.dnd.DropTargetDragEvent) = acceptIfSupported(dtde)
+                    override fun dragExit(dtde: java.awt.dnd.DropTargetEvent) = Unit // nothing to undo; feedback ends with the drag
                     override fun drop(dtde: java.awt.dnd.DropTargetDropEvent) {
                         runCatching {
                             val supported = dtde.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.javaFileListFlavor)
@@ -705,528 +850,671 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                 })
             }
         }
-        MaterialTheme {
-            Row(Modifier.fillMaxSize()) {
-                HostSidebar(
-                    hosts = hosts,
-                    onAddHost = { editingHost = null; showHostEditor = true },
-                    onConnect = ::connectHost,
-                    onScripts = { scriptsHost = it },
-                    onTunnels = { tunnelsHost = it },
-                    groups = groups,
-                    searchQuery = hostSearch,
-                    onSearchChange = { hostSearch = it },
-                    onEdit = { host ->
-                        editingHost = host
-                        showHostEditor = true
-                    },
-                    onDeleteRequest = { hostToDelete = it },
-                    onImportSshConfig = { scope.launch { runCatching { importSshConfig() } } },
-                    onLockVault = { masterKey.lock() },
-                    vaultUnlocked = vaultCapabilities.isUnlocked,
-                    vaultIdleMinutes = container.keyValueStore.getInt(
-                        "vaultIdleLockMinutes", DesktopMasterKeyProvider.DEFAULT_IDLE_LOCK_MINUTES,
-                    ),
-                    onVaultIdleMinutesChange = { minutes ->
-                        container.keyValueStore.putInt("vaultIdleLockMinutes", minutes)
-                    },
-                    tailscaleBackend = tailscaleBackend,
-                    linkOpener = container.platformLinkOpener,
-                    keyValueStore = container.keyValueStore,
-                    aiSettings = {
-                        AiSettingsPanel(
-                            prefs = container.keyValueStore,
-                            onSaveApiKey = { key -> aiKeyStore.save(key) },
-                        )
-                    },
-                    onExportConfig = { scope.launch { runCatching { exportConfig() } } },
-                    onImportConfig = { scope.launch { runCatching { importConfig() } } },
-                    onShowShortcuts = { showShortcuts = true },
-                    onShowAbout = { showAbout = true },
-                    collapsed = sidebarCollapsed,
-                    onToggleCollapsed = { sidebarCollapsed = !sidebarCollapsed },
-                    modifier = Modifier.width(if (sidebarCollapsed) 52.dp else 260.dp).fillMaxHeight(),
-                )
-                Column(Modifier.fillMaxSize()) {
-                    TabStrip(
-                        tabs = tabs,
-                        selectedId = selectedTabId,
-                        splitId = splitTabId,
-                        onSelect = { selectedTabId = it },
-                        onToggleSplit = { id ->
-                            splitTabId = if (splitTabId == id) null else id
-                        },
-                        onClose = ::closeTab,
-                    )
-                    val selected = tabs.firstOrNull { it.id == selectedTabId }
-                    val splitTab = tabs.firstOrNull { it.id == splitTabId }
-                    if (selected == null) {
-                        Text(
-                            "Add a host on the left, then Connect to open a terminal.",
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    } else if (splitTab != null && splitTab.id != selected.id) {
-                        Row(Modifier.fillMaxSize()) {
-                            androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxHeight()) {
-                                TerminalPaneForTab(
-                                    tab = selected,
-                                    fontSizeSp = fontSizeSp,
-                                    clipboard = container.platformClipboard,
-                                    linkOpener = container.platformLinkOpener,
-                                    onFontZoom = { delta -> fontSizeSp = (fontSizeSp + delta).coerceIn(8f, 32f) },
-                                    onNewTab = { editingHost = null; showHostEditor = true },
-                                    onCloseTab = { closeTab(selected.id) },
-                                    onCycleTab = { dir ->
-                                        val idx = tabs.indexOfFirst { it.id == selected.id }
-                                        if (idx >= 0 && tabs.isNotEmpty()) {
-                                            selectedTabId = tabs[(idx + dir).mod(tabs.size)].id
-                                        }
-                                    },
-                                    onUserActivity = { masterKey.recordUserActivity() },
-                                    onEditRemoteFile = {
-                                        editTabId = selected.id
-                                        showEditPathPrompt = true
-                                    },
-                                    onBrowseFiles = { browseTabId = selected.id },
-                                )
-                            }
-                            androidx.compose.foundation.layout.Box(
-                                Modifier.width(2.dp).fillMaxHeight()
-                                    .background(MaterialTheme.colorScheme.outlineVariant),
-                            )
-                            androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxHeight()) {
-                                TerminalPaneForTab(
-                                    tab = splitTab,
-                                    fontSizeSp = fontSizeSp,
-                                    clipboard = container.platformClipboard,
-                                    linkOpener = container.platformLinkOpener,
-                                    onFontZoom = { delta -> fontSizeSp = (fontSizeSp + delta).coerceIn(8f, 32f) },
-                                    onNewTab = { editingHost = null; showHostEditor = true },
-                                    onCloseTab = { closeTab(splitTab.id) },
-                                    onCycleTab = { dir ->
-                                        val idx = tabs.indexOfFirst { it.id == splitTab.id }
-                                        if (idx >= 0 && tabs.isNotEmpty()) {
-                                            selectedTabId = tabs[(idx + dir).mod(tabs.size)].id
-                                        }
-                                    },
-                                    onUserActivity = { masterKey.recordUserActivity() },
-                                    onEditRemoteFile = {
-                                        editTabId = splitTab.id
-                                        showEditPathPrompt = true
-                                    },
-                                    onBrowseFiles = { browseTabId = splitTab.id },
-                                )
-                            }
-                        }
-                    } else {
-                        DesktopTerminalView(
-                            session = selected.session,
-                            fontSizeSp = fontSizeSp,
-                            clipboard = container.platformClipboard,
-                            linkOpener = container.platformLinkOpener,
-                            onFontZoom = { delta -> fontSizeSp = (fontSizeSp + delta).coerceIn(8f, 32f) },
-                            onNewTab = { editingHost = null; showHostEditor = true },
-                            onCloseTab = { closeTab(selected.id) },
-                            onCycleTab = { dir ->
-                                val idx = tabs.indexOfFirst { it.id == selected.id }
-                                if (idx >= 0 && tabs.isNotEmpty()) {
-                                    selectedTabId = tabs[(idx + dir).mod(tabs.size)].id
-                                }
+        // Derived per recomposition from the tab list; cheap, and keeps the shell free of tab types.
+        val stripTabs = tabs.map { StripTab(it.id, it.label, it.session) }
+        val sessionsByHost = tabs.groupBy { it.hostId }.mapValues { (_, hostTabs) -> hostTabs.first().session }
+
+        ShellSurgeDesktopTheme(darkTheme = darkTheme, colourTheme = colourTheme) {
+            DesktopShell(
+                selected = destination,
+                onSelect = { chosen ->
+                    destination = chosen
+                    sidebarCollapsed = false
+                },
+                sessionCount = tabs.size,
+                sidebarCollapsed = sidebarCollapsed,
+                onToggleSidebar = { sidebarCollapsed = !sidebarCollapsed },
+                initialSidebarWidthDp = initialSidebarWidthDp,
+                onSidebarWidthCommitted = { container.keyValueStore.putInt("sidebar.widthDp", it) },
+                sidebar = {
+                    when (destination) {
+                        DesktopDestination.HOSTS -> HostsPane(
+                            hosts = hosts,
+                            groups = groups,
+                            sessionsByHost = sessionsByHost,
+                            searchQuery = hostSearch,
+                            onSearchChange = { hostSearch = it },
+                            onConnect = ::connectHost,
+                            onEdit = { host ->
+                                editingHost = host
+                                showHostEditor = true
                             },
-                            onUserActivity = { masterKey.recordUserActivity() },
-                            onEditRemoteFile = {
-                                editTabId = selected.id
-                                showEditPathPrompt = true
+                            onDeleteRequest = { hostToDelete = it },
+                            onScripts = { scriptsHost = it },
+                            onTunnels = { tunnelsHost = it },
+                            onAddHost = { editingHost = null; showHostEditor = true },
+                            onImportSshConfig = { scope.launch { runCatching { importSshConfig() } } },
+                        )
+                        DesktopDestination.SESSIONS -> SessionsPane(
+                            tabs = stripTabs,
+                            selectedId = selectedTabId,
+                            onSelect = { selectedTabId = it },
+                            onClose = ::closeTab,
+                        )
+                        DesktopDestination.SCRIPTS -> ScriptsPane(
+                            scripts = allScripts,
+                            hosts = hosts,
+                            onOpenForHost = { scriptsHost = it },
+                        )
+                        DesktopDestination.KEYS -> KeysPane(credentials = credentials)
+                        DesktopDestination.SETTINGS -> SettingsPane(
+                            themeMode = themeMode,
+                            onThemeMode = { mode ->
+                                themeMode = mode
+                                AppearancePreferences.setThemeMode(container.keyValueStore, mode)
                             },
-                            onBrowseFiles = { browseTabId = selected.id },
+                            colourTheme = colourTheme,
+                            onColourTheme = { theme ->
+                                colourTheme = theme
+                                AppearancePreferences.setColourTheme(container.keyValueStore, theme)
+                            },
+                            vaultUnlocked = vaultCapabilities.isUnlocked,
+                            vaultIdleMinutes = container.keyValueStore.getInt(
+                                "vaultIdleLockMinutes", DesktopMasterKeyProvider.DEFAULT_IDLE_LOCK_MINUTES,
+                            ),
+                            onLockVault = { masterKey.lock() },
+                            onVaultIdleMinutesChange = { minutes ->
+                                container.keyValueStore.putInt("vaultIdleLockMinutes", minutes)
+                            },
+                            tailnet = {
+                                TailscalePanel(
+                                    backend = tailscaleBackend,
+                                    linkOpener = container.platformLinkOpener,
+                                    prefs = container.keyValueStore,
+                                )
+                            },
+                            terminal = {
+                                TerminalSettingsSection(
+                                    profile = terminalProfile,
+                                    scheme = colorScheme,
+                                    onSaveProfile = ::saveTerminalProfile,
+                                    onSaveScheme = ::saveColorScheme,
+                                    onApply = ::applyTerminalAppearance,
+                                    prefs = container.keyValueStore,
+                                    quickBarVisible = quickBarVisible,
+                                    onToggleQuickBar = ::toggleQuickBar,
+                                )
+                            },
+                            ai = {
+                                AiSettingsPanel(
+                                    prefs = container.keyValueStore,
+                                    onSaveApiKey = { key -> aiKeyStore.save(key) },
+                                )
+                            },
+                            onExportConfig = { scope.launch { runCatching { exportConfig() } } },
+                            onImportConfig = { scope.launch { runCatching { importConfig() } } },
+                            onShowShortcuts = { showShortcuts = true },
+                            onShowAbout = { showAbout = true },
                         )
                     }
-                }
-            }
-        }
-
-        if (showHostEditor) {
-            io.github.lordofpolls.shellwave.feature.host.HostEditorDialog(
-                initial = editingHost,
-                initialGroupName = editingHost?.groupId?.let { gid ->
-                    groups.firstOrNull { it.id == gid }?.name ?: ""
-                } ?: "",
-                initialUseTailscale = editingHost?.let {
-                    container.keyValueStore.getBoolean("host.${it.id}.useTailscale", false)
-                } ?: false,
-                onDismiss = {
-                    showHostEditor = false
-                    editingHost = null
                 },
-                onSave = { draft ->
-                    val existing = editingHost
-                    showHostEditor = false
-                    editingHost = null
-                    scope.launch {
-                        runCatching { saveHostDraft(draft, existing) }.onFailure {
-                            unlockDismissedForState = ""
-                            unlockError = "Vault is locked — unlock it to save this host."
+                content = {
+                    Column(Modifier.fillMaxSize()) {
+                        if (tabs.isNotEmpty()) {
+                            DesktopTabStrip(
+                                tabs = stripTabs,
+                                selectedId = selectedTabId,
+                                splitId = splitTabId,
+                                onSelect = { selectedTabId = it },
+                                onToggleSplit = { id -> splitTabId = if (splitTabId == id) null else id },
+                                onClose = ::closeTab,
+                                onNewTab = { editingHost = null; showHostEditor = true },
+                            )
+                        }
+                        val selected = tabs.firstOrNull { it.id == selectedTabId }
+                        val splitTab = tabs.firstOrNull { it.id == splitTabId }
+                        if (selected == null) {
+                            WelcomePane()
+                        } else if (splitTab != null && splitTab.id != selected.id) {
+                            Row(Modifier.fillMaxSize()) {
+                                androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxHeight()) {
+                                    TerminalPaneForTab(
+                                        tab = selected,
+                                        profile = terminalProfile,
+                                        fontSizeSp = fontSizeSp ?: terminalProfile.fontSizeSp,
+                                        quickBarVisible = quickBarVisible,
+                                        quickBarKeys = quickBarKeys,
+                                        quickBarRows = quickBarRowCount,
+                                        onToggleQuickBar = ::toggleQuickBar,
+                                        clipboard = container.platformClipboard,
+                                        linkOpener = container.platformLinkOpener,
+                                        onFontZoom = { delta ->
+                                            fontSizeSp = ((fontSizeSp ?: terminalProfile.fontSizeSp) + delta)
+                                                .coerceIn(io.github.lordofpolls.shellwave.terminal.FONT_SIZE_SP_RANGE.start,
+                                                    io.github.lordofpolls.shellwave.terminal.FONT_SIZE_SP_RANGE.endInclusive)
+                                        },
+                                        onNewTab = { editingHost = null; showHostEditor = true },
+                                        onCloseTab = { closeTab(selected.id) },
+                                        onCycleTab = { dir ->
+                                            val idx = tabs.indexOfFirst { it.id == selected.id }
+                                            if (idx >= 0 && tabs.isNotEmpty()) {
+                                                selectedTabId = tabs[(idx + dir).mod(tabs.size)].id
+                                            }
+                                        },
+                                        onUserActivity = { masterKey.recordUserActivity() },
+                                        onEditRemoteFile = {
+                                            editTabId = selected.id
+                                            showEditPathPrompt = true
+                                        },
+                                        onBrowseFiles = { browseTabId = selected.id },
+                                    )
+                                }
+                                androidx.compose.foundation.layout.Box(
+                                    Modifier.width(1.dp).fillMaxHeight()
+                                        .background(MaterialTheme.colorScheme.outlineVariant),
+                                )
+                                androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxHeight()) {
+                                    TerminalPaneForTab(
+                                        tab = splitTab,
+                                        profile = terminalProfile,
+                                        fontSizeSp = fontSizeSp ?: terminalProfile.fontSizeSp,
+                                        quickBarVisible = quickBarVisible,
+                                        quickBarKeys = quickBarKeys,
+                                        quickBarRows = quickBarRowCount,
+                                        onToggleQuickBar = ::toggleQuickBar,
+                                        clipboard = container.platformClipboard,
+                                        linkOpener = container.platformLinkOpener,
+                                        onFontZoom = { delta ->
+                                            fontSizeSp = ((fontSizeSp ?: terminalProfile.fontSizeSp) + delta)
+                                                .coerceIn(io.github.lordofpolls.shellwave.terminal.FONT_SIZE_SP_RANGE.start,
+                                                    io.github.lordofpolls.shellwave.terminal.FONT_SIZE_SP_RANGE.endInclusive)
+                                        },
+                                        onNewTab = { editingHost = null; showHostEditor = true },
+                                        onCloseTab = { closeTab(splitTab.id) },
+                                        onCycleTab = { dir ->
+                                            val idx = tabs.indexOfFirst { it.id == splitTab.id }
+                                            if (idx >= 0 && tabs.isNotEmpty()) {
+                                                selectedTabId = tabs[(idx + dir).mod(tabs.size)].id
+                                            }
+                                        },
+                                        onUserActivity = { masterKey.recordUserActivity() },
+                                        onEditRemoteFile = {
+                                            editTabId = splitTab.id
+                                            showEditPathPrompt = true
+                                        },
+                                        onBrowseFiles = { browseTabId = splitTab.id },
+                                    )
+                                }
+                            }
+                        } else {
+                            DesktopTerminalView(
+                                session = selected.session,
+                                profile = terminalProfile,
+                                fontSizeSp = fontSizeSp ?: terminalProfile.fontSizeSp,
+                                quickBarVisible = quickBarVisible,
+                                quickBarKeys = quickBarKeys,
+                                quickBarRows = quickBarRowCount,
+                                onToggleQuickBar = ::toggleQuickBar,
+                                clipboard = container.platformClipboard,
+                                linkOpener = container.platformLinkOpener,
+                                onFontZoom = { delta ->
+                                            fontSizeSp = ((fontSizeSp ?: terminalProfile.fontSizeSp) + delta)
+                                                .coerceIn(io.github.lordofpolls.shellwave.terminal.FONT_SIZE_SP_RANGE.start,
+                                                    io.github.lordofpolls.shellwave.terminal.FONT_SIZE_SP_RANGE.endInclusive)
+                                        },
+                                onNewTab = { editingHost = null; showHostEditor = true },
+                                onCloseTab = { closeTab(selected.id) },
+                                onCycleTab = { dir ->
+                                    val idx = tabs.indexOfFirst { it.id == selected.id }
+                                    if (idx >= 0 && tabs.isNotEmpty()) {
+                                        selectedTabId = tabs[(idx + dir).mod(tabs.size)].id
+                                    }
+                                },
+                                onUserActivity = { masterKey.recordUserActivity() },
+                                onEditRemoteFile = {
+                                    editTabId = selected.id
+                                    showEditPathPrompt = true
+                                },
+                                onBrowseFiles = { browseTabId = selected.id },
+                            )
                         }
                     }
                 },
             )
-        }
 
-        hostToDelete?.let { host ->
-            AlertDialog(
-                onDismissRequest = { hostToDelete = null },
-                title = { Text("Delete host?") },
-                text = { Text("Remove ${host.label ?: host.hostname} from this device? Its saved credential is removed too when unused elsewhere.") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        val victim = host
-                        hostToDelete = null
+
+            if (showHostEditor) {
+                io.github.lordofpolls.shellwave.feature.host.HostEditorDialog(
+                    initial = editingHost,
+                    initialGroupName = editingHost?.groupId?.let { gid ->
+                        groups.firstOrNull { it.id == gid }?.name ?: ""
+                    } ?: "",
+                    initialUseTailscale = editingHost?.let {
+                        container.keyValueStore.getBoolean("host.${it.id}.useTailscale", false)
+                    } ?: false,
+                    onDismiss = {
+                        showHostEditor = false
+                        editingHost = null
+                    },
+                    onSave = { draft ->
+                        val existing = editingHost
+                        showHostEditor = false
+                        editingHost = null
                         scope.launch {
-                            withContext(Dispatchers.IO) {
-                                container.hostDao.delete(victim)
-                                if (container.hostDao.countHostsUsingCredential(victim.credentialId) == 0) {
-                                    container.credentialDao.getById(victim.credentialId)?.let {
-                                        container.credentialDao.delete(it)
+                            runCatching { saveHostDraft(draft, existing) }.onFailure {
+                                unlockDismissedForState = ""
+                                unlockError = "Vault is locked — unlock it to save this host."
+                            }
+                        }
+                    },
+                )
+            }
+
+            hostToDelete?.let { host ->
+                AlertDialog(
+                    onDismissRequest = { hostToDelete = null },
+                    title = { Text("Delete host?") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Remove")
+                            MachineText(
+                                host.label ?: host.hostname,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                "from this device? Its saved credential is removed too when unused elsewhere. Can't be undone.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        DestructiveTextButton("Delete", onClick = {
+                            val victim = host
+                            hostToDelete = null
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    container.hostDao.delete(victim)
+                                    if (container.hostDao.countHostsUsingCredential(victim.credentialId) == 0) {
+                                        container.credentialDao.getById(victim.credentialId)?.let {
+                                            container.credentialDao.delete(it)
+                                        }
                                     }
                                 }
                             }
-                        }
-                    }) { Text("Delete") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { hostToDelete = null }) { Text("Cancel") }
-                },
-            )
-        }
-
-        if (showEditPathPrompt) {
-            var pathText by remember { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { showEditPathPrompt = false },
-                title = { Text("Open remote file") },
-                text = {
-                    OutlinedTextField(
-                        value = pathText,
-                        onValueChange = { pathText = it },
-                        label = { Text("Remote path (e.g. /etc/hosts or ~/notes.txt)") },
-                        singleLine = true,
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        enabled = pathText.isNotBlank(),
-                        onClick = {
-                            val tab = tabs.firstOrNull { it.id == editTabId }
-                            val path = pathText.trim()
-                            showEditPathPrompt = false
-                            if (tab != null) {
-                                scope.launch {
-                                    val buffer = java.io.ByteArrayOutputStream()
-                                    val result = tab.session.downloadFile(
-                                        path,
-                                        io.github.lordofpolls.shellwave.platform.LocalSaveRef(
-                                            displayName = path.substringAfterLast('/').ifBlank { "file" },
-                                            opener = { buffer },
-                                        ),
-                                    )
-                                    result.fold(
-                                        onSuccess = {
-                                            editRemotePath = path
-                                            editRemoteText = buffer.toString(Charsets.UTF_8.name())
-                                        },
-                                        onFailure = { editorError = "Download failed: ${it.message}" },
-                                    )
-                                }
-                            }
-                        },
-                    ) { Text("Open") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showEditPathPrompt = false }) { Text("Cancel") }
-                },
-            )
-        }
-        val editingPath = editRemotePath
-        val editingText = editRemoteText
-        if (editingPath != null && editingText != null) {
-            io.github.lordofpolls.shellwave.feature.session.RemoteTextEditorDialog(
-                title = editingPath,
-                initialText = editingText,
-                onSave = { newText ->
-                    val tab = tabs.firstOrNull { it.id == editTabId }
-                    if (tab != null) {
-                        scope.launch {
-                            val bytes = newText.toByteArray(Charsets.UTF_8)
-                            val result = tab.session.uploadFile(
-                                editingPath,
-                                io.github.lordofpolls.shellwave.platform.LocalFileRef(
-                                    displayName = editingPath.substringAfterLast('/').ifBlank { "file" },
-                                    sizeBytes = bytes.size.toLong(),
-                                    opener = { java.io.ByteArrayInputStream(bytes) },
-                                ),
-                                permissions = io.github.lordofpolls.shellwave.ssh.POSIX_FILE_DEFAULT_PERMISSIONS,
-                            )
-                            result.fold(
-                                onSuccess = {
-                                    editRemotePath = null
-                                    editRemoteText = null
-                                },
-                                onFailure = { editorError = "Save failed: ${it.message}" },
-                            )
-                        }
-                    }
-                },
-                onClose = {
-                    editRemotePath = null
-                    editRemoteText = null
-                },
-            )
-        }
-        editorError?.let { errorText ->
-            AlertDialog(
-                onDismissRequest = { editorError = null },
-                title = { Text("Remote editor") },
-                text = { Text(errorText) },
-                confirmButton = {
-                    TextButton(onClick = { editorError = null }) { Text("OK") }
-                },
-            )
-        }
-
-        if (showShortcuts) {
-            AlertDialog(
-                onDismissRequest = { showShortcuts = false },
-                title = { Text("Keyboard shortcuts") },
-                text = {
-                    Column {
-                        Text("App shortcuts (never steal PTY keys):")
-                        Text("Ctrl+Shift+C — Copy selection")
-                        Text("Ctrl+Shift+V — Paste")
-                        Text("Ctrl+Shift+T — New tab (add host)")
-                        Text("Ctrl+Shift+W — Close tab")
-                        Text("Ctrl+Tab / Ctrl+Shift+Tab — Cycle tabs")
-                        Text("Ctrl+= / Ctrl+- / Ctrl+0 — Font zoom / reset")
-                        Spacer(Modifier.padding(4.dp))
-                        Text("Terminal keys pass through unchanged: Ctrl+C/D/Z/L/R, Alt+*, Tab, Esc, F1–F12.")
-                        Text("Mouse: drag to select (copies to PRIMARY), double-click word, triple-click line, middle-click pastes PRIMARY, Ctrl+click opens links, right-click menu.")
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showShortcuts = false }) { Text("Close") }
-                },
-            )
-        }
-        if (showAbout) {
-            AlertDialog(
-                onDismissRequest = { showAbout = false },
-                title = { Text("ShellSurge for Linux") },
-                text = {
-                    Column {
-                        Text("SSH and terminal client with embedded Tailscale (tsnet), sharing its engine, vault and configuration format with the Android app.")
-                        Spacer(Modifier.padding(4.dp))
-                        Text("Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).")
-                        Text("Terminal engine: vendored Termux terminal-core (GPLv3, see terminal-core/VENDORING.md).")
-                        Text("Full third-party notices ship in the NOTICE file of the source distribution.")
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showAbout = false }) { Text("Close") }
-                },
-            )
-        }
-
-        browseTabId?.let { tabId ->
-            tabs.firstOrNull { it.id == tabId }?.let { tab ->
-                SftpBrowserDialog(
-                    session = tab.session,
-                    fileTransfer = container.platformFileTransfer,
-                    onDismiss = { browseTabId = null },
+                        })
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { hostToDelete = null }) { Text("Cancel") }
+                    },
                 )
             }
-        }
 
-        tunnelsHost?.let { host ->
-            @Suppress("UNUSED_EXPRESSION")
-            tunnelsVersion // read so manager-driven recomposition refreshes the dialog
-            val hostTab = tabs.firstOrNull { it.hostId == host.id }
-            TunnelsDialog(
-                host = host,
-                tab = hostTab,
-                scope = scope,
-                loadForwards = {
-                    withContext(Dispatchers.IO) { container.portForwardDao.getForHost(host.id) }
-                },
-                onCreateForward = { forward ->
-                    withContext(Dispatchers.IO) { container.portForwardDao.insert(forward) }
-                },
-                onDismiss = { tunnelsHost = null },
-            )
-        }
-
-        scriptsHost?.let { host ->
-            ScriptsDialog(
-                host = host,
-                scriptRunner = scriptRunner,
-                resolveAuth = { resolveAuthForHost(it) },
-                onInsertRun = { run ->
-                    withContext(Dispatchers.IO) { container.scriptRunDao.insert(run) }
-                },
-                onCreateScript = { script ->
-                    withContext(Dispatchers.IO) { container.scriptDao.insert(script) }
-                },
-                onDismiss = { scriptsHost = null },
-                scripts = allScripts.filter { it.targetHostId == host.id || it.targetHostId == null },
-            )
-        }
-
-        // Master-key unlock/setup (T034): shown while the passphrase vault is locked or
-        // uninitialized, until dismissed for this exact state (a later lock re-shows it).
-        val vaultStateKey = "${vaultCapabilities.mode}-${vaultCapabilities.lockState}"
-        val vaultLocked = vaultCapabilities.requiresSetup ||
-            (vaultCapabilities.mode == io.github.lordofpolls.shellwave.core.crypto.VaultUnlockMode.PASSPHRASE &&
-                !vaultCapabilities.isUnlocked)
-        if (vaultLocked && unlockDismissedForState != vaultStateKey) {
-            var vaultPassword by remember(vaultStateKey) { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { unlockDismissedForState = vaultStateKey },
-                title = {
-                    Text(
-                        if (vaultCapabilities.requiresSetup) "Create master passphrase"
-                        else "Unlock vault"
-                    )
-                },
-                text = {
-                    Column {
-                        Text(
-                            if (vaultCapabilities.requiresSetup) {
-                                "No Secret Portal was found, so credentials are sealed with " +
-                                    "a master passphrase (Argon2id). Choose one — it is not stored."
-                            } else {
-                                "Enter your master passphrase to unlock saved credentials."
-                            }
+            if (showEditPathPrompt) {
+                var pathText by remember { mutableStateOf("") }
+                AlertDialog(
+                    onDismissRequest = { showEditPathPrompt = false },
+                    title = { Text("Open remote file") },
+                    text = {
+                        DesktopTextField(
+                            value = pathText,
+                            onValueChange = { pathText = it },
+                            label = "Remote path",
+                            placeholder = "/etc/hosts or ~/notes.txt",
                         )
-                        OutlinedTextField(
-                            value = vaultPassword,
-                            onValueChange = { vaultPassword = it },
-                            label = { Text("Master passphrase") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                        )
-                        unlockError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        enabled = vaultPassword.isNotEmpty(),
-                        onClick = {
-                            val pw = vaultPassword.toCharArray()
-                            vaultPassword = ""
-                            scope.launch {
-                                masterKey.unlockWithPassphrase(pw).fold(
-                                    onSuccess = {
-                                        unlockError = null
-                                        unlockDismissedForState = vaultStateKey
-                                    },
-                                    onFailure = {
-                                        unlockError = "Could not unlock: ${it.message}"
-                                    },
-                                )
-                                pw.fill('\u0000')
-                            }
-                        },
-                    ) { Text(if (vaultCapabilities.requiresSetup) "Create & unlock" else "Unlock") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { unlockDismissedForState = vaultStateKey }) { Text("Not now") }
-                },
-            )
-        }
-
-        passwordPromptFor?.let { host ->
-            var password by remember { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { passwordPromptFor = null },
-                title = { Text("Password for ${host.username}@${host.hostname}") },
-                text = {
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = { Text("Password (sealed into the vault on connect)") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        passwords[host.id] = password
-                        passwordPromptFor = null
-                        // Upgrade the legacy row in place so the next connect needs no prompt.
-                        scope.launch {
-                            runCatching {
-                                val credential = withContext(Dispatchers.IO) {
-                                    container.credentialDao.getById(host.credentialId)
-                                }
-                                if (credential != null) {
-                                    withContext(Dispatchers.IO) {
-                                        credentialResolver.sealIntoExisting(
-                                            credential,
-                                            password.toByteArray(Charsets.UTF_8),
+                    },
+                    confirmButton = {
+                        TextButton(
+                            enabled = pathText.isNotBlank(),
+                            onClick = {
+                                val tab = tabs.firstOrNull { it.id == editTabId }
+                                val path = pathText.trim()
+                                showEditPathPrompt = false
+                                if (tab != null) {
+                                    scope.launch {
+                                        val buffer = java.io.ByteArrayOutputStream()
+                                        val result = tab.session.downloadFile(
+                                            path,
+                                            io.github.lordofpolls.shellwave.platform.LocalSaveRef(
+                                                displayName = path.substringAfterLast('/').ifBlank { "file" },
+                                                opener = { buffer },
+                                            ),
+                                        )
+                                        result.fold(
+                                            onSuccess = {
+                                                editRemotePath = path
+                                                editRemoteText = buffer.toString(Charsets.UTF_8.name())
+                                            },
+                                            onFailure = { editorError = "Download failed: ${it.message}" },
                                         )
                                     }
                                 }
+                            },
+                        ) { Text("Open") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showEditPathPrompt = false }) { Text("Cancel") }
+                    },
+                )
+            }
+            val editingPath = editRemotePath
+            val editingText = editRemoteText
+            if (editingPath != null && editingText != null) {
+                io.github.lordofpolls.shellwave.feature.session.RemoteTextEditorDialog(
+                    title = editingPath,
+                    initialText = editingText,
+                    onSave = { newText ->
+                        val tab = tabs.firstOrNull { it.id == editTabId }
+                        if (tab != null) {
+                            scope.launch {
+                                val bytes = newText.toByteArray(Charsets.UTF_8)
+                                val result = tab.session.uploadFile(
+                                    editingPath,
+                                    io.github.lordofpolls.shellwave.platform.LocalFileRef(
+                                        displayName = editingPath.substringAfterLast('/').ifBlank { "file" },
+                                        sizeBytes = bytes.size.toLong(),
+                                        opener = { java.io.ByteArrayInputStream(bytes) },
+                                    ),
+                                    permissions = io.github.lordofpolls.shellwave.ssh.POSIX_FILE_DEFAULT_PERMISSIONS,
+                                )
+                                result.fold(
+                                    onSuccess = {
+                                        editRemotePath = null
+                                        editRemoteText = null
+                                    },
+                                    onFailure = { editorError = "Save failed: ${it.message}" },
+                                )
                             }
                         }
-                        connect(host, AuthMethod.Password(password))
-                    }) { Text("Connect") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { passwordPromptFor = null }) { Text("Cancel") }
-                },
-            )
-        }
+                    },
+                    onClose = {
+                        editRemotePath = null
+                        editRemoteText = null
+                    },
+                )
+            }
+            editorError?.let { errorText ->
+                AlertDialog(
+                    onDismissRequest = { editorError = null },
+                    title = { Text("Remote editor") },
+                    text = {
+                        Text(errorText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { editorError = null }) { Text("OK") }
+                    },
+                )
+            }
 
-        val verification by gate.pending.collectAsState()
-        verification.values.firstOrNull()?.let { request ->
-            AlertDialog(
-                onDismissRequest = { request.decide(false) },
-                title = { Text(if (request.isMismatch) "Host key changed!" else "Verify host key") },
-                text = {
-                    Text(
-                        buildString {
-                            append("${request.hostname}\n")
-                            append("Type: ${request.keyType}\n")
-                            append("SHA256: ${request.fingerprint}\n")
-                            if (request.isMismatch) {
-                                append("\nThis key differs from the trusted one. " +
-                                    "Only continue if you expected the rotation.")
+            if (showShortcuts) {
+                AlertDialog(
+                    onDismissRequest = { showShortcuts = false },
+                    title = { Text("Keyboard shortcuts") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                SectionLabel("App shortcuts (never steal PTY keys)")
+                                ShortcutRow("Copy selection", "Ctrl+Shift+C")
+                                ShortcutRow("Paste", "Ctrl+Shift+V")
+                                ShortcutRow("New tab (add host)", "Ctrl+Shift+T")
+                                ShortcutRow("Close tab", "Ctrl+Shift+W")
+                                ShortcutRow("Cycle tabs", "Ctrl+Tab / Ctrl+Shift+Tab")
+                                ShortcutRow("Toggle quick bar", "Ctrl+Shift+K")
+                                ShortcutRow("Font zoom / reset", "Ctrl+= / Ctrl+- / Ctrl+0")
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                SectionLabel("Terminal keys pass through unchanged")
+                                Text(
+                                    "Ctrl+C/D/Z/L/R, Alt+*, Tab, Esc, F1–F12.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                SectionLabel("Mouse")
+                                Text(
+                                    "Drag to select (copies to PRIMARY), double-click word, triple-click line, " +
+                                        "middle-click pastes PRIMARY, Ctrl+click opens links, right-click menu.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showShortcuts = false }) { Text("Close") }
+                    },
+                )
+            }
+            if (showAbout) {
+                AlertDialog(
+                    onDismissRequest = { showAbout = false },
+                    title = { Text("ShellSurge for Linux") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Wordmark()
+                            Text(
+                                "SSH and terminal client with embedded Tailscale (tsnet), sharing its engine, " +
+                                    "vault and configuration format with the Android app.",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                "Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                "Terminal engine: vendored Termux terminal-core (GPLv3, see terminal-core/VENDORING.md).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                "Full third-party notices ship in the NOTICE file of the source distribution.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showAbout = false }) { Text("Close") }
+                    },
+                )
+            }
+
+            browseTabId?.let { tabId ->
+                tabs.firstOrNull { it.id == tabId }?.let { tab ->
+                    SftpBrowserDialog(
+                        session = tab.session,
+                        fileTransfer = container.platformFileTransfer,
+                        onDismiss = { browseTabId = null },
                     )
-                },
-                confirmButton = {
-                    TextButton(onClick = { request.decide(true) }) { Text("Trust") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { request.decide(false) }) { Text("Reject") }
-                },
-            )
-        }
+                }
+            }
 
-        if (confirmClose) {
-            AlertDialog(
-                onDismissRequest = { confirmClose = false },
-                title = { Text("Close ShellSurge?") },
-                text = { Text("Active SSH sessions will be disconnected.") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        tabs.forEach { it.session.disconnect() }
-                        exitApplication()
-                    }) { Text("Disconnect and quit") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { confirmClose = false }) { Text("Cancel") }
-                },
-            )
+            tunnelsHost?.let { host ->
+                @Suppress("UNUSED_EXPRESSION")
+                tunnelsVersion // read so manager-driven recomposition refreshes the dialog
+                val hostTab = tabs.firstOrNull { it.hostId == host.id }
+                TunnelsDialog(
+                    host = host,
+                    forwardManager = hostTab?.forwardManager,
+                    scope = scope,
+                    loadForwards = {
+                        withContext(Dispatchers.IO) { container.portForwardDao.getForHost(host.id) }
+                    },
+                    onCreateForward = { forward ->
+                        withContext(Dispatchers.IO) { container.portForwardDao.insert(forward) }
+                    },
+                    onDismiss = { tunnelsHost = null },
+                )
+            }
+
+            scriptsHost?.let { host ->
+                ScriptsDialog(
+                    host = host,
+                    scriptRunner = scriptRunner,
+                    resolveAuth = { resolveAuthForHost(it) },
+                    onInsertRun = { run ->
+                        withContext(Dispatchers.IO) { container.scriptRunDao.insert(run) }
+                    },
+                    onCreateScript = { script ->
+                        withContext(Dispatchers.IO) { container.scriptDao.insert(script) }
+                    },
+                    onDismiss = { scriptsHost = null },
+                    scripts = allScripts.filter { it.targetHostId == host.id || it.targetHostId == null },
+                )
+            }
+
+            // Master-key unlock/setup (T034): shown while the passphrase vault is locked or
+            // uninitialized, until dismissed for this exact state (a later lock re-shows it).
+            val vaultStateKey = "${vaultCapabilities.mode}-${vaultCapabilities.lockState}"
+            val vaultLocked = vaultCapabilities.requiresSetup ||
+                (vaultCapabilities.mode == io.github.lordofpolls.shellwave.core.crypto.VaultUnlockMode.PASSPHRASE &&
+                    !vaultCapabilities.isUnlocked)
+            if (vaultLocked && unlockDismissedForState != vaultStateKey) {
+                var vaultPassword by remember(vaultStateKey) { mutableStateOf("") }
+                AlertDialog(
+                    onDismissRequest = { unlockDismissedForState = vaultStateKey },
+                    title = {
+                        Text(
+                            if (vaultCapabilities.requiresSetup) "Create master passphrase"
+                            else "Unlock vault"
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                if (vaultCapabilities.requiresSetup) {
+                                    "No Secret Portal was found, so credentials are sealed with " +
+                                        "a master passphrase (Argon2id). Choose one — it is not stored."
+                                } else {
+                                    "Enter your master passphrase to unlock saved credentials."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            DesktopTextField(
+                                value = vaultPassword,
+                                onValueChange = { vaultPassword = it },
+                                label = "Master passphrase",
+                                password = true,
+                                isError = unlockError != null,
+                                supportingText = unlockError,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            enabled = vaultPassword.isNotEmpty(),
+                            onClick = {
+                                val pw = vaultPassword.toCharArray()
+                                vaultPassword = ""
+                                scope.launch {
+                                    masterKey.unlockWithPassphrase(pw).fold(
+                                        onSuccess = {
+                                            unlockError = null
+                                            unlockDismissedForState = vaultStateKey
+                                        },
+                                        onFailure = {
+                                            unlockError = "Could not unlock: ${it.message}"
+                                        },
+                                    )
+                                    pw.fill('\u0000')
+                                }
+                            },
+                        ) { Text(if (vaultCapabilities.requiresSetup) "Create & unlock" else "Unlock") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { unlockDismissedForState = vaultStateKey }) { Text("Not now") }
+                    },
+                )
+            }
+
+            passwordPromptFor?.let { host ->
+                var password by remember { mutableStateOf("") }
+                AlertDialog(
+                    onDismissRequest = { passwordPromptFor = null },
+                    title = { Text("Password for ${host.username}@${host.hostname}") },
+                    text = {
+                        DesktopTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            label = "Password",
+                            password = true,
+                            supportingText = "Sealed into the vault on connect.",
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            passwords[host.id] = password
+                            passwordPromptFor = null
+                            // Upgrade the legacy row in place so the next connect needs no prompt.
+                            scope.launch {
+                                runCatching {
+                                    val credential = withContext(Dispatchers.IO) {
+                                        container.credentialDao.getById(host.credentialId)
+                                    }
+                                    if (credential != null) {
+                                        withContext(Dispatchers.IO) {
+                                            credentialResolver.sealIntoExisting(
+                                                credential,
+                                                password.toByteArray(Charsets.UTF_8),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            connect(host, AuthMethod.Password(password))
+                        }) { Text("Connect") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { passwordPromptFor = null }) { Text("Cancel") }
+                    },
+                )
+            }
+
+            val verification by gate.pending.collectAsState()
+            verification.values.firstOrNull()?.let { request ->
+                AlertDialog(
+                    onDismissRequest = { request.decide(false) },
+                    title = { Text(if (request.isMismatch) "Host key changed!" else "Verify host key") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            MachineText(
+                                request.hostname,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (request.isMismatch) StatusColors.crit() else MaterialTheme.colorScheme.onSurface,
+                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("Type", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                MachineText(request.keyType, style = MaterialTheme.typography.bodyMedium)
+                            }
+                            FingerprintBlock(request.fingerprint)
+                            if (request.isMismatch) {
+                                Text(
+                                    "This key differs from the trusted one. Only continue if you expected the rotation.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = StatusColors.crit(),
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { request.decide(true) }) { Text("Trust") }
+                    },
+                    dismissButton = {
+                        DestructiveTextButton("Reject", onClick = { request.decide(false) })
+                    },
+                )
+            }
+
+            if (confirmClose) {
+                AlertDialog(
+                    onDismissRequest = { confirmClose = false },
+                    title = { Text("Close ShellSurge?") },
+                    text = { Text("Active SSH sessions will be disconnected.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            tabs.forEach { it.session.disconnect() }
+                            exitApplication()
+                        }) { Text("Disconnect and quit") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmClose = false }) { Text("Cancel") }
+                    },
+                )
+            }
         }
     }
 }
@@ -1240,160 +1528,16 @@ private data class DesktopTab(
 )
 
 
-@Composable
-private fun HostSidebar(
-    hosts: List<HostEntity>,
-    onAddHost: () -> Unit,
-    onConnect: (HostEntity) -> Unit,
-    onScripts: (HostEntity) -> Unit = {},
-    onTunnels: (HostEntity) -> Unit = {},
-    groups: List<io.github.lordofpolls.shellwave.core.db.entities.GroupEntity> = emptyList(),
-    searchQuery: String = "",
-    onSearchChange: (String) -> Unit = {},
-    onEdit: (HostEntity) -> Unit = {},
-    onDeleteRequest: (HostEntity) -> Unit = {},
-    onImportSshConfig: () -> Unit = {},
-    onLockVault: () -> Unit = {},
-    vaultUnlocked: Boolean = true,
-    vaultIdleMinutes: Int = DesktopMasterKeyProvider.DEFAULT_IDLE_LOCK_MINUTES,
-    onVaultIdleMinutesChange: (Int) -> Unit = {},
-    tailscaleBackend: TailscaleBackend? = null,
-    linkOpener: PlatformLinkOpener? = null,
-    keyValueStore: KeyValueStore? = null,
-    aiSettings: (@Composable () -> Unit)? = null,
-    onExportConfig: () -> Unit = {},
-    onImportConfig: () -> Unit = {},
-    onShowShortcuts: () -> Unit = {},
-    onShowAbout: () -> Unit = {},
-    collapsed: Boolean = false,
-    onToggleCollapsed: () -> Unit = {},
-    modifier: Modifier = Modifier,
-) {
-    if (collapsed) {
-        Column(
-            modifier
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(4.dp),
-        ) {
-            TextButton(onClick = onToggleCollapsed) { Text("»") }
-            hosts.forEach { host ->
-                TextButton(onClick = onToggleCollapsed) {
-                    Text((host.label ?: host.hostname).take(1).uppercase())
-                }
-            }
-        }
-        return
-    }
-    Column(
-        modifier
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(8.dp)
-            .verticalScroll(rememberScrollState()),
-    ) {
-        Row {
-            TextButton(onClick = onToggleCollapsed) { Text("«") }
-            Text("Hosts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
-        }
-        Spacer(Modifier.padding(4.dp))
-        io.github.lordofpolls.shellwave.feature.host.HostListPane(
-            hosts = hosts,
-            groups = groups,
-            searchQuery = searchQuery,
-            onSearchChange = onSearchChange,
-            onConnect = onConnect,
-            onEdit = onEdit,
-            onDeleteRequest = onDeleteRequest,
-            onScripts = onScripts,
-            onTunnels = onTunnels,
-            onAddHost = onAddHost,
-            onImportConfig = onImportSshConfig,
-            scrollable = false,
-        )
-        if (vaultUnlocked) {
-            Spacer(Modifier.padding(6.dp))
-            Button(onClick = onLockVault, modifier = Modifier.fillMaxWidth()) {
-                Text("Lock Vault")
-            }
-            var idleText by remember(vaultIdleMinutes) { mutableStateOf(vaultIdleMinutes.toString()) }
-            Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                OutlinedTextField(
-                    value = idleText,
-                    onValueChange = { idleText = it.filter { c -> c.isDigit() } },
-                    label = { Text("Idle lock (min, 0=never)") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    enabled = idleText.toIntOrNull() != null,
-                    onClick = { idleText.toIntOrNull()?.let(onVaultIdleMinutesChange) },
-                ) { Text("Apply") }
-            }
-        }
-        if (tailscaleBackend != null && linkOpener != null && keyValueStore != null) {
-            Spacer(Modifier.padding(8.dp))
-            TailscalePanel(
-                backend = tailscaleBackend,
-                linkOpener = linkOpener,
-                prefs = keyValueStore,
-            )
-        }
-        aiSettings?.invoke()
-        Spacer(Modifier.padding(6.dp))
-        Row {
-            TextButton(onClick = onExportConfig) { Text("Export config") }
-            TextButton(onClick = onImportConfig) { Text("Import config") }
-        }
-        Row {
-            TextButton(onClick = onShowShortcuts) { Text("Keyboard shortcuts") }
-            TextButton(onClick = onShowAbout) { Text("About") }
-        }
-    }
-}
-
-@Composable
-private fun TabStrip(
-    tabs: List<DesktopTab>,
-    selectedId: Long?,
-    onSelect: (Long) -> Unit,
-    onClose: (Long) -> Unit,
-    splitId: Long? = null,
-    onToggleSplit: (Long) -> Unit = {},
-) {
-    Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-    ) {
-        tabs.forEach { tab ->
-            val selected = tab.id == selectedId
-            Row(
-                Modifier
-                    .clickable { onSelect(tab.id) }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                    .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent),
-            ) {
-                Text(tab.label, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    if (splitId == tab.id) " ⧉" else " ☐",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (splitId == tab.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.clickable { onToggleSplit(tab.id) }.padding(horizontal = 2.dp),
-                )
-                Text(
-                    "  ✕",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.clickable { onClose(tab.id) }.padding(horizontal = 4.dp),
-                )
-            }
-        }
-    }
-}
-
 /** One pane of a possibly-split terminal area (T025): binds a tab to its view. */
 @Composable
 private fun TerminalPaneForTab(
     tab: DesktopTab,
+    profile: TerminalProfileEntity,
     fontSizeSp: Float,
+    quickBarVisible: Boolean,
+    quickBarKeys: List<QuickBarKey>,
+    quickBarRows: Int,
+    onToggleQuickBar: () -> Unit,
     clipboard: PlatformClipboard,
     linkOpener: io.github.lordofpolls.shellwave.platform.PlatformLinkOpener,
     onFontZoom: (Float) -> Unit,
@@ -1406,7 +1550,12 @@ private fun TerminalPaneForTab(
 ) {
     DesktopTerminalView(
         session = tab.session,
+        profile = profile,
         fontSizeSp = fontSizeSp,
+        quickBarVisible = quickBarVisible,
+        quickBarKeys = quickBarKeys,
+        quickBarRows = quickBarRows,
+        onToggleQuickBar = onToggleQuickBar,
         clipboard = clipboard,
         linkOpener = linkOpener,
         onFontZoom = onFontZoom,
@@ -1422,7 +1571,12 @@ private fun TerminalPaneForTab(
 @Composable
 private fun DesktopTerminalView(
     session: DesktopSshSession,
+    profile: TerminalProfileEntity,
     fontSizeSp: Float,
+    quickBarVisible: Boolean,
+    quickBarKeys: List<QuickBarKey>,
+    quickBarRows: Int,
+    onToggleQuickBar: () -> Unit,
     clipboard: PlatformClipboard,
     linkOpener: io.github.lordofpolls.shellwave.platform.PlatformLinkOpener,
     onFontZoom: (Float) -> Unit,
@@ -1438,29 +1592,97 @@ private fun DesktopTerminalView(
     }
     val status by session.status.collectAsState()
     val frame by session.frame.collectAsState()
+    // Bell: VIBRATE mode (the desktop reading of Android's haptic) flashes a chip; the session
+    // already gated SILENT/NOTIFY at the source.
+    val bellTick by session.bell.collectAsState()
+    var bellVisible by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(bellTick) {
+        if (bellTick > 0L) {
+            bellVisible = true
+            kotlinx.coroutines.delay(1500L)
+            bellVisible = false
+        }
+    }
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-    val renderer = remember { io.github.lordofpolls.shellwave.terminal.DrawScopeTerminalRenderer() }
+    val fontFamily = TerminalFontFamily.fromStored(profile.fontFamily).asComposeFontFamily()
+    val renderer = remember(profile.lineHeightMultiplier) {
+        io.github.lordofpolls.shellwave.terminal.DrawScopeTerminalRenderer(profile.lineHeightMultiplier)
+    }
     val textStyle = androidx.compose.ui.text.TextStyle(
         fontSize = fontSizeSp.sp,
-        fontFamily = io.github.lordofpolls.shellwave.ui.design.ChromeMonoFontFamily,
+        fontFamily = fontFamily,
     )
+    // Quick-bar latches: one-shot modifiers for the next key from the bar OR the physical
+    // keyboard (Android's latch rule, SessionsScreen:917-940). Hidden bar or dead session
+    // clears them, Android's keyBarHidden LaunchedEffect.
+    var ctrlLatched by remember(session) { mutableStateOf(false) }
+    var altLatched by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(quickBarVisible, status) {
+        if (!quickBarVisible || status is DesktopSshSession.Status.Disconnected ||
+            status is DesktopSshSession.Status.Failed
+        ) {
+            ctrlLatched = false
+            altLatched = false
+        }
+    }
+
     val focusRequester = remember(session) { FocusRequester() }
     var topRow by remember(session) { mutableStateOf(0) }
     var lastGrid by remember(session) { mutableStateOf(80 to 24) }
     val scope = rememberCoroutineScope()
 
+    // Android SessionsScreen.sendText/sendSpecialKey, verbatim semantics, as view-local helpers
+    // so the quick bar and the physical-key path share them.
+    fun sendQuickText(text: String) {
+        val bytes = quickBarTextBytes(text, ctrlLatched, altLatched)
+        if (text.isNotEmpty()) {
+            ctrlLatched = false
+            altLatched = false
+        }
+        if (bytes.isNotEmpty()) session.writeInput(bytes)
+    }
+
+    fun sendQuickSpecial(keyCode: Int) {
+        val emu = session.emulator
+        when (
+            val output = quickBarSpecialOutput(
+                keyCode = keyCode,
+                ctrlLatched = ctrlLatched,
+                altLatched = altLatched,
+                cursorApp = emu?.isCursorKeysApplicationMode ?: false,
+                keypadApp = emu?.isKeypadApplicationMode ?: false,
+                mouseTracking = session.mouseMode.value.isMouseTrackingActive,
+                altBuffer = emu?.isAlternateBufferActive() ?: false,
+            )
+        ) {
+            is QuickBarOutput.Scroll -> {
+                val maxScrollback = emu?.screen?.activeTranscriptRows ?: 0
+                topRow = (topRow + output.lines).coerceIn(-maxScrollback, 0)
+            }
+            is QuickBarOutput.Bytes -> if (output.bytes.isNotEmpty()) session.writeInput(output.bytes)
+            null -> Unit
+        }
+        // Android clears the latches before it even computes the code: a latch buys exactly one key.
+        ctrlLatched = false
+        altLatched = false
+    }
+
     LaunchedEffect(session) { runCatching { focusRequester.requestFocus() } }
 
     Column(Modifier.fillMaxSize()) {
+        TerminalToolbar(
+            label = session.label,
+            status = status,
+            bellVisible = bellVisible,
+            onEditRemoteFile = onEditRemoteFile,
+            onBrowseFiles = onBrowseFiles,
+        )
         BoxWithStatus(status, session.label)
-        Row {
-            TextButton(onClick = onEditRemoteFile) { Text("Open remote file…") }
-            TextButton(onClick = onBrowseFiles) { Text("Browse files…") }
-        }
         androidx.compose.foundation.layout.Box(
             Modifier
-                .fillMaxSize()
-                .background(Color(0xFF1A1A1A))
+                .weight(1f)
+                // Black, as on Android (`SessionsScreen`); the renderer paints the palette over it.
+                .background(Color.Black)
                 .focusRequester(focusRequester)
                 .focusable()
                 .onPreviewKeyEvent { event ->
@@ -1488,6 +1710,7 @@ private fun DesktopTerminalView(
                             }
                             Key.T -> { onNewTab(); return@onPreviewKeyEvent true }
                             Key.W -> { onCloseTab(); return@onPreviewKeyEvent true }
+                            Key.K -> { onToggleQuickBar(); return@onPreviewKeyEvent true }
                             Key.Tab -> { onCycleTab(-1); return@onPreviewKeyEvent true }
                             else -> Unit
                         }
@@ -1497,22 +1720,28 @@ private fun DesktopTerminalView(
                             Key.Tab -> { onCycleTab(1); return@onPreviewKeyEvent true }
                             Key.Equals -> { onFontZoom(1f); return@onPreviewKeyEvent true }
                             Key.Minus -> { onFontZoom(-1f); return@onPreviewKeyEvent true }
-                            Key.Zero -> { onFontZoom(14f - fontSizeSp); return@onPreviewKeyEvent true }
+                            Key.Zero -> { onFontZoom(profile.fontSizeSp - fontSizeSp); return@onPreviewKeyEvent true }
                             else -> Unit
                         }
                     }
 
+                    // A latched quick-bar modifier applies to the next physical key too, and both
+                    // latches are spent by whichever key arrives first (mouse or keyboard).
+                    val effectiveCtrl = ctrl || ctrlLatched
+                    val effectiveAlt = alt || altLatched
                     val emu = session.emulator ?: return@onPreviewKeyEvent false
                     val bytes = DesktopKeyCapture.ptyBytes(
                         key = key,
-                        ctrl = ctrl,
-                        alt = alt,
+                        ctrl = effectiveCtrl,
+                        alt = effectiveAlt,
                         shift = shift,
                         nativeCodePoint = event.utf16CodePoint,
                         cursorApp = emu.isCursorKeysApplicationMode,
                         keypadApp = emu.isKeypadApplicationMode,
                     ) ?: return@onPreviewKeyEvent false
                     topRow = 0 // typing always returns to the live bottom, like every terminal
+                    ctrlLatched = false
+                    altLatched = false
                     session.writeInput(bytes)
                     true
                 }
@@ -1557,751 +1786,24 @@ private fun DesktopTerminalView(
                 topRowProvider = { topRow },
             )
         }
-    }
-}
 
-/**
- * Embedded-tailnet section (T040): start/stop/logout, interactive sign-in URL, peer list
- * with subnet-route badges and per-peer ping, and loopback forward management. The auth
- * key is passed to the backend (which seals it) and never written to prefs in plaintext.
- */
-@Composable
-private fun TailscalePanel(
-    backend: TailscaleBackend,
-    linkOpener: PlatformLinkOpener,
-    prefs: KeyValueStore,
-) {
-    val status by backend.status.collectAsState()
-    val peers by backend.peers.collectAsState()
-    val forwards by backend.forwards.collectAsState()
-    val scope = rememberCoroutineScope()
-
-    var hostname by remember {
-        mutableStateOf(prefs.getString("tailscale.hostname", "shellsurge-desktop") ?: "shellsurge-desktop")
-    }
-    var controlUrl by remember {
-        mutableStateOf(prefs.getString("tailscale.controlUrl", "") ?: "")
-    }
-    var authKey by remember { mutableStateOf("") }
-    var pingSummary by remember { mutableStateOf<String?>(null) }
-    var forwardHost by remember { mutableStateOf("") }
-    var forwardPort by remember { mutableStateOf("22") }
-
-    Column(Modifier.fillMaxWidth()) {
-        Text("Tailnet (embedded)", style = MaterialTheme.typography.titleMedium)
-        Text(
-            buildString {
-                append("State: ${status.state}")
-                status.selfHostname?.let { append(" · $it") }
-                status.selfIp?.let { append(" · $it") }
-                if (status.proxyPort > 0) append(" · proxy :${status.proxyPort}")
-            },
-            style = MaterialTheme.typography.bodySmall,
-        )
-        status.lastError?.takeIf { it.isNotBlank() }?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-        }
-        if (status.needsLogin && !status.authUrl.isNullOrBlank()) {
-            TextButton(onClick = {
-                val url = status.authUrl!!
-                scope.launch { linkOpener.openExternalUrl(url) }
-            }) { Text("Open sign-in page") }
-        }
-        OutlinedTextField(
-            hostname, { hostname = it },
-            label = { Text("Node hostname") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            controlUrl, { controlUrl = it },
-            label = { Text("Control URL (blank = Tailscale)") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            authKey, { authKey = it },
-            label = { Text("Auth key (optional, sealed on Start)") },
-            visualTransformation = PasswordVisualTransformation(), singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row {
-            Button(
-                enabled = !status.isActive,
-                onClick = {
-                    prefs.putString("tailscale.hostname", hostname.trim())
-                    prefs.putString("tailscale.controlUrl", controlUrl.trim())
-                    val key = authKey.trim().ifBlank { null }
-                    scope.launch {
-                        backend.start(
-                            TailscaleConfig(
-                                enabled = true,
-                                hostname = hostname.trim(),
-                                controlUrl = controlUrl.trim(),
-                                authKeyPresent = key != null ||
-                                    prefs.getBoolean("tailscale.authKeyPresent", false),
-                            ),
-                            authKey = key,
-                        ).onSuccess {
-                            if (key != null) prefs.putBoolean("tailscale.authKeyPresent", true)
-                            authKey = ""
-                        }
-                    }
-                },
-            ) { Text("Start") }
-            Spacer(Modifier.width(6.dp))
-            TextButton(enabled = status.isActive, onClick = { scope.launch { backend.stop() } }) {
-                Text("Stop")
-            }
-            TextButton(enabled = status.isActive, onClick = { scope.launch { backend.logout() } }) {
-                Text("Logout")
-            }
-        }
-
-        if (peers.isNotEmpty()) {
-            Spacer(Modifier.padding(4.dp))
-            Text("Peers (click to ping)", style = MaterialTheme.typography.titleSmall)
-            peers.forEach { peer ->
-                Column(
-                    Modifier.fillMaxWidth()
-                        .clickable {
-                            pingSummary = "Pinging ${peer.primaryAddress}…"
-                            scope.launch {
-                                val r = backend.pingPeer(peer.primaryAddress)
-                                pingSummary = if (r.isSuccess) {
-                                    "${r.nodeName.ifBlank { peer.hostName }}: ${r.latencyMs} ms" +
-                                        " (${if (r.direct) "direct" else "relay ${r.derpRegionCode}"})" +
-                                        " via ${r.endpoint.ifBlank { r.ip }}"
-                                } else {
-                                    "Ping to ${peer.hostName} failed: ${r.error}"
-                                }
-                            }
-                        }
-                        .padding(vertical = 3.dp),
-                ) {
-                    Text(
-                        "${if (peer.online) "●" else "○"} ${peer.hostName} · ${peer.primaryAddress}",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    if (peer.primaryRoutes.isNotEmpty()) {
-                        Text(
-                            "routes: ${peer.primaryRoutes.joinToString(" · ")}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            }
-        }
-        pingSummary?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
-        }
-
-        Spacer(Modifier.padding(4.dp))
-        Text("Port forwards", style = MaterialTheme.typography.titleSmall)
-        forwards.forEach { forward ->
-            Row(Modifier.fillMaxWidth()) {
-                Text(
-                    "127.0.0.1:${forward.localPort} → ${forward.targetHost}:${forward.targetPort}",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { scope.launch { backend.stopTcpForward(forward.localPort) } }) {
-                    Text("Stop")
-                }
-            }
-        }
-        Row {
-            OutlinedTextField(
-                forwardHost, { forwardHost = it },
-                label = { Text("Target host") }, singleLine = true,
-                modifier = Modifier.weight(1f),
+        if (quickBarVisible) {
+            androidx.compose.material3.HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
             )
-            OutlinedTextField(
-                forwardPort, { forwardPort = it.filter { c -> c.isDigit() } },
-                label = { Text("Port") }, singleLine = true,
-                modifier = Modifier.width(80.dp),
+            DesktopQuickBar(
+                keys = quickBarKeys,
+                rows = quickBarRows,
+                ctrlLatched = ctrlLatched,
+                altLatched = altLatched,
+                onCtrlToggle = { ctrlLatched = !ctrlLatched },
+                onAltToggle = { altLatched = !altLatched },
+                onSpecialKey = ::sendQuickSpecial,
+                onMacro = ::sendQuickText,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
             )
-            TextButton(
-                enabled = status.isRunning && forwardHost.isNotBlank() && forwardPort.toIntOrNull() != null,
-                onClick = {
-                    scope.launch { backend.startTcpForward(forwardHost.trim(), forwardPort.toInt()) }
-                },
-            ) { Text("Add") }
         }
     }
-}
-
-/** Param definition decoded from `ScriptEntity.paramsJson` (same wire format as Android's). */
-private data class DesktopScriptParam(
-    val name: String,
-    val type: String = "TEXT",
-    val label: String = name,
-    val choices: List<String> = emptyList(),
-)
-
-private fun decodeDesktopScriptParams(json: String): List<DesktopScriptParam> {
-    if (json.isBlank()) return emptyList()
-    val root = runCatching {
-        kotlinx.serialization.json.Json.parseToJsonElement(json)
-    }.getOrNull() ?: return emptyList()
-    val arr = root as? kotlinx.serialization.json.JsonArray ?: return emptyList()
-    return arr.mapNotNull { el ->
-        val obj = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
-        fun str(key: String): String? =
-            (obj[key] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNullCompat()
-        val name = str("name") ?: return@mapNotNull null
-        val choices = (obj["choices"] as? kotlinx.serialization.json.JsonArray)
-            ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNullCompat() }
-            ?: emptyList()
-        DesktopScriptParam(
-            name = name,
-            type = str("type") ?: "TEXT",
-            label = str("label") ?: name,
-            choices = choices,
-        )
-    }
-}
-
-private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullCompat(): String? =
-    if (this is kotlinx.serialization.json.JsonNull) null else content
-
-private fun redactSecrets(text: String, secrets: List<String>): String =
-    secrets.fold(text) { acc, s -> if (s.isEmpty()) acc else acc.replace(s, "[REDACTED]") }
-
-/**
- * Saved-scripts dialog for one host (T044): run CAPTURE-mode scripts through the shared
- * `ScriptRunner`, substitute `{{params}}` (SECRET values redacted from persisted output),
- * record `ScriptRunEntity` history, and create simple new scripts. Full editor parity
- * (param definitions UI, templates, attach/send modes) remains with the shared feature
- * screens (T024).
- */
-@Composable
-private fun ScriptsDialog(
-    host: HostEntity,
-    scriptRunner: io.github.lordofpolls.shellwave.ssh.ScriptRunner,
-    resolveAuth: suspend (HostEntity) -> AuthMethod?,
-    onInsertRun: suspend (io.github.lordofpolls.shellwave.core.db.entities.ScriptRunEntity) -> Unit,
-    onCreateScript: suspend (io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity) -> Unit,
-    onDismiss: () -> Unit,
-    scripts: List<io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity>,
-) {
-    val scope = rememberCoroutineScope()
-    var runningScript by remember { mutableStateOf<io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity?>(null) }
-    var paramValues by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var resultText by remember { mutableStateOf<String?>(null) }
-    var newName by remember { mutableStateOf("") }
-    var newSnippet by remember { mutableStateOf("") }
-    var confirmed by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Scripts for ${host.label ?: host.hostname}") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (scripts.isEmpty()) {
-                    Text("No saved scripts target this host yet.")
-                }
-                scripts.forEach { script ->
-                    Row(Modifier.fillMaxWidth()) {
-                        Text(script.name, Modifier.weight(1f))
-                        TextButton(onClick = {
-                            runningScript = script
-                            confirmed = !script.confirmBeforeRun
-                            resultText = null
-                            paramValues = decodeDesktopScriptParams(script.paramsJson)
-                                .associate { it.name to "" }
-                        }) { Text("Run") }
-                    }
-                }
-
-                runningScript?.let { script ->
-                    val defs = decodeDesktopScriptParams(script.paramsJson)
-                    Text("Run “${script.name}”", style = MaterialTheme.typography.titleSmall)
-                    defs.forEach { def ->
-                        OutlinedTextField(
-                            value = paramValues[def.name] ?: "",
-                            onValueChange = { paramValues = paramValues + (def.name to it) },
-                            label = { Text(def.label) },
-                            singleLine = true,
-                            visualTransformation = if (def.type == "SECRET") {
-                                PasswordVisualTransformation()
-                            } else {
-                                androidx.compose.ui.text.input.VisualTransformation.None
-                            },
-                        )
-                    }
-                    if (script.confirmBeforeRun && !confirmed) {
-                        TextButton(onClick = { confirmed = true }) { Text("Confirm run") }
-                    }
-                    Button(
-                        enabled = confirmed,
-                        onClick = {
-                            val values = paramValues
-                            scope.launch {
-                                resultText = "Running…"
-                                val auth = resolveAuth(host)
-                                if (auth == null) {
-                                    resultText = "No usable credential for this host (unlock the vault or connect once interactively)."
-                                    return@launch
-                                }
-                                val command = io.github.lordofpolls.shellwave.core.util
-                                    .substituteParams(script.snippet, values)
-                                val startedAt = System.currentTimeMillis()
-                                val result = scriptRunner.runCapture(
-                                    "Script: ${script.name}",
-                                    host.hostname, host.port, host.username, auth, command,
-                                )
-                                val secrets = defs.filter { it.type == "SECRET" }
-                                    .mapNotNull { values[it.name] }.filter { it.isNotEmpty() }
-                                fun marked(text: String, truncated: Boolean) =
-                                    redactSecrets(if (truncated) text + "[truncated]" else text, secrets)
-                                val entity = io.github.lordofpolls.shellwave.core.db.entities.ScriptRunEntity(
-                                    scriptId = script.id,
-                                    startedAt = startedAt,
-                                    finishedAt = System.currentTimeMillis(),
-                                    exitStatus = result.exitStatus,
-                                    stdout = marked(result.stdout, result.stdoutTruncated),
-                                    stderr = marked(result.stderr, result.stderrTruncated),
-                                )
-                                onInsertRun(entity)
-                                resultText = buildString {
-                                    if (result.error != null) {
-                                        append("Error: ${result.error}\n")
-                                    } else {
-                                        append("Exit: ${result.exitStatus}\n")
-                                    }
-                                    if (!entity.stdout.isNullOrBlank()) append(entity.stdout)
-                                    if (!entity.stderr.isNullOrBlank()) append("\n[stderr] ${entity.stderr}")
-                                }
-                            }
-                        },
-                    ) { Text("Execute") }
-                }
-                resultText?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
-                }
-
-                Spacer(Modifier.padding(8.dp))
-                Text("New script", style = MaterialTheme.typography.titleSmall)
-                OutlinedTextField(newName, { newName = it }, label = { Text("Name") }, singleLine = true)
-                OutlinedTextField(
-                    newSnippet, { newSnippet = it },
-                    label = { Text("Snippet ({{param}} supported)") },
-                )
-                TextButton(
-                    enabled = newName.isNotBlank() && newSnippet.isNotBlank(),
-                    onClick = {
-                        scope.launch {
-                            onCreateScript(
-                                io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity(
-                                    name = newName.trim(),
-                                    icon = null,
-                                    color = null,
-                                    targetHostId = host.id,
-                                    snippet = newSnippet,
-                                    mode = "CAPTURE",
-                                    disconnectAfter = false,
-                                    paramsJson = "[]",
-                                    confirmBeforeRun = false,
-                                    createdAt = System.currentTimeMillis(),
-                                )
-                            )
-                            newName = ""
-                            newSnippet = ""
-                        }
-                    },
-                ) { Text("Save script") }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
-    )
-}
-
-/**
- * Port-forwards dialog for one host (T044): list stored forwards with live tunnel state
- * for the host's open tab, start/stop toggles through the tab's shared
- * `PortForwardManager`, and a create form (LOCAL/REMOTE/DYNAMIC).
- */
-@Composable
-private fun TunnelsDialog(
-    host: HostEntity,
-    tab: DesktopTab?,
-    scope: kotlinx.coroutines.CoroutineScope,
-    loadForwards: suspend () -> List<io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity>,
-    onCreateForward: suspend (io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var forwards by remember(host.id) {
-        mutableStateOf<List<io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity>>(emptyList())
-    }
-    var type by remember { mutableStateOf("LOCAL") }
-    var bindPort by remember { mutableStateOf("8080") }
-    var targetHost by remember { mutableStateOf("") }
-    var targetPort by remember { mutableStateOf("22") }
-    var autoStart by remember { mutableStateOf(false) }
-
-    LaunchedEffect(host.id) {
-        forwards = loadForwards()
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Tunnels for ${host.label ?: host.hostname}") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (tab == null) {
-                    Text("Connect to this host first to start or stop tunnels live.")
-                }
-                if (forwards.isEmpty()) {
-                    Text("No port forwards saved for this host yet.")
-                }
-                forwards.forEach { forward ->
-                    val tunnel = tab?.forwardManager?.tunnels?.get(forward.id)
-                    Row(Modifier.fillMaxWidth()) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "${forward.type} ${forward.bindAddress ?: "127.0.0.1"}:${forward.bindPort}" +
-                                    if (forward.type == "DYNAMIC") " (SOCKS5)" else
-                                        " → ${forward.targetHost}:${forward.targetPort}",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Text(
-                                tunnel?.let { "${it.state}${it.error?.let { e -> " — $e" } ?: ""}" } ?: "not started this session",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        if (tab != null) {
-                            val running = tunnel?.state == io.github.lordofpolls.shellwave.ssh.TunnelState.RUNNING
-                            TextButton(onClick = {
-                                scope.launch {
-                                    if (running) tab.forwardManager.stop(forward.id)
-                                    else tab.forwardManager.start(forward)
-                                }
-                            }) { Text(if (running) "Stop" else "Start") }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.padding(8.dp))
-                Text("New forward", style = MaterialTheme.typography.titleSmall)
-                Row {
-                    listOf("LOCAL", "REMOTE", "DYNAMIC").forEach { candidate ->
-                        RadioButton(type == candidate, { type = candidate })
-                        Text(candidate, Modifier.padding(top = 12.dp))
-                    }
-                }
-                OutlinedTextField(
-                    bindPort, { bindPort = it.filter { c -> c.isDigit() } },
-                    label = { Text("Bind port") }, singleLine = true,
-                )
-                if (type != "DYNAMIC") {
-                    OutlinedTextField(
-                        targetHost, { targetHost = it },
-                        label = { Text("Target host") }, singleLine = true,
-                    )
-                    OutlinedTextField(
-                        targetPort, { targetPort = it.filter { c -> c.isDigit() } },
-                        label = { Text("Target port") }, singleLine = true,
-                    )
-                }
-                Row {
-                    Checkbox(autoStart, { autoStart = it })
-                    Text("Start automatically on connect", Modifier.padding(top = 12.dp))
-                }
-                TextButton(
-                    enabled = bindPort.toIntOrNull() != null &&
-                        (type == "DYNAMIC" || (targetHost.isNotBlank() && targetPort.toIntOrNull() != null)),
-                    onClick = {
-                        scope.launch {
-                            onCreateForward(
-                                io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity(
-                                    hostId = host.id,
-                                    type = type,
-                                    bindAddress = "127.0.0.1",
-                                    bindPort = bindPort.toInt(),
-                                    targetHost = targetHost.trim().ifBlank { null },
-                                    targetPort = targetPort.toIntOrNull(),
-                                    autoStart = autoStart,
-                                )
-                            )
-                            forwards = loadForwards()
-                        }
-                    },
-                ) { Text("Save forward") }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
-    )
-}
-
-/**
- * AI provider settings (T053): provider/endpoint/model + sealed API key, separate
- * opt-in toggles for prompt refinement and automatic digests, HTTPS enforcement shared
- * with `AiProviderConfig.validationError`, and an off-device privacy banner whenever a
- * remote endpoint is enabled. Only non-secret fields reach prefs; the key is sealed
- * via `AiApiKeyStore` on save.
- */
-@Composable
-private fun AiSettingsPanel(
-    prefs: io.github.lordofpolls.shellwave.platform.KeyValueStore,
-    onSaveApiKey: suspend (String) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var providerType by remember {
-        mutableStateOf(
-            runCatching {
-                io.github.lordofpolls.shellwave.core.ai.AiProviderType.valueOf(
-                    prefs.getString("ai.providerType", "DISABLED") ?: "DISABLED"
-                )
-            }.getOrDefault(io.github.lordofpolls.shellwave.core.ai.AiProviderType.DISABLED)
-        )
-    }
-    var baseUrl by remember { mutableStateOf(prefs.getString("ai.baseUrl", "") ?: "") }
-    var modelId by remember { mutableStateOf(prefs.getString("ai.modelId", "") ?: "") }
-    var apiKey by remember { mutableStateOf("") }
-    var refinement by remember { mutableStateOf(prefs.getBoolean("ai.promptRefinementEnabled", false)) }
-    var autoDigest by remember { mutableStateOf(prefs.getBoolean("ai.autoSessionDigestEnabled", false)) }
-    var digestConfirmed by remember { mutableStateOf(prefs.getBoolean("ai.remoteDigestConfirmed", false)) }
-    var saveNote by remember { mutableStateOf<String?>(null) }
-
-    val config = io.github.lordofpolls.shellwave.core.ai.AiProviderConfig(
-        providerType = providerType,
-        baseUrl = baseUrl.trim(),
-        modelId = modelId.trim(),
-        promptRefinementEnabled = refinement,
-        autoSessionDigestEnabled = autoDigest,
-        remoteDigestConfirmed = digestConfirmed,
-    )
-    val validationError = config.validationError()
-    val isRemote = providerType != io.github.lordofpolls.shellwave.core.ai.AiProviderType.DISABLED &&
-        !config.isLoopbackBaseUrl
-
-    Column(Modifier.fillMaxWidth()) {
-        Text("AI assistance (opt-in)", style = MaterialTheme.typography.titleMedium)
-        listOf(
-            io.github.lordofpolls.shellwave.core.ai.AiProviderType.DISABLED to "Disabled",
-            io.github.lordofpolls.shellwave.core.ai.AiProviderType.OPENROUTER to "OpenRouter",
-            io.github.lordofpolls.shellwave.core.ai.AiProviderType.CUSTOM_OPENAI_COMPATIBLE to "Custom / local",
-        ).forEach { (value, label) ->
-            Row {
-                RadioButton(providerType == value, { providerType = value })
-                Text(label, Modifier.padding(top = 12.dp))
-            }
-        }
-        if (providerType != io.github.lordofpolls.shellwave.core.ai.AiProviderType.DISABLED) {
-            OutlinedTextField(
-                baseUrl, { baseUrl = it },
-                label = { Text("Base URL (e.g. https://openrouter.ai/api/v1)") },
-                singleLine = true, modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                modelId, { modelId = it },
-                label = { Text("Model ID") },
-                singleLine = true, modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                apiKey, { apiKey = it },
-                label = { Text("API key (blank = keep sealed key)") },
-                visualTransformation = PasswordVisualTransformation(), singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row {
-                Checkbox(refinement, { refinement = it })
-                Text("Prompt refinement", Modifier.padding(top = 12.dp))
-            }
-            Row {
-                Checkbox(autoDigest, { autoDigest = it })
-                Text("Automatic session digests", Modifier.padding(top = 12.dp))
-            }
-            if (isRemote && autoDigest) {
-                Row {
-                    Checkbox(digestConfirmed, { digestConfirmed = it })
-                    Text("I understand digests leave this device", Modifier.padding(top = 12.dp))
-                }
-            }
-            if (isRemote && (refinement || autoDigest)) {
-                Text(
-                    "Privacy: prompt/digest text is sent to ${config.baseUrl} and leaves this device.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(vertical = 4.dp),
-                )
-            }
-            validationError?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            }
-            Button(
-                enabled = validationError == null,
-                onClick = {
-                    prefs.putString("ai.providerType", providerType.name)
-                    prefs.putString("ai.baseUrl", baseUrl.trim())
-                    prefs.putString("ai.modelId", modelId.trim())
-                    prefs.putBoolean("ai.promptRefinementEnabled", refinement)
-                    prefs.putBoolean("ai.autoSessionDigestEnabled", autoDigest)
-                    prefs.putBoolean("ai.remoteDigestConfirmed", digestConfirmed)
-                    val keyToSave = apiKey.trim()
-                    scope.launch {
-                        if (keyToSave.isNotEmpty()) {
-                            onSaveApiKey(keyToSave)
-                            apiKey = ""
-                            saveNote = "Saved (key sealed in vault)."
-                        } else {
-                            saveNote = "Saved."
-                        }
-                    }
-                },
-            ) { Text("Save AI settings") }
-            saveNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        }
-    }
-}
-
-/**
- * SFTP file browser for the selected session (T043 remainder): remote listing with
- * navigation, download of the selected file, and upload of picked local files — all
- * through the shared session SFTP surface and `PlatformFileTransfer`.
- */
-@Composable
-private fun SftpBrowserDialog(
-    session: DesktopSshSession,
-    fileTransfer: io.github.lordofpolls.shellwave.platform.PlatformFileTransfer,
-    onDismiss: () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var path by remember(session) { mutableStateOf(".") }
-    var entries by remember(session) {
-        mutableStateOf<List<io.github.lordofpolls.shellwave.ssh.RemoteEntry>>(emptyList())
-    }
-    var status by remember(session) { mutableStateOf<String?>(null) }
-    var selectedPath by remember(session) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(path) {
-        status = "Loading $path…"
-        session.listRemoteDirectory(path).fold(
-            onSuccess = { listing ->
-                path = listing.path
-                entries = listing.entries.sortedWith(
-                    compareByDescending<io.github.lordofpolls.shellwave.ssh.RemoteEntry> { it.isDirectory }
-                        .thenBy { it.name.lowercase() },
-                )
-                status = null
-            },
-            onFailure = { status = "List failed: ${it.message}" },
-        )
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Files — ${session.label}") },
-        text = {
-            Column(Modifier.fillMaxWidth()) {
-                Row {
-                    OutlinedTextField(
-                        value = path,
-                        onValueChange = { path = it },
-                        label = { Text("Remote path") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = { path = path }) { Text("Go") }
-                }
-                Row {
-                    TextButton(
-                        enabled = path != "/" && path != ".",
-                        onClick = {
-                            val parent = path.substringBeforeLast('/', "")
-                            path = parent.ifBlank { if (path.startsWith('/')) "/" else "." }
-                        },
-                    ) { Text("Up") }
-                    TextButton(onClick = {
-                        scope.launch {
-                            val picked = fileTransfer.pickFilesToUpload()
-                            picked.forEach { ref ->
-                                status = "Uploading ${ref.displayName}…"
-                                val remote = joinRemote(path, ref.displayName)
-                                session.uploadFile(remote, ref) { done, total ->
-                                    status = "Uploading ${ref.displayName}: $done/$total"
-                                }.fold(
-                                    onSuccess = { status = "Uploaded ${ref.displayName}" },
-                                    onFailure = { status = "Upload ${ref.displayName} failed: ${it.message}" },
-                                )
-                            }
-                            // Refresh listing after uploads.
-                            path = path
-                        }
-                    }) { Text("Upload…") }
-                    TextButton(
-                        enabled = selectedPath != null,
-                        onClick = {
-                            val file = selectedPath ?: return@TextButton
-                            val name = file.substringAfterLast('/')
-                            scope.launch {
-                                val target = fileTransfer.pickDownloadTarget(name)
-                                if (target == null) {
-                                    status = "Download cancelled."
-                                    return@launch
-                                }
-                                status = "Downloading $name…"
-                                session.downloadFile(file, target) { done, total ->
-                                    status = "Downloading $name: $done/$total"
-                                }.fold(
-                                    onSuccess = { status = "Downloaded $name" },
-                                    onFailure = { status = "Download $name failed: ${it.message}" },
-                                )
-                            }
-                        },
-                    ) { Text("Download") }
-                }
-                status?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 4.dp))
-                }
-                if (entries.isEmpty()) {
-                    Text("Empty directory.", style = MaterialTheme.typography.bodySmall)
-                }
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    entries.forEach { entry ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    selectedPath = entry.path
-                                    if (entry.isDirectory) path = entry.path
-                                }
-                                .padding(vertical = 4.dp),
-                        ) {
-                            Text(
-                                (if (entry.isDirectory) "📁 " else "📄 ") + entry.name,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (!entry.isDirectory && entry.size >= 0) {
-                                Text(
-                                    formatBytes(entry.size),
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
-    )
-}
-
-private fun joinRemote(dir: String, name: String): String =
-    if (dir.endsWith('/')) dir + name else "$dir/$name"
-
-private fun formatBytes(size: Long): String = when {
-    size < 1024 -> "$size B"
-    size < 1024 * 1024 -> "${size / 1024} KiB"
-    size < 1024 * 1024 * 1024 -> "${size / (1024 * 1024)} MiB"
-    else -> "${size / (1024 * 1024 * 1024)} GiB"
 }
 
 @Composable
@@ -2326,6 +1828,8 @@ private fun BoxWithStatus(status: DesktopSshSession.Status, label: String) {
 }
 
 private fun xdgDir(env: String, fallbackSuffix: String): File {
-    val fromEnv = System.getenv(env)?.takeIf { it.isNotBlank() }
+    // XDG Base Directory: a relative value is invalid and must be ignored, not resolved against
+    // whatever the CWD happens to be (inside Flatpak that is read-only /app).
+    val fromEnv = System.getenv(env)?.takeIf { it.isNotBlank() }?.takeIf { File(it).isAbsolute }
     return if (fromEnv != null) File(fromEnv) else File(System.getProperty("user.home"), fallbackSuffix)
 }

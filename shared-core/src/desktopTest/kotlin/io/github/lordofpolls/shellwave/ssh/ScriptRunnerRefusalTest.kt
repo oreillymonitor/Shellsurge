@@ -56,6 +56,6 @@ class ScriptRunnerRefusalTest {
                 listOf(ProxyHop("jump", 22, "ops", password)),
             )
         )
-        assertEquals("pw", (password as AuthMethod.Password).password)
+        assertEquals("pw", password.password)
     }
 }

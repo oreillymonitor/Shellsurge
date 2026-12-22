@@ -60,9 +60,6 @@ class DrawScopeTerminalRenderer(
         asciiMeasures = FloatArray(127) { code ->
             if (code == 0) 0f else measurer.measure(AnnotatedString(code.toChar().toString()), baseStyle).size.width.toFloat()
         }
-        println("RENDERER_MEASURES " + listOf('X', ' ', '@', '_', 'l', 'i', 'W', 'm', '~', 'o').joinToString(" ") {
-            "$it=${asciiMeasures!![it.code]}"
-        })
         return metrics
     }
 

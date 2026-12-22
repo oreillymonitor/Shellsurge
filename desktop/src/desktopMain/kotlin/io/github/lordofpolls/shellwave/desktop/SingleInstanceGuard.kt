@@ -136,9 +136,16 @@ class SingleInstanceGuard(
 
     fun close() {
         serveJob?.cancel()
+        // Only the instance that bound the socket may unlink it. A secondary launch
+        // (SecondaryNotified, or Unguarded after a failed bind) never sets serverChannel,
+        // and deleting the file here would strip the live primary's socket — a third
+        // launch would then bind its own and run concurrently against the same DB/state.
+        val ownsSocket = serverChannel != null
         runCatching { serverChannel?.close() }
         serverChannel = null
-        runCatching { Files.deleteIfExists(socketPath) }
+        if (ownsSocket) {
+            runCatching { Files.deleteIfExists(socketPath) }
+        }
         scope.cancel()
     }
 

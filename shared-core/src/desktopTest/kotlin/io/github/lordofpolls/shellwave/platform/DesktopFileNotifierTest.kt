@@ -2,6 +2,7 @@ package io.github.lordofpolls.shellwave.platform
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,11 +20,33 @@ class DesktopFileNotifierTest {
     }
 
     @Test
-    fun namedFileBytesEqualityIsContentBased() {
-        assertEquals(
-            NamedFileBytes("a.txt", byteArrayOf(1, 2, 3)),
-            NamedFileBytes("a.txt", byteArrayOf(1, 2, 3)),
+    fun readCappedHandlesUnboundedAndZeroCaps() {
+        // Regression: production passes Long.MAX_VALUE ("no cap"); the old cap+1 allocation
+        // overflowed to Int.MIN_VALUE and threw NegativeArraySizeException.
+        val payload = ByteArray(20_000) { (it % 251).toByte() }
+        assertArrayEquals(payload, readCapped(ByteArrayInputStream(payload), Long.MAX_VALUE))
+        assertArrayEquals(payload, readCapped(ByteArrayInputStream(payload), Int.MAX_VALUE.toLong()))
+        assertArrayEquals(
+            "abc".toByteArray(),
+            readCapped(ByteArrayInputStream("abc".toByteArray()), Long.MAX_VALUE),
         )
+        assertArrayEquals(ByteArray(0), readCapped(ByteArrayInputStream(ByteArray(0)), Long.MAX_VALUE))
+        // Zero cap: only an empty stream fits.
+        assertArrayEquals(ByteArray(0), readCapped(ByteArrayInputStream(ByteArray(0)), 0))
+        assertNull(readCapped(ByteArrayInputStream("x".toByteArray()), 0))
+    }
+
+    @Test
+    fun namedFileBytesEqualityIsContentBased() {
+        val a = NamedFileBytes("a.txt", byteArrayOf(1, 2, 3))
+        val aCopy = NamedFileBytes("a.txt", byteArrayOf(1, 2, 3))
+        val diffBytes = NamedFileBytes("a.txt", byteArrayOf(1, 2, 4))
+        val diffName = NamedFileBytes("b.txt", byteArrayOf(1, 2, 3))
+
+        assertEquals(a, aCopy)
+        assertEquals(a.hashCode(), aCopy.hashCode())
+        assertNotEquals(a, diffBytes)
+        assertNotEquals(a, diffName)
     }
 
     @Test

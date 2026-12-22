@@ -2,7 +2,7 @@ package io.github.lordofpolls.shellwave.terminal
 
 import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
 
-private const val ANSI_COLOR_COUNT = 16
+internal const val ANSI_COLOR_COUNT = 16
 
 /**
  * Pure colour-value helpers and committed builtin palette data, shared between
@@ -28,7 +28,7 @@ private fun String.hexToColorInt(): Int = 0xFF000000.toInt() or substring(1).toI
 fun ColorSchemeEntity.ansiColors(): IntArray =
     ansiColorsCsv.split(",").map { it.hexToColorInt() }.toIntArray()
 
-private fun ansiColorsCsv(colors: IntArray): String {
+internal fun ansiColorsCsv(colors: IntArray): String {
     require(colors.size == ANSI_COLOR_COUNT) { "Expected $ANSI_COLOR_COUNT ANSI colours, got ${colors.size}" }
     return colors.joinToString(",") { it.toHexColorString() }
 }

@@ -25,6 +25,8 @@ kotlin {
                 implementation(project(":terminal-core-jvm-shim"))
                 implementation(compose.desktop.currentOs)
                 implementation(libs.jetbrains.compose.material3)
+                // :shared-ui declares the icon pack as `implementation`, so it is not visible here.
+                implementation(libs.jetbrains.compose.material.icons.extended)
                 // ShellwaveDatabase (from :shared-core) extends RoomDatabase; the supertype
                 // must be on the desktop compile classpath to call close() on it.
                 implementation(libs.androidx.room.runtime)

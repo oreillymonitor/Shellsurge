@@ -61,6 +61,8 @@ class DesktopTailscaleBackend(
     private val tsbridgeBinary: Path? = null,
     private val masterKey: MasterKeyProvider? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val stopTimeoutMs: Long = STOP_TIMEOUT_MS,
+    private val daemonStartTimeoutMs: Long = DAEMON_START_TIMEOUT_MS,
 ) : TailscaleBackend {
 
     private val _status = MutableStateFlow(BackendTailscaleStatus())
@@ -75,6 +77,7 @@ class DesktopTailscaleBackend(
     @Volatile private var credentialsCache: SocksProxyCredentials? = null
     @Volatile private var daemonProcess: Process? = null
     private var pollJob: Job? = null
+    private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val authKeySealedFile: File = stateDir.resolve(AUTH_KEY_SEALED_NAME)
 
@@ -182,9 +185,31 @@ class DesktopTailscaleBackend(
         )
     }
 
-    /** Releases the polling scope; the daemon is left to its stdin-EOF shutdown. */
+    /**
+     * App-exit path (also the JVM shutdown hook): stop the node, kill the daemon, and release
+     * the polling scope. Bounded - a shutdown hook must never hang the exit - and safe to call
+     * twice (window dispose then hook): every step is idempotent.
+     */
     fun close() {
+        val hadActivity = pollJob != null || daemonProcess != null || _status.value.isActive
         pollJob?.cancel()
+        pollJob = null
+        if (!closed.compareAndSet(false, true)) {
+            shutdownDaemonProcess()
+            return
+        }
+        if (hadActivity) {
+            // Runs on its own thread: [scope] is cancelled below and must not carry the stop request,
+            // and a daemon that never answers must not block exit past the join.
+            val stopper = Thread({
+                runCatching { udsRequest("POST", "/stop", timeoutMs = stopTimeoutMs) }
+            }, "tsbridge-stop").apply { isDaemon = true }
+            stopper.start()
+            runCatching { stopper.join(stopTimeoutMs + 500L) }
+        }
+        ipcExecutor.shutdownNow()
+        shutdownDaemonProcess()
+        resetFlows()
         scope.cancel()
     }
 
@@ -203,7 +228,7 @@ class DesktopTailscaleBackend(
             .start()
         synchronized(this) { daemonProcess = process }
         logger.info("spawned shellsurge-tsbridge pid={}", process.pid())
-        val deadline = System.currentTimeMillis() + DAEMON_START_TIMEOUT_MS
+        val deadline = System.currentTimeMillis() + daemonStartTimeoutMs
         while (System.currentTimeMillis() < deadline) {
             if (health()) return true
             if (!process.isAlive) {
@@ -212,7 +237,8 @@ class DesktopTailscaleBackend(
             }
             Thread.sleep(100)
         }
-        logger.warn("shellsurge-tsbridge did not become healthy in {}ms", DAEMON_START_TIMEOUT_MS)
+        logger.warn("shellsurge-tsbridge did not become healthy in {}ms", daemonStartTimeoutMs)
+        shutdownDaemonProcess()
         return false
     }
 

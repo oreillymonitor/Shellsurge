@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
@@ -13,7 +14,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/logpolicy"
@@ -377,5 +380,55 @@ func TestResolvePeerIPFromStatus(t *testing.T) {
 	}
 	if ip := resolvePeerIPFromStatus(st, "unrelated.example.com"); ip != "" {
 		t.Fatalf("expected empty IP for unrelated host, got %q", ip)
+	}
+}
+
+type failingAcceptListener struct {
+	attempts atomic.Int32
+	closed   chan struct{}
+	once     sync.Once
+}
+
+func (l *failingAcceptListener) Accept() (net.Conn, error) {
+	l.attempts.Add(1)
+	select {
+	case <-l.closed:
+		return nil, net.ErrClosed
+	default:
+		return nil, errors.New("temporary EMFILE simulation")
+	}
+}
+
+func (l *failingAcceptListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *failingAcceptListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0}
+}
+
+func TestSocks5AcceptLoopBacksOffAndClosesCleanly(t *testing.T) {
+	ln := &failingAcceptListener{closed: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	srv := &socks5Server{
+		listener: ln,
+		ctx:      ctx,
+		cancel:   cancel,
+	}
+	srv.wg.Add(1)
+	go srv.acceptLoop()
+
+	time.Sleep(180 * time.Millisecond)
+	if err := srv.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+	attempts := ln.attempts.Load()
+	if attempts == 0 {
+		t.Fatal("expected at least one Accept attempt")
+	}
+	// With a 50ms backoff, 180ms yields ~4 attempts; without backoff it would spin into the thousands.
+	if attempts > 10 {
+		t.Fatalf("acceptLoop spun without backoff: %d attempts in 180ms", attempts)
 	}
 }

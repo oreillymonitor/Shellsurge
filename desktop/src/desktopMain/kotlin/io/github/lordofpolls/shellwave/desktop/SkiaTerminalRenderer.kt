@@ -1,7 +1,7 @@
 package io.github.lordofpolls.shellwave.desktop
 
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaCanvas
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TextStyle as EngineTextStyle
 import com.termux.terminal.WcWidth
@@ -58,7 +58,7 @@ class SkiaTerminalRenderer(fontSizePx: Float) {
             (heightPx / metrics.lineHeight).toInt().coerceAtLeast(1)
 
     fun DrawScope.render(emulator: TerminalEmulator, topRow: Int = 0) {
-        val canvas = drawContext.canvas.nativeCanvas
+        val canvas = drawContext.canvas.skiaCanvas
         val reverseVideo = emulator.isReverseVideo
         val rows = emulator.mRows
         val columns = emulator.mColumns

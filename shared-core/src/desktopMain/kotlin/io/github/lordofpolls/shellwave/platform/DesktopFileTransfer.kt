@@ -71,16 +71,31 @@ class DesktopFileTransfer : PlatformFileTransfer {
     }
 }
 
-/** Reads up to [maxBytes] from [input]; null when the stream exceeds the cap. */
+/**
+ * Reads up to [maxBytes] from [input]; null when the stream exceeds the cap.
+ *
+ * Streamed in fixed chunks with only one byte read past the cap (to detect overflow), rather
+ * than pre-allocating `cap + 1`: callers pass [Long.MAX_VALUE] ("no cap"), where `cap + 1`
+ * overflows to `Int.MIN_VALUE` and `ByteArray(...)` throws.
+ */
 internal fun readCapped(input: InputStream, maxBytes: Long): ByteArray? {
     if (maxBytes < 0) return null
-    val cap = if (maxBytes >= Int.MAX_VALUE) Int.MAX_VALUE else maxBytes.toInt()
-    val buffer = ByteArray(cap + 1)
-    var read = 0
-    while (read <= cap) {
-        val n = input.read(buffer, read, buffer.size - read)
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    var total = 0L
+    while (true) {
+        // Room left under the cap, plus one byte to detect overflow. Saturating: with
+        // maxBytes == Long.MAX_VALUE, `maxBytes - total + 1` itself overflows negative.
+        // total <= maxBytes is an invariant here (we return as soon as it is exceeded).
+        val remaining = maxBytes - total
+        val toRead = if (remaining >= buffer.size) buffer.size else (remaining + 1).toInt()
+        if (toRead <= 0) return null
+        val n = input.read(buffer, 0, toRead)
         if (n < 0) break
-        read += n
+        if (n == 0) continue
+        total += n
+        if (total > maxBytes) return null
+        out.write(buffer, 0, n)
     }
-    return if (read > cap) null else buffer.copyOf(read)
+    return out.toByteArray()
 }

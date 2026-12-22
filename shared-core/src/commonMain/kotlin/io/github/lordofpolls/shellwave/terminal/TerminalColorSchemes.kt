@@ -8,7 +8,9 @@ import java.util.Properties
 
 /**
  * The built-in palettes, plus the choke point that maps a stored [ColorSchemeEntity] onto the
- * vendored engine's colour model.
+ * vendored engine's colour model. Lives in commonMain since the Linux port (T014 follow-up):
+ * both targets compile the vendored engine (Android via :terminal-core, desktop via
+ * :terminal-core-jvm-shim), so the presets and the apply functions are single-sourced.
  *
  * The engine's colour array is 259 entries: 0-15 the ANSI colours, 16-231 the colour cube, 232-255
  * the greyscale ramp, 256-258 foreground/background/cursor. The editor only touches 0-15 and
@@ -18,13 +20,6 @@ import java.util.Properties
  * applied engine colours, which is what lets `SchemeHarmonizer` sit between a stored scheme and
  * these calls without touching the renderer, editor or DAO.
  */
-private const val ANSI_COLOR_COUNT = 16
-
-private fun ansiColorsCsv(colors: IntArray): String {
-    require(colors.size == ANSI_COLOR_COUNT) { "Expected $ANSI_COLOR_COUNT ANSI colours, got ${colors.size}" }
-    return colors.joinToString(",") { it.toHexColorString() }
-}
-
 fun ColorSchemeEntity.toColorProperties(): Properties =
     Properties().apply {
         setProperty("foreground", foreground.toHexColorString())

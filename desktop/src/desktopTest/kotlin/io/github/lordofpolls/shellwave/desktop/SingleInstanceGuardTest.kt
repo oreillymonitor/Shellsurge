@@ -43,9 +43,38 @@ class SingleInstanceGuardTest {
             )
             assertTrue(latch.await(5, TimeUnit.SECONDS))
             assertEquals("ssh://alice@example.com:2222", seenUri)
+
+            // Regression: a secondary's close() must not unlink the primary's live socket,
+            // or a third launch would bind its own and run concurrently.
+            secondary.close()
+            assertTrue("secondary close deleted the primary socket", Files.exists(sock))
+
+            // The primary is still serving; a third launch must still reach it.
+            val third = SingleInstanceGuard(sock)
+            assertEquals(
+                SingleInstanceGuard.AcquireResult.SecondaryNotified,
+                third.tryAcquire("ssh://bob@example.com"),
+            )
+            third.close()
+            assertTrue("third close deleted the primary socket", Files.exists(sock))
         } finally {
             primary.close()
         }
+    }
+
+    @Test
+    fun unguardedCloseDoesNotDeleteSocketItNeverBound() {
+        val sock = tmp.root.toPath().resolve("instance.sock")
+        val primary = SingleInstanceGuard(sock)
+        try {
+            assertEquals(SingleInstanceGuard.AcquireResult.Primary, primary.tryAcquire(null))
+            // A guard that never acquired (e.g. Unguarded/failed bind) must leave the file alone.
+            SingleInstanceGuard(sock).close()
+            assertTrue(Files.exists(sock))
+        } finally {
+            primary.close()
+        }
+        assertTrue("owner close must unlink its own socket", !Files.exists(sock))
     }
 
     @Test

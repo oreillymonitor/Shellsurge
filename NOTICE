@@ -25,10 +25,11 @@ get the engine compiling without its original pty/JNI subprocess code, which
 this app does not use (Shellwave connects to a remote shell over SSH instead
 of driving a local pseudoterminal).
 
-Terminal renderer (module :app)
+Terminal renderer (modules :shared-ui, formerly :app)
 ----------------------------------------
-`app/src/main/java/io/github/lordofpolls/shellwave/terminal/TerminalRenderer.kt` is a Kotlin
-port of Termux's `TerminalRenderer.java`, GPL-derived from the same upstream project and commit
+`shared-ui/src/commonMain/kotlin/io/github/lordofpolls/shellwave/terminal/DrawScopeTerminalRenderer.kt`
+(and the relocated `TerminalCanvas.kt` beside it) is a Kotlin port of Termux's
+`TerminalRenderer.java`, GPL-derived from the same upstream project and commit
 as above:
 
     https://github.com/termux/termux-app

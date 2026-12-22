@@ -6,11 +6,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeNotNull
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Live end-to-end check of [DesktopSshSession] against a throwaway local sshd:
@@ -69,6 +72,72 @@ class DesktopSshSessionIntegrationTest {
             }
             assertEquals(40, withContext(Dispatchers.Main) { emulator.mColumns })
             assertTrue("TOFU should persist known_hosts", knownHosts.readText().contains("127.0.0.1"))
+        } finally {
+            collector.cancel()
+            session.disconnect()
+        }
+    }
+
+    @Test
+    fun sftpUploadListDownloadRenameDelete() = runBlocking {
+        val keyPath = System.getenv("SHELLSURGE_TEST_SSH_KEY")
+        assumeNotNull(keyPath)
+        val pem = File(keyPath!!).readText()
+        val user = System.getProperty("user.name")
+
+        val knownHosts = File.createTempFile("shellsurge-sftp-known-hosts", "").apply { deleteOnExit() }
+        val session = DesktopSshSession(label = "sftp-test", knownHostsFile = knownHosts)
+        val collector = launch(Dispatchers.Default) {
+            session.gate.pending.collect { requests ->
+                requests.values.forEach { it.decide(true) }
+            }
+        }
+        try {
+            session.connect("127.0.0.1", 22222, user, AuthMethod.PrivateKey(pem, passphrase = null), cols = 80, rows = 24)
+            withTimeout(20_000) {
+                while (session.status.value !is DesktopSshSession.Status.Connected) {
+                    val st = session.status.value
+                    if (st is DesktopSshSession.Status.Failed) error("connect failed: ${st.message}")
+                    delay(100)
+                }
+            }
+
+            val stamp = System.nanoTime()
+            val remoteDir = "/tmp/shellsurge-sftp-test-$stamp"
+            val remoteFile = "$remoteDir/hello.txt"
+            val payload = "sftp-round-trip-$stamp".toByteArray()
+
+            val mkdirResult = session.makeRemoteDir(remoteDir)
+            assertTrue("mkdir failed: ${mkdirResult.exceptionOrNull()}", mkdirResult.isSuccess)
+            assertTrue(session.remoteFileExists(remoteFile).getOrThrow() == false)
+
+            val source = io.github.lordofpolls.shellwave.platform.LocalFileRef(
+                displayName = "hello.txt",
+                sizeBytes = payload.size.toLong(),
+                opener = { ByteArrayInputStream(payload) },
+            )
+            val uploaded = session.uploadFile(remoteFile, source).getOrThrow()
+            assertEquals(payload.size.toLong(), uploaded)
+            assertTrue(session.remoteFileExists(remoteFile).getOrThrow())
+
+            val listing = session.listRemoteDirectory(remoteDir).getOrThrow()
+            assertTrue(listing.entries.any { it.name == "hello.txt" && !it.isDirectory })
+
+            val downloadTarget = File.createTempFile("sftp-download", ".txt").apply { deleteOnExit() }
+            val saveRef = io.github.lordofpolls.shellwave.platform.LocalSaveRef(
+                displayName = downloadTarget.name,
+                opener = { append -> FileOutputStream(downloadTarget, append) },
+            )
+            val downloaded = session.downloadFile(remoteFile, saveRef).getOrThrow()
+            assertEquals(payload.size.toLong(), downloaded)
+            assertArrayEquals(payload, downloadTarget.readBytes())
+
+            val renamed = "$remoteDir/renamed.txt"
+            assertTrue(session.renameRemote(remoteFile, renamed).isSuccess)
+            assertTrue(session.remoteFileExists(renamed).getOrThrow())
+            assertTrue(session.removeRemoteFile(renamed).isSuccess)
+            assertTrue(session.remoteFileExists(renamed).getOrThrow() == false)
+            assertTrue(session.removeRemoteDir(remoteDir).isSuccess)
         } finally {
             collector.cancel()
             session.disconnect()

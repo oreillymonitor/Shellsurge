@@ -9,9 +9,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
-internal const val POSIX_FILE_DEFAULT_PERMISSIONS = 0b110_100_100
-internal const val POSIX_FILE_OWNER_ONLY_PERMISSIONS = 0b110_000_000
-
 /**
  * Lets [SshConnection.uploadFile] hand a picked document straight to sshj instead of copying it
  * through a temp file. [InMemorySourceFile]'s defaults (no atime/mtime) are right: a SAF document
@@ -54,41 +51,6 @@ internal class UriDestFile(
             ?: throw IOException("Could not open $uri for writing")
         return if (maxBytes != null) BoundedOutputStream(stream, maxBytes) else stream
     }
-}
-
-/**
- * Wraps [delegate] and aborts with [IOException] before writing past [maxBytes] bytes, protecting
- * internal cache destinations from oversized or unbounded remote streams.
- */
-internal class BoundedOutputStream(
-    private val delegate: OutputStream,
-    private val maxBytes: Long,
-) : OutputStream() {
-    private var written = 0L
-
-    override fun write(b: Int) {
-        if (written >= maxBytes) {
-            throw IOException("Download exceeded the $maxBytes-byte limit")
-        }
-        delegate.write(b)
-        written += 1L
-    }
-
-    override fun write(b: ByteArray, off: Int, len: Int) {
-        if (off < 0 || len < 0 || off + len > b.size) {
-            throw IndexOutOfBoundsException("Invalid offset/length ($off, $len) for ${b.size}-byte array")
-        }
-        if (len == 0) return
-        if (written > maxBytes - len) {
-            throw IOException("Download exceeded the $maxBytes-byte limit")
-        }
-        delegate.write(b, off, len)
-        written += len.toLong()
-    }
-
-    override fun flush() = delegate.flush()
-
-    override fun close() = delegate.close()
 }
 
 /**

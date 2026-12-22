@@ -3,6 +3,7 @@ package io.github.lordofpolls.shellwave.ssh
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalOutput
 import com.termux.terminal.TerminalSessionClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,8 +19,20 @@ import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.connection.channel.direct.Session
 import net.schmizz.sshj.userauth.keyprovider.KeyProvider
 import net.schmizz.sshj.userauth.password.PasswordUtils
+import io.github.lordofpolls.shellwave.platform.LocalFileRef
+import io.github.lordofpolls.shellwave.platform.LocalSaveRef
+import net.schmizz.sshj.sftp.FileAttributes
+import net.schmizz.sshj.sftp.FileMode
+import net.schmizz.sshj.xfer.FileTransfer
+import net.schmizz.sshj.xfer.InMemoryDestFile
+import net.schmizz.sshj.xfer.InMemorySourceFile
+import net.schmizz.sshj.common.StreamCopier
+import net.schmizz.sshj.xfer.TransferListener
 import org.slf4j.LoggerFactory
+import java.io.Closeable
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 
 /**
@@ -28,12 +41,11 @@ import java.io.OutputStream
  * `Dispatchers.Main` (Swing EDT, same thread confinement as Android), input written straight
  * to the shell stdin.
  *
- * Deliberately narrower than Android's `SshConnection`: no notifications, clipboard, tmux
- * reattach, port forwards or Tailscale here yet - those land with their user stories
- * (US2 vault, US3 tsbridge, US4 transfers). Host keys still go through the shared
- * [TofuKnownHostsVerifier] + [HostVerificationGate], so desktop trust decisions persist in
- * the same OpenSSH `known_hosts` shape. Passwords are held in memory only for now; sealing
- * them is US2 (`MasterKeyProvider`).
+ * Narrower than Android's `SshConnection` in session lifecycle (no tmux reattach or
+ * foreground-service machinery), but sharing its transfer semantics: SFTP listing and
+ * upload/download over this live connection (T043), host keys through the shared
+ * [TofuKnownHostsVerifier] + [HostVerificationGate], and credentials resolved/sealed by
+ * the desktop vault layer above it (T034) rather than held here.
  */
 class DesktopSshSession(
     val label: String,
@@ -186,6 +198,180 @@ class DesktopSshSession(
             }
         }
     }
+
+    // --- SFTP transfers (T043): same semantics as Android's SshConnection, stream-based --
+
+    private fun openFileTransfer(ssh: SSHClient): Pair<FileTransfer, Closeable?> =
+        try {
+            val sftp = ssh.newSFTPClient()
+            sftp.fileTransfer to sftp
+        } catch (e: IOException) {
+            logger.info("SFTP unavailable ({}), falling back to SCP", e.message)
+            ssh.newSCPFileTransfer() to null
+        }
+
+    private fun fileTransferListener(
+        onProgress: (bytesTransferred: Long, totalBytes: Long) -> Unit,
+    ): TransferListener =
+        object : TransferListener {
+            override fun directory(name: String): TransferListener = this
+
+            override fun file(name: String, size: Long): StreamCopier.Listener =
+                StreamCopier.Listener { transferred -> onProgress(transferred, size) }
+        }
+
+    private fun requireClient(): SSHClient =
+        client ?: error("session is not connected")
+
+    suspend fun remoteFileExists(remotePath: String): Result<Boolean> =
+        withContext(Dispatchers.IO) {
+            try {
+                requireClient().newSFTPClient()
+                    .use { sftp -> Result.success(sftp.statExistence(remotePath) != null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun listRemoteDirectory(remotePath: String): Result<RemoteListing> =
+        withContext(Dispatchers.IO) {
+            try {
+                requireClient().newSFTPClient().use { sftp ->
+                    val resolved = sftp.canonicalize(expandTildeForSftp(remotePath))
+                    val entries =
+                        sftp.ls(resolved).map { info ->
+                            RemoteEntry(
+                                name = info.name,
+                                path = info.path,
+                                isDirectory = info.isDirectory || (info.attributes.type == FileMode.Type.SYMLINK && runCatching {
+                                    sftp.stat(info.path).type == FileMode.Type.DIRECTORY
+                                }.getOrDefault(false)),
+                                size = info.attributes.size.takeIf { info.attributes.has(FileAttributes.Flag.SIZE) }
+                                    ?: -1L,
+                                mtime = info.attributes.mtime.takeIf { info.attributes.has(FileAttributes.Flag.ACMODTIME) }
+                                    ?: -1L,
+                            )
+                        }
+                    Result.success(RemoteListing(resolved, entries))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun downloadFile(
+        remotePath: String,
+        destination: LocalSaveRef,
+        maxBytes: Long? = null,
+        onProgress: (bytesTransferred: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): Result<Long> =
+        withContext(Dispatchers.IO) {
+            var lastReported = 0L
+            var expectedSize = -1L
+            val listener = fileTransferListener { transferred, total ->
+                lastReported = transferred
+                expectedSize = total
+                onProgress(transferred, total)
+            }
+            try {
+                val output = destination.openOutput(append = false)
+                    ?: return@withContext Result.failure(IOException("could not open ${destination.displayName} for writing"))
+                val bounded = if (maxBytes != null) BoundedOutputStream(output, maxBytes) else output
+                val destFile = object : InMemoryDestFile() {
+                    override fun getLength(): Long = 0L
+                    override fun getOutputStream(): OutputStream = bounded
+                    override fun getOutputStream(append: Boolean): OutputStream = bounded
+                }
+                val (xfer, closeable) = openFileTransfer(requireClient())
+                try {
+                    xfer.transferListener = listener
+                    bounded.use { xfer.download(remotePath, destFile) }
+                } finally {
+                    runCatching { closeable?.close() }
+                }
+                if (expectedSize >= 0 && lastReported != expectedSize) {
+                    Result.failure(
+                        IOException(
+                            "Downloaded $lastReported bytes but the remote file is $expectedSize bytes - the transfer looks incomplete"
+                        )
+                    )
+                } else {
+                    Result.success(lastReported)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun uploadFile(
+        remotePath: String,
+        source: LocalFileRef,
+        permissions: Int = POSIX_FILE_DEFAULT_PERMISSIONS,
+        onProgress: (bytesTransferred: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): Result<Long> =
+        withContext(Dispatchers.IO) {
+            var lastReported = 0L
+            val listener = fileTransferListener { transferred, total ->
+                lastReported = transferred
+                onProgress(transferred, total)
+            }
+            try {
+                val localSource = object : InMemorySourceFile() {
+                    override fun getName(): String = source.displayName
+                    override fun getLength(): Long = source.sizeBytes
+                    override fun getPermissions(): Int = permissions
+                    override fun getInputStream(): InputStream =
+                        source.openInput()
+                            ?: throw IOException("could not open ${source.displayName} for reading")
+                }
+                val expectedSize = localSource.length
+                val (xfer, closeable) = openFileTransfer(requireClient())
+                try {
+                    xfer.transferListener = listener
+                    xfer.upload(localSource, remotePath)
+                } finally {
+                    runCatching { closeable?.close() }
+                }
+                val remoteSize = try {
+                    requireClient().newSFTPClient().use { it.stat(remotePath).size }
+                } catch (e: IOException) {
+                    null
+                }
+                val problem = uploadVerificationError(remoteSize, expectedSize)
+                if (problem != null) Result.failure(IOException(problem)) else Result.success(lastReported)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun makeRemoteDir(path: String): Result<Unit> = sftpOp { it.mkdir(path) }
+
+    suspend fun removeRemoteFile(path: String): Result<Unit> = sftpOp { it.rm(path) }
+
+    suspend fun removeRemoteDir(path: String): Result<Unit> = sftpOp { it.rmdir(path) }
+
+    suspend fun renameRemote(fromPath: String, toPath: String): Result<Unit> =
+        sftpOp { it.rename(fromPath, toPath) }
+
+    private suspend fun sftpOp(block: (net.schmizz.sshj.sftp.SFTPClient) -> Unit): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                requireClient().newSFTPClient().use(block)
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
 
     /** Resize the emulator (Main) and the remote PTY. Safe to call from the UI thread. */
     fun resize(cols: Int, rows: Int) {

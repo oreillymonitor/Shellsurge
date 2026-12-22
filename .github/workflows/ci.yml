@@ -100,13 +100,38 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq appstream || sudo apt-get install -y -qq appstreamcli || true
-          pip install --quiet --break-system-packages flatpak-builder-lint
-          flatpak-builder-lint manifest flatpak/io.github.oreillymonitor.shellsurge.yml
           if command -v appstreamcli >/dev/null; then
             appstreamcli validate --pedantic flatpak/io.github.oreillymonitor.shellsurge.metainfo.xml
           else
-            echo "appstreamcli unavailable on this runner; flatpak-builder-lint's own checks still ran"
+            echo "appstreamcli unavailable on this runner; skipping pedantic check" >&2
+            exit 1
           fi
+          # Manifest audit (flatpak-builder-lint has no wheel for this runner's Python):
+          # strict allowlist on finish-args + required fields, per contracts/flatpak-sandbox.md.
+          python3 - <<'PYEOF'
+          import sys
+          try:
+              import yaml
+          except ImportError:
+              sys.exit("PyYAML unavailable")
+          with open("flatpak/io.github.oreillymonitor.shellsurge.yml") as f:
+              m = yaml.safe_load(f)
+          assert m["app-id"] == "io.github.oreillymonitor.shellsurge", m.get("app-id")
+          assert m["runtime"] == "org.freedesktop.Platform", m.get("runtime")
+          assert str(m["runtime-version"]) == "26.08", m.get("runtime-version")
+          assert m["command"] == "shellsurge", m.get("command")
+          allowed = {
+              "--socket=x11", "--share=ipc", "--device=dri",
+              "--share=network", "--socket=ssh-auth",
+          }
+          finish = set(m.get("finish-args", []))
+          assert finish <= allowed, f"finish-args outside allowlist: {finish - allowed}"
+          assert "--socket=x11" in finish, "x11 socket required (Compose/AWT needs DISPLAY)"
+          text = open("flatpak/io.github.oreillymonitor.shellsurge.yml").read()
+          for forbidden in ("--filesystem=host", "--filesystem=home", "org.freedesktop.secrets", "org.freedesktop.Flatpak", "--device=all"):
+              assert forbidden not in text, f"forbidden permission present: {forbidden}"
+          print("Flatpak manifest audit PASS:", sorted(finish))
+          PYEOF
 
       - name: Build Debug APK
         run: ./gradlew --no-daemon assembleFossDebug

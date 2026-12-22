@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"sync"
 	"syscall"
@@ -27,6 +28,9 @@ import (
 
 	tsbridge "io.github.oreillymonitor.shellsurge/tailscalebridge"
 )
+
+// nodeStopTimeout bounds node.Stop() on every shutdown path (audit M3).
+const nodeStopTimeout = 5 * time.Second
 
 // nodeAPI is the slice of *tsbridge.Node the daemon exposes; an interface so endpoint
 // tests can substitute a fake without booting tsnet.
@@ -117,6 +121,12 @@ func (s *server) handleStart(w http.ResponseWriter, r *http.Request) {
 	var req startRequest
 	if err := decodeBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("decode start request: %w", err))
+		return
+	}
+	// A relative stateDir resolves against the daemon's working directory (audit L5);
+	// the app always sends an absolute path.
+	if req.StateDir != "" && !filepath.IsAbs(req.StateDir) {
+		writeError(w, http.StatusBadRequest, errors.New("stateDir must be an absolute path"))
 		return
 	}
 	if err := s.node.Start(req.StateDir, req.Hostname, req.AuthKey, req.ControlURL); err != nil {
@@ -221,6 +231,23 @@ func listenUnix(path string) (net.Listener, error) {
 	return net.Listen("unix", path)
 }
 
+// stopNodeBounded stops the node behind a deadline: Start holds the lifecycle mutex
+// across tsnet bring-up, so a stalled Start could otherwise wedge shutdown (and the
+// serve-error path) on node.Stop forever — tailscale_security_audit.md M3. On timeout
+// the stop goroutine is abandoned; process exit reclaims it, exactly like the app-side
+// destroyForcibly fallback.
+func stopNodeBounded(node nodeAPI, timeout time.Duration) {
+	stopped := make(chan struct{})
+	go func() {
+		_ = node.Stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(timeout):
+	}
+}
+
 // run serves until stdin EOF, a signal, or a server error — then stops the node and
 // removes the socket file. Returns nil on clean shutdown.
 func run(socketPath string, stdin io.Reader, node nodeAPI) error {
@@ -239,7 +266,12 @@ func run(socketPath string, stdin io.Reader, node nodeAPI) error {
 		return fmt.Errorf("chmod socket: %w", err)
 	}
 
-	srv := &http.Server{Handler: (&server{node: node, version: tailscaleVersion(), pid: os.Getpid()}).routes()}
+	srv := &http.Server{
+		Handler: (&server{node: node, version: tailscaleVersion(), pid: os.Getpid()}).routes(),
+		// Bound header reads so a client that connects and stalls cannot pin a handler
+		// goroutine (audit L5); the socket is local, so 5s is generous.
+		ReadHeaderTimeout: 5 * time.Second,
+	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
 
@@ -266,10 +298,13 @@ func run(socketPath string, stdin io.Reader, node nodeAPI) error {
 		_ = srv.Shutdown(ctx)
 	case err := <-serveErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			// The server died on its own: the node must not outlive it, or the tsnet state
+			// lock stays held and the next start fails until the socket file is cleaned up.
+			stopNodeBounded(node, nodeStopTimeout)
 			return fmt.Errorf("serve: %w", err)
 		}
 	}
-	_ = node.Stop()
+	stopNodeBounded(node, nodeStopTimeout)
 	<-serveErr
 	return nil
 }

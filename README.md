@@ -127,7 +127,9 @@ CI builds the embedded Tailscale AAR (`tailscale-bridge/`) with Go + `gomobile` 
 
 ```bash
 # 1. Build the embedded Tailscale bridge AAR (requires Go + Android NDK + gomobile)
-(cd tailscale-bridge && gomobile bind -v -target=android/arm64,android/amd64 -androidapi 31 \
+#    -tags ts_omit_logtail disables tsnet's logtail uploads to log.tailscale.io, which
+#    would otherwise send login URLs and hostnames off the machine by default.
+(cd tailscale-bridge && gomobile bind -v -tags ts_omit_logtail -target=android/arm64,android/amd64 -androidapi 31 \
   -javapkg=io.github.lordofpolls.shellwave.tailscale -ldflags="-s -w" -o ../app/libs/tailscale-bridge.aar .)
 
 # 2. Build the Android APK

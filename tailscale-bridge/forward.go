@@ -177,6 +177,11 @@ func (n *Node) ActiveTCPForwardsJSON() (out string) {
 	return string(raw)
 }
 
+// forwardMaxConcurrentConns caps concurrent relayed connections per forward so a single
+// local client cannot exhaust FDs and goroutines with an unbounded connection herd —
+// tailscale_security_audit.md M2. Over-cap clients are shed immediately.
+const forwardMaxConcurrentConns = 64
+
 func startTCPForwardWithDialer(
 	targetHost string,
 	targetPort int32,
@@ -210,12 +215,21 @@ func (f *tcpForward) serve(
 	targetAddr string,
 	dialFn func(context.Context, string, string) (net.Conn, error),
 ) {
+	slots := make(chan struct{}, forwardMaxConcurrentConns)
 	for {
 		clientConn, err := f.listener.Accept()
 		if err != nil {
 			return
 		}
+		select {
+		case slots <- struct{}{}:
+		default:
+			// Over the cap: shed the client instead of queueing another goroutine.
+			_ = clientConn.Close()
+			continue
+		}
 		go func(c net.Conn) {
+			defer func() { <-slots }()
 			defer c.Close()
 			dialCtx, dialCancel := context.WithTimeout(ctx, 15*time.Second)
 			remoteConn, dialErr := dialFn(dialCtx, "tcp", targetAddr)

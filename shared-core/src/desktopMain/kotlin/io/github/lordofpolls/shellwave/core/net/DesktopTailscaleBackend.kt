@@ -29,6 +29,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.StandardProtocolFamily
@@ -38,6 +39,7 @@ import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
@@ -76,6 +78,15 @@ class DesktopTailscaleBackend(
 
     private val authKeySealedFile: File = stateDir.resolve(AUTH_KEY_SEALED_NAME)
 
+    /**
+     * Every UDS exchange runs here with a hard wall-clock bound. A Unix `SocketChannel` has no
+     * `SO_TIMEOUT`, and a daemon that hangs (or a socket file pointing at nothing that accepts)
+     * would otherwise block [health], [stop] and the 1s poll forever - AUDIT_REPORT.md C-10.
+     */
+    private val ipcExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "tsbridge-ipc").apply { isDaemon = true }
+    }
+
     override suspend fun start(config: TailscaleConfig, authKey: String?): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -95,6 +106,10 @@ class DesktopTailscaleBackend(
                         "authKey" to (effectiveAuthKey ?: ""),
                         "controlUrl" to config.controlUrl,
                     ),
+                    // Start holds the daemon's lifecycle lock across tsnet bring-up; the
+                    // generic 5s IPC bound would report "timed out" for a start that is
+                    // still succeeding, and the retry would cancel it mid-flight (audit M4).
+                    timeoutMs = START_TIMEOUT_MS,
                 )
                 check(response.status in 200..299) { "tsbridge /start failed (${response.status}): ${response.body}" }
                 startPolling()
@@ -109,13 +124,17 @@ class DesktopTailscaleBackend(
         shutdownDaemonProcess()
         resetFlows()
     }
-
     override suspend fun logout() = withContext(Dispatchers.IO) {
         pollJob?.cancel()
         pollJob = null
-        runCatching { udsRequest("POST", "/logout") }
+        val remote = runCatching { udsRequest("POST", "/logout") }
         shutdownDaemonProcess()
+        // The sealed key is a reusable credential: drop it with the profile so a later
+        // start cannot silently re-register the old node (audit M1).
+        runCatching { Files.deleteIfExists(authKeySealedFile.toPath()) }
         resetFlows()
+        remote.onFailure { logger.warn("tsbridge logout failed: {}", it.message) }
+        Unit
     }
 
     override suspend fun pingPeer(target: String): BackendPingResult = withContext(Dispatchers.IO) {
@@ -174,7 +193,7 @@ class DesktopTailscaleBackend(
     private fun ensureDaemon(): Boolean {
         if (health()) return true
         val binary = tsbridgeBinary ?: resolveBinaryPath() ?: run {
-            logger.warn("shellsurge-tsbridge not found (env SHELLSURGE_TSBRIDGE_BIN, PATH, or build/dev path)")
+            logger.warn("shellsurge-tsbridge not found (set SHELLSURGE_TSBRIDGE_BIN to an absolute path, or install it on PATH)")
             return false
         }
         socketPath.parent?.let { runCatching { Files.createDirectories(it) } }
@@ -286,12 +305,18 @@ class DesktopTailscaleBackend(
         val master = masterKey ?: return
         val box = master.seal(AUTH_KEY_ALIAS, authKey.toByteArray(Charsets.UTF_8))
         stateDir.mkdirs()
-        val tmp = File(stateDir, "$AUTH_KEY_SEALED_NAME.tmp")
-        tmp.writeBytes(box.iv + box.ciphertext)
-        runCatching { Files.setPosixFilePermissions(tmp.toPath(), PosixFilePermissions.fromString("rw-------")) }
-        if (!tmp.renameTo(authKeySealedFile)) {
-            tmp.copyTo(authKeySealedFile, overwrite = true)
-            tmp.delete()
+        val tmp = stateDir.toPath().resolve("$AUTH_KEY_SEALED_NAME.tmp")
+        Files.deleteIfExists(tmp)
+        // Create with 0600 at the syscall, not chmod-after-write: a umask race would
+        // otherwise leave the ciphertext world-readable until the chmod lands (audit L1).
+        Files.createFile(
+            tmp,
+            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
+        )
+        Files.write(tmp, box.iv + box.ciphertext)
+        if (!tmp.toFile().renameTo(authKeySealedFile)) {
+            Files.copy(tmp, authKeySealedFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            Files.delete(tmp)
         }
     }
 
@@ -313,25 +338,50 @@ class DesktopTailscaleBackend(
 
     private data class HttpResponse(val status: Int, val body: String)
 
-    private fun udsRequest(method: String, path: String, body: String? = null): HttpResponse {
-        SocketChannel.open(StandardProtocolFamily.UNIX).use { channel ->
-            // NB: SocketChannel.socket() (legacy SO_TIMEOUT) is unsupported for Unix
-            // channels; the daemon is local and answers or closes, which bounds reads.
-            channel.connect(UnixDomainSocketAddress.of(socketPath))
-            val out: OutputStream = Channels.newOutputStream(channel)
-            val input = Channels.newInputStream(channel)
-            val bodyBytes = body?.toByteArray(Charsets.UTF_8)
-            val head = buildString {
-                append("$method $path HTTP/1.1\r\n")
-                append("Host: unix\r\n")
-                append("Content-Type: application/json\r\n")
-                append("Content-Length: ${bodyBytes?.size ?: 0}\r\n")
-                append("Connection: close\r\n\r\n")
-            }
-            out.write(head.toByteArray(Charsets.UTF_8))
-            if (bodyBytes != null) out.write(bodyBytes)
-            out.flush()
-            return readHttpResponse(input)
+    private fun udsRequest(
+        method: String,
+        path: String,
+        body: String? = null,
+        timeoutMs: Long = IPC_TIMEOUT_MS,
+    ): HttpResponse {
+        val channel = SocketChannel.open(StandardProtocolFamily.UNIX)
+        val future = try {
+            ipcExecutor.submit(java.util.concurrent.Callable {
+                channel.use {
+                    // NB: SocketChannel.socket() (legacy SO_TIMEOUT) is unsupported for Unix
+                    // channels; the timeout is enforced by the future + channel close below.
+                    channel.connect(UnixDomainSocketAddress.of(socketPath))
+                    val out: OutputStream = Channels.newOutputStream(channel)
+                    val input = Channels.newInputStream(channel)
+                    val bodyBytes = body?.toByteArray(Charsets.UTF_8)
+                    val head = buildString {
+                        append("$method $path HTTP/1.1\r\n")
+                        append("Host: unix\r\n")
+                        append("Content-Type: application/json\r\n")
+                        append("Content-Length: ${bodyBytes?.size ?: 0}\r\n")
+                        append("Connection: close\r\n\r\n")
+                    }
+                    out.write(head.toByteArray(Charsets.UTF_8))
+                    if (bodyBytes != null) out.write(bodyBytes)
+                    out.flush()
+                    readHttpResponse(input)
+                }
+            })
+        } catch (e: java.util.concurrent.RejectedExecutionException) {
+            // Executor already shut down (close() raced us): the callable never runs, so
+            // the channel must be closed here or it leaks (audit L2).
+            runCatching { channel.close() }
+            throw e
+        }
+        try {
+            return future.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (e: java.util.concurrent.TimeoutException) {
+            // Closing the channel is what actually unblocks a reader stuck in the poll loop.
+            runCatching { channel.close() }
+            future.cancel(true)
+            throw IOException("tsbridge $method $path timed out after ${timeoutMs}ms")
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw e.cause ?: e
         }
     }
 
@@ -567,8 +617,26 @@ class DesktopTailscaleBackend(
         private const val DAEMON_START_TIMEOUT_MS = 15_000L
         private const val POLL_INTERVAL_MS = 1_000L
 
-        fun defaultSocketPath(): Path {
-            val runtime = System.getenv("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() }
+        /** Per-exchange wall clock: the daemon is local; anything slower is a hang, not latency. */
+        private const val IPC_TIMEOUT_MS = 5_000L
+
+        /**
+         * Wall clock bound for the /start exchange: tsnet bring-up can take tens of seconds,
+         * so it gets its own deadline instead of the generic IPC bound (audit M4).
+         */
+        private const val START_TIMEOUT_MS = 60_000L
+
+        /** Best-effort stop on the exit path; the join adds one second before giving up on it. */
+        private const val STOP_TIMEOUT_MS = 3_000L
+
+        fun defaultSocketPath(): Path = defaultSocketPath(System.getenv("XDG_RUNTIME_DIR"))
+
+        /**
+         * A relative [xdgRuntimeDir] would place the socket relative to the working
+         * directory; reject it and fall back to the home-based path (audit L3).
+         */
+        internal fun defaultSocketPath(xdgRuntimeDir: String?): Path {
+            val runtime = xdgRuntimeDir?.takeIf { it.isNotBlank() && File(it).isAbsolute }
             return if (runtime != null) {
                 Paths.get(runtime, "app", "io.github.oreillymonitor.shellsurge", "tsbridge.sock")
             } else {
@@ -576,24 +644,32 @@ class DesktopTailscaleBackend(
             }
         }
 
-        /** Resolution order: explicit env override, PATH, then the in-repo dev build path. */
-        fun resolveBinaryPath(): Path? {
-            System.getenv("SHELLSURGE_TSBRIDGE_BIN")?.takeIf { it.isNotBlank() }?.let { return Paths.get(it) }
-            val pathEnv = System.getenv("PATH") ?: return devBinaryPath()
+        /**
+         * Resolution order: the explicit env override, then PATH — both only for absolute
+         * paths. A relative candidate resolves against the working directory, so a planted
+         * `build/shellsurge-tsbridge` in a cloned repo would be executed and handed the
+         * stored auth key (audit H4). Development builds point SHELLSURGE_TSBRIDGE_BIN at
+         * an absolute path instead.
+         */
+        fun resolveBinaryPath(): Path? = resolveBinaryPath(
+            envBin = System.getenv("SHELLSURGE_TSBRIDGE_BIN"),
+            pathEnv = System.getenv("PATH"),
+        )
+
+        internal fun resolveBinaryPath(envBin: String?, pathEnv: String?): Path? {
+            envBin?.takeIf { it.isNotBlank() }?.let { value ->
+                // A relative override fails closed: never resolve it against the cwd.
+                return Paths.get(value).takeIf { it.isAbsolute }
+            }
+            if (pathEnv.isNullOrBlank()) return null
             for (dir in pathEnv.split(File.pathSeparator)) {
                 if (dir.isBlank()) continue
-                val candidate = Paths.get(dir, "shellsurge-tsbridge")
+                val base = Paths.get(dir)
+                if (!base.isAbsolute) continue
+                val candidate = base.resolve("shellsurge-tsbridge")
                 if (Files.isExecutable(candidate)) return candidate
             }
-            return devBinaryPath()
-        }
-
-        private fun devBinaryPath(): Path? {
-            val candidates = listOf(
-                Paths.get("tailscale-bridge/build/shellsurge-tsbridge"),
-                Paths.get("build/shellsurge-tsbridge"),
-            )
-            return candidates.firstOrNull { Files.isExecutable(it) }
+            return null
         }
     }
 }

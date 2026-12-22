@@ -109,6 +109,36 @@ fun main(args: Array<String>) {
 private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = application {
     val dataDir = xdgDir("XDG_DATA_HOME", ".local/share").resolve("shellsurge").apply { mkdirs() }
     val configDir = xdgDir("XDG_CONFIG_HOME", ".config").resolve("shellsurge").apply { mkdirs() }
+    // Tailscale node state is *state*, not user data (spec plan.md: XDG_STATE_HOME): it must not
+    // ride along in backups/syncs of $XDG_DATA_HOME. Pre-state-home releases kept it under the
+    // data dir; that whole directory moves on first run so an existing login survives.
+    val stateDir = xdgDir("XDG_STATE_HOME", ".local/state").resolve("shellsurge")
+    val tailscaleStateDir = stateDir.resolve("tailscale")
+    java.nio.file.Files.createDirectories(tailscaleStateDir.toPath())
+    runCatching {
+        java.nio.file.Files.setPosixFilePermissions(
+            tailscaleStateDir.toPath(),
+            java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"),
+        )
+    }
+    val legacyTailscaleDir = dataDir.resolve("tailscale")
+    // Gate on tailscaled.state, not go_stage.txt: a failed earlier start also writes
+    // go_stage.txt, which would strand the sealed key and login state under the data
+    // dir where backups pick them up (audit L6). tailscaled.state exists only after a
+    // real start has landed state in this directory.
+    if (legacyTailscaleDir.exists() && !tailscaleStateDir.resolve("tailscaled.state").exists()) {
+        // Move preserves the sealed auth key and the tsnet login state in one rename.
+        runCatching {
+            legacyTailscaleDir.listFiles()?.forEach { child ->
+                java.nio.file.Files.move(
+                    child.toPath(),
+                    tailscaleStateDir.resolve(child.name).toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+            legacyTailscaleDir.delete()
+        }
+    }
 
     val awtWindowRef = remember { mutableStateOf<java.awt.Window?>(null) }
     val container = remember {
@@ -392,11 +422,30 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             knownHostsFile = dataDir.resolve("known_hosts"),
             gate = gate,
             socketFactoryProvider = {
-                if (useTailscale) tailscaleBackend.socketFactory() else null
+                if (useTailscale) {
+                    // Fail closed (audit H1): with the tailnet down, a null factory would
+                    // silently fall back to sshj's direct socket, sending credentials to
+                    // whatever answers the bare hostname on the public network. The throw
+                    // lands in DesktopSshSession's connect try and becomes Status.Failed.
+                    tailscaleBackend.socketFactory()
+                        ?: throw IllegalStateException(
+                            "Tailscale is not running; start the tailnet or turn off this host's Tailscale route",
+                        )
+                } else {
+                    null
+                }
             },
             notifier = container.platformNotifier,
             notificationSessionId = tabId,
             notificationHostId = host.id,
+            colorScheme = colorScheme,
+            cursorStyle = TerminalCursorStyle.fromStored(terminalProfile.cursorStyle),
+            cursorBlink = terminalProfile.cursorBlink,
+            transcriptRows = terminalProfile.scrollbackLines,
+            bellMode = BellPreferences.get(container.keyValueStore),
+            commandNotificationsEnabled = {
+                NotificationPreferences.isCommandNotifyEnabled(container.keyValueStore)
+            },
         )
         val forwardManager = io.github.lordofpolls.shellwave.ssh.PortForwardManager(
             startLocal = { id, bind, bindPort, targetHost, targetPort ->

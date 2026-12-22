@@ -4,17 +4,25 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import io.github.lordofpolls.shellwave.core.crypto.DesktopMasterKeyProvider
+import io.github.lordofpolls.shellwave.core.crypto.PortalSecretSource
 import java.io.BufferedInputStream
+import java.io.File
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.Channels
 import java.nio.channels.ServerSocketChannel
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.Paths
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -27,9 +35,10 @@ class DesktopTailscaleBackendTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private class FakeDaemon(val socketPath: Path) : AutoCloseable {
+    private class FakeDaemon(val socketPath: Path, private val startDelayMs: Long = 0L) : AutoCloseable {
         val startBody = AtomicReference<String?>(null)
         val stopped = AtomicReference(false)
+        val logoutCalled = AtomicReference(false)
         private val server: ServerSocketChannel =
             ServerSocketChannel.open(StandardProtocolFamily.UNIX).apply {
                 bind(UnixDomainSocketAddress.of(socketPath))
@@ -76,11 +85,17 @@ class DesktopTailscaleBackendTest {
             return when (path) {
                 "/health" -> Triple("200 OK", """{"ok":true,"pid":99,"version":"v1.104.7"}""", false)
                 "/start" -> {
+                    // Optional stall: exercises the /start-specific IPC deadline (audit M4).
+                    if (startDelayMs > 0) Thread.sleep(startDelayMs)
                     startBody.set(body)
                     Triple("200 OK", """{"ok":true}""", false)
                 }
                 "/stop" -> {
                     stopped.set(true)
+                    Triple("200 OK", """{"ok":true}""", false)
+                }
+                "/logout" -> {
+                    logoutCalled.set(true)
                     Triple("200 OK", """{"ok":true}""", false)
                 }
                 "/status" -> Triple(
@@ -168,5 +183,123 @@ class DesktopTailscaleBackendTest {
                 backend.close()
             }
         }
+    }
+
+    /**
+     * M1 + L1: an auth key supplied at start is sealed at rest with 0600 (no umask window),
+     * and logout removes the sealed key along with the profile so a later start cannot
+     * silently re-register the old node.
+     */
+    @Test
+    fun logoutRemovesTheSealedAuthKey() = runBlocking {
+        val sock = tmp.root.toPath().resolve("tsbridge.sock")
+        FakeDaemon(sock).use { daemon ->
+            // Portal-mode vault so seal()/unseal() work without a passphrase round trip.
+            val master = DesktopMasterKeyProvider(
+                stateDir = tmp.newFolder("vault"),
+                portalSecretSource = PortalSecretSource { ByteArray(32) { it.toByte() } },
+            )
+            val stateDir = tmp.newFolder("tsstate")
+            val backend = DesktopTailscaleBackend(
+                stateDir = stateDir,
+                socketPath = sock,
+                tsbridgeBinary = null,
+                masterKey = master,
+            )
+            try {
+                val sealed = stateDir.toPath().resolve(DesktopTailscaleBackend.AUTH_KEY_SEALED_NAME)
+                assertFalse(Files.exists(sealed))
+
+                val result = backend.start(
+                    TailscaleConfig(enabled = true, hostname = "desktop", controlUrl = ""),
+                    authKey = "tskey-logout-test",
+                )
+                assertTrue("start failed: ${result.exceptionOrNull()}", result.isSuccess)
+                assertTrue("auth key must be sealed at start", Files.exists(sealed))
+                assertEquals(
+                    "sealed auth key must be 0600",
+                    "rw-------",
+                    PosixFilePermissions.toString(Files.getPosixFilePermissions(sealed)),
+                )
+
+                backend.logout()
+                assertTrue("daemon must see /logout", daemon.logoutCalled.get())
+                assertFalse("logout must delete the sealed auth key", Files.exists(sealed))
+                assertEquals("Stopped", backend.status.value.state)
+            } finally {
+                backend.close()
+            }
+        }
+    }
+
+    /**
+     * M4: /start gets its own 60s deadline instead of the generic 5s IPC bound — a daemon
+     * that answers just past 5s (tsnet bring-up under the lifecycle lock) must still succeed;
+     * with the old bound this failed as "timed out" while the start kept going.
+     */
+    @Test
+    fun slowStartStillSucceedsWithinTheStartDeadline() = runBlocking {
+        val sock = tmp.root.toPath().resolve("tsbridge.sock")
+        FakeDaemon(sock, startDelayMs = 5_500L).use {
+            val backend = DesktopTailscaleBackend(
+                stateDir = tmp.root,
+                socketPath = sock,
+                tsbridgeBinary = null,
+            )
+            try {
+                val startedAt = System.currentTimeMillis()
+                val result = backend.start(
+                    TailscaleConfig(enabled = true, hostname = "desktop", controlUrl = ""),
+                    authKey = null,
+                )
+                assertTrue("start failed: ${result.exceptionOrNull()}", result.isSuccess)
+                assertTrue(
+                    "start should have waited out the slow daemon",
+                    System.currentTimeMillis() - startedAt >= 5_500L,
+                )
+            } finally {
+                backend.close()
+            }
+        }
+    }
+
+    /** H4: relative binary candidates must never resolve against the working directory. */
+    @Test
+    fun resolveBinaryPathRejectsRelativeCandidates() {
+        val exe = tmp.newFolder("bin").toPath().resolve("shellsurge-tsbridge").also { path ->
+            Files.write(path, ByteArray(0))
+            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"))
+        }
+        val pathEntry = tmp.root.toPath().resolve("bin").toString() + File.pathSeparator + "."
+
+        // An absolute PATH entry wins; the trailing relative "." is skipped.
+        assertEquals(exe, DesktopTailscaleBackend.resolveBinaryPath(envBin = null, pathEntry))
+        // A PATH of only relative entries finds nothing, even if the cwd holds a planted binary.
+        assertNull(DesktopTailscaleBackend.resolveBinaryPath(envBin = null, pathEnv = "."))
+        // A relative env override fails closed without consulting PATH.
+        assertNull(
+            DesktopTailscaleBackend.resolveBinaryPath(
+                envBin = "bin/shellsurge-tsbridge",
+                pathEnv = pathEntry,
+            ),
+        )
+        // An absolute env override wins outright.
+        assertEquals(exe, DesktopTailscaleBackend.resolveBinaryPath(envBin = exe.toString(), pathEnv = null))
+        assertNull(DesktopTailscaleBackend.resolveBinaryPath(envBin = null, pathEnv = null))
+    }
+
+    /** L3: a relative XDG_RUNTIME_DIR is rejected in favour of the home-based socket path. */
+    @Test
+    fun defaultSocketPathRejectsRelativeRuntimeDir() {
+        val runtime = tmp.root.toPath().toString()
+        assertEquals(
+            Paths.get(runtime, "app", "io.github.oreillymonitor.shellsurge", "tsbridge.sock"),
+            DesktopTailscaleBackend.defaultSocketPath(runtime),
+        )
+        val homeFallback =
+            Paths.get(System.getProperty("user.home"), ".local", "share", "shellsurge", "tsbridge.sock")
+        assertEquals(homeFallback, DesktopTailscaleBackend.defaultSocketPath("relative/run"))
+        assertEquals(homeFallback, DesktopTailscaleBackend.defaultSocketPath("   "))
+        assertEquals(homeFallback, DesktopTailscaleBackend.defaultSocketPath(null))
     }
 }

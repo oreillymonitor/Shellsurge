@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -65,6 +66,11 @@ type pingResultSnapshot struct {
 
 // Node manages a single embedded userspace tsnet node and loopback SOCKS5 dialer.
 type Node struct {
+	// Serializes the lifecycle transitions (Start/Stop/Logout). Start brings tsnet up outside
+	// the mutex and republishes fields under it; without this, a /stop racing a /start could
+	// swap n.srv between the two and leak the tsnet server holding the state lock.
+	lifecycleMu sync.Mutex
+
 	mu sync.Mutex
 
 	srv       *tsnet.Server
@@ -154,7 +160,31 @@ func configureSandboxEnv(stateDir string) error {
 	return nil
 }
 
+// validateControlURL rejects anything but an https:// URL (blank = Tailscale's default
+// control plane). tsnet passes a custom ControlURL through verbatim, so an http:// value
+// would carry the auth key and node registration over the network in cleartext, and could
+// register the node with a rogue control plane — tailscale_security_audit.md H2.
+func validateControlURL(raw string) error {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return errors.New("controlUrl must be an https:// URL")
+	}
+	return nil
+}
+
 func (n *Node) Start(stateDir, hostname, authKey, controlURL string) (retErr error) {
+	// Reject a plaintext control plane before touching any state: the auth key travels
+	// to it at registration (audit H2).
+	if err := validateControlURL(controlURL); err != nil {
+		return err
+	}
+	n.lifecycleMu.Lock()
+	defer n.lifecycleMu.Unlock()
+
 	cleanDir := strings.TrimSpace(stateDir)
 	defer func() {
 		if r := recover(); r != nil {
@@ -163,7 +193,7 @@ func (n *Node) Start(stateDir, hostname, authKey, controlURL string) (retErr err
 			retErr = errors.New(msg)
 		}
 	}()
-	if err := n.Stop(); err != nil {
+	if err := n.stopLocked(); err != nil {
 		return err
 	}
 	if cleanDir == "" {
@@ -510,7 +540,16 @@ func (n *Node) syncStatusFromLocalClient(ctx context.Context, lc *local.Client, 
 	}
 }
 
+// Stop is the public lifecycle transition. Start and Logout run under [lifecycleMu] already and
+// must call [stopLocked] instead: sync.Mutex is not reentrant, so the internal call here would
+// deadlock the first /start against itself.
 func (n *Node) Stop() (retErr error) {
+	n.lifecycleMu.Lock()
+	defer n.lifecycleMu.Unlock()
+	return n.stopLocked()
+}
+
+func (n *Node) stopLocked() (retErr error) {
 	defer func() {
 		if r := recover(); r != nil {
 			retErr = errors.New(n.handleRecovered("Node.Stop", r))
@@ -555,6 +594,8 @@ func (n *Node) Stop() (retErr error) {
 }
 
 func (n *Node) Logout() (retErr error) {
+	n.lifecycleMu.Lock()
+	defer n.lifecycleMu.Unlock()
 	defer func() {
 		if r := recover(); r != nil {
 			retErr = errors.New(n.handleRecovered("Node.Logout", r))
@@ -564,12 +605,18 @@ func (n *Node) Logout() (retErr error) {
 	lc := n.lc
 	n.mu.Unlock()
 
+	var logoutErr error
 	if lc != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = lc.Logout(ctx)
+		logoutErr = lc.Logout(ctx)
 		cancel()
 	}
-	return n.Stop()
+	if err := n.stopLocked(); err != nil {
+		return err
+	}
+	// A failed control-plane logout must surface as an error, not a silent success —
+	// the caller decides whether the node state can be trusted (audit M1).
+	return logoutErr
 }
 
 func (n *Node) UpdateNetwork(defaultIface, gatewayIP, interfacesJSON string) {

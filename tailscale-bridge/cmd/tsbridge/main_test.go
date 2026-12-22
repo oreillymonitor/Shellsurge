@@ -11,7 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	tsbridge "io.github.oreillymonitor.shellsurge/tailscalebridge"
 	"time"
 )
 
@@ -259,5 +262,125 @@ func TestUnixSocketPermissionsAndStdinEOFShutdown(t *testing.T) {
 	}
 	if _, err := os.Stat(sockPath); !os.IsNotExist(err) {
 		t.Fatalf("socket file still present after shutdown (err=%v)", err)
+	}
+}
+
+// TestStartAgainstRealNodeResponds is the deadlock regression: Node.Start used to call the
+// public Node.Stop, and once both took the lifecycle mutex the first /start blocked forever -
+// no response, no stage file, and SIGTERM could not recover because its Stop wanted the same
+// lock. Against the real Node on a real socket, /start must answer. The control URL is a
+// closed loopback port, so the node boots hermetically without any network access.
+func TestStartAgainstRealNodeResponds(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "ts.sock")
+	ln, err := listenUnix(sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+	node := tsbridge.NewNode()
+	srv := &http.Server{Handler: (&server{node: node, version: "test", pid: os.Getpid()}).routes()}
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ln) }()
+	defer func() { _ = node.Stop() }()
+
+	client := &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", sock)
+			},
+		},
+		Timeout: 15 * time.Second,
+	}
+
+	stateDir := filepath.Join(t.TempDir(), "state")
+	body := strings.NewReader(
+		`{"stateDir":"` + stateDir + `","hostname":"regression","authKey":"","controlUrl":"https://127.0.0.1:1"}`,
+	)
+	resp, err := client.Post("http://unix/start", "application/json", body)
+	if err != nil {
+		t.Fatalf("/start never answered (deadlock regression): %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		t.Fatalf("/start status %d: %s", resp.StatusCode, string(bodyBytes))
+	}
+
+	// And /status must still answer while the node exists - the deadlock also starved it.
+	statusResp, err := client.Get("http://unix/status")
+	if err != nil {
+		t.Fatalf("/status never answered: %v", err)
+	}
+	defer statusResp.Body.Close()
+	var status struct {
+		State string `json:"state"`
+	}
+	if err := json.NewDecoder(statusResp.Body).Decode(&status); err != nil {
+		t.Fatalf("decode status: %v", err)
+	}
+	if status.State == "" {
+		t.Fatal("status carried no state")
+	}
+
+	// Clean teardown: /stop must answer too, proving Stop is not still queueing on Start's mutex.
+	stopResp, err := client.Post("http://unix/stop", "application/json", strings.NewReader(""))
+	if err != nil {
+		t.Fatalf("/stop never answered: %v", err)
+	}
+	defer stopResp.Body.Close()
+	_ = srv.Close()
+	<-done
+}
+
+// L5: a relative stateDir resolves against the daemon's working directory and must be
+// rejected at the endpoint before the node ever sees it.
+func TestStartRejectsRelativeStateDir(t *testing.T) {
+	fake := &fakeNode{}
+	s := &server{node: fake, version: "test", pid: 1}
+
+	rec := doRequest(t, s, "POST", "/start", `{"stateDir":"relative/state","hostname":"h"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("relative stateDir status = %d, want 400 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if fake.startArgs != [4]string{} {
+		t.Fatalf("node.Start must not run for a relative stateDir, got %v", fake.startArgs)
+	}
+
+	if rec := doRequest(t, s, "POST", "/start", `{"stateDir":"/abs/state"}`); rec.Code != http.StatusOK {
+		t.Fatalf("absolute stateDir status = %d, want 200", rec.Code)
+	}
+}
+
+// blockingNode adapts fakeNode with a Stop that stalls for a fixed duration.
+type blockingNode struct {
+	fakeNode
+	delay   time.Duration
+	stopped atomic.Bool
+}
+
+func (b *blockingNode) Stop() error {
+	time.Sleep(b.delay)
+	b.stopped.Store(true)
+	return nil
+}
+
+// M3: shutdown paths bound node.Stop() behind a deadline so a stalled Start (which holds
+// the lifecycle mutex) cannot wedge stdin-EOF/SIGTERM teardown forever.
+func TestStopNodeBoundedReturnsWhileStopStalls(t *testing.T) {
+	fast := &blockingNode{delay: 10 * time.Millisecond}
+	stopNodeBounded(fast, time.Second)
+	if !fast.stopped.Load() {
+		t.Fatal("a stop that fits the deadline was not completed")
+	}
+
+	slow := &blockingNode{delay: 20 * time.Second}
+	start := time.Now()
+	stopNodeBounded(slow, 50*time.Millisecond)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("stopNodeBounded blocked %v behind a stalled Stop", elapsed)
+	}
+	if slow.stopped.Load() {
+		t.Fatal("the stalled Stop should not have completed within the bound")
 	}
 }

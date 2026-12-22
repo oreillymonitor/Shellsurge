@@ -125,6 +125,7 @@ jobs:
             (
               cd tailscale-bridge
               gomobile bind -v \
+                -tags ts_omit_logtail \
                 -target=android/arm64,android/amd64 \
                 -androidapi 31 \
                 -javapkg=io.github.lordofpolls.shellwave.tailscale \

@@ -39,6 +39,12 @@ class DesktopSshSession(
     val label: String,
     private val knownHostsFile: File,
     val gate: HostVerificationGate = HostVerificationGate(),
+    /**
+     * Dialing factory evaluated at connect time (T040): when the embedded Tailscale
+     * backend is running, this yields its loopback-SOCKS5 [TailscaleSocketFactory] so
+     * MagicDNS names and tailnet IPs dial through tsnet; null = plain TCP dialing.
+     */
+    private val socketFactoryProvider: () -> javax.net.SocketFactory? = { null },
 ) : TerminalOutput() {
 
     sealed interface Status {
@@ -117,6 +123,7 @@ class DesktopSshSession(
             try {
                 val ssh = withContext(Dispatchers.IO) {
                     newSshClient().apply {
+                        socketFactoryProvider()?.let { socketFactory = it }
                         addHostKeyVerifier(
                             TofuKnownHostsVerifier(knownHostsFile, gate, sessionId = 0, label)
                                 .also { verifier = it }

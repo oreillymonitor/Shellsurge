@@ -19,6 +19,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,6 +58,10 @@ import io.github.lordofpolls.shellwave.core.crypto.CredentialType
 import io.github.lordofpolls.shellwave.core.crypto.DesktopCredentialResolver
 import io.github.lordofpolls.shellwave.core.crypto.DesktopMasterKeyProvider
 import io.github.lordofpolls.shellwave.core.crypto.VaultCapabilities
+import io.github.lordofpolls.shellwave.core.net.BackendTailscalePeer
+import io.github.lordofpolls.shellwave.core.net.DesktopTailscaleBackend
+import io.github.lordofpolls.shellwave.core.net.TailscaleBackend
+import io.github.lordofpolls.shellwave.core.net.TailscaleConfig
 import io.github.lordofpolls.shellwave.core.db.DesktopDatabaseFactory
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
@@ -65,7 +70,9 @@ import io.github.lordofpolls.shellwave.platform.DesktopKeyValueStore
 import io.github.lordofpolls.shellwave.platform.DesktopPlatformClipboard
 import io.github.lordofpolls.shellwave.platform.DesktopPlatformLinkOpener
 import io.github.lordofpolls.shellwave.platform.DesktopSystemAppearanceProvider
+import io.github.lordofpolls.shellwave.platform.KeyValueStore
 import io.github.lordofpolls.shellwave.platform.PlatformClipboard
+import io.github.lordofpolls.shellwave.platform.PlatformLinkOpener
 import io.github.lordofpolls.shellwave.ssh.AuthMethod
 import io.github.lordofpolls.shellwave.ssh.DesktopSshSession
 import io.github.lordofpolls.shellwave.ssh.HostVerificationGate
@@ -126,6 +133,16 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     val credentialResolver = remember(container, masterKey) {
         DesktopCredentialResolver(container.credentialDao, masterKey)
     }
+    // Embedded Tailscale (T040): spawns shellsurge-tsbridge on Start; state under dataDir.
+    val tailscaleBackend = remember(container, masterKey) {
+        DesktopTailscaleBackend(
+            stateDir = dataDir.resolve("tailscale"),
+            masterKey = masterKey,
+        )
+    }
+    DisposableEffect(tailscaleBackend) {
+        onDispose { tailscaleBackend.close() }
+    }
     val vaultCapabilities by masterKey.capabilities.collectAsState()
     var unlockDismissedForState by remember { mutableStateOf("") }
     var unlockError by remember { mutableStateOf<String?>(null) }
@@ -151,10 +168,14 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
 
     fun connect(host: HostEntity, auth: AuthMethod) {
         val label = host.label ?: "${host.hostname}:${host.port}"
+        val useTailscale = container.keyValueStore.getBoolean("host.${host.id}.useTailscale", false)
         val session = DesktopSshSession(
             label = label,
             knownHostsFile = dataDir.resolve("known_hosts"),
             gate = gate,
+            socketFactoryProvider = {
+                if (useTailscale) tailscaleBackend.socketFactory() else null
+            },
         )
         val tab = DesktopTab(id = System.nanoTime(), label = label, session = session)
         tabs = tabs + tab
@@ -295,6 +316,9 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     onVaultIdleMinutesChange = { minutes ->
                         container.keyValueStore.putInt("vaultIdleLockMinutes", minutes)
                     },
+                    tailscaleBackend = tailscaleBackend,
+                    linkOpener = container.platformLinkOpener,
+                    keyValueStore = container.keyValueStore,
                     modifier = Modifier.width(260.dp).fillMaxHeight(),
                 )
                 Column(Modifier.fillMaxSize()) {
@@ -398,6 +422,9 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                         // hosts keep connecting. New sealed rows never consult this.
                         if (draft.authType == CredentialType.PRIVATE_KEY) {
                             container.keyValueStore.putString("host.$hostId.keyPath", draft.keyPath)
+                        }
+                        if (draft.useTailscale) {
+                            container.keyValueStore.putBoolean("host.$hostId.useTailscale", true)
                         }
                     }
                 },
@@ -571,6 +598,7 @@ private data class HostDraft(
     val password: String,
     val keyPath: String,
     val passphrase: String,
+    val useTailscale: Boolean = false,
 )
 
 @Composable
@@ -582,6 +610,9 @@ private fun HostSidebar(
     vaultUnlocked: Boolean = true,
     vaultIdleMinutes: Int = DesktopMasterKeyProvider.DEFAULT_IDLE_LOCK_MINUTES,
     onVaultIdleMinutesChange: (Int) -> Unit = {},
+    tailscaleBackend: TailscaleBackend? = null,
+    linkOpener: PlatformLinkOpener? = null,
+    keyValueStore: KeyValueStore? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -630,6 +661,14 @@ private fun HostSidebar(
                     onClick = { idleText.toIntOrNull()?.let(onVaultIdleMinutesChange) },
                 ) { Text("Apply") }
             }
+        }
+        if (tailscaleBackend != null && linkOpener != null && keyValueStore != null) {
+            Spacer(Modifier.padding(8.dp))
+            TailscalePanel(
+                backend = tailscaleBackend,
+                linkOpener = linkOpener,
+                prefs = keyValueStore,
+            )
         }
     }
 }
@@ -797,6 +836,176 @@ private fun DesktopTerminalView(
     }
 }
 
+/**
+ * Embedded-tailnet section (T040): start/stop/logout, interactive sign-in URL, peer list
+ * with subnet-route badges and per-peer ping, and loopback forward management. The auth
+ * key is passed to the backend (which seals it) and never written to prefs in plaintext.
+ */
+@Composable
+private fun TailscalePanel(
+    backend: TailscaleBackend,
+    linkOpener: PlatformLinkOpener,
+    prefs: KeyValueStore,
+) {
+    val status by backend.status.collectAsState()
+    val peers by backend.peers.collectAsState()
+    val forwards by backend.forwards.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    var hostname by remember {
+        mutableStateOf(prefs.getString("tailscale.hostname", "shellsurge-desktop") ?: "shellsurge-desktop")
+    }
+    var controlUrl by remember {
+        mutableStateOf(prefs.getString("tailscale.controlUrl", "") ?: "")
+    }
+    var authKey by remember { mutableStateOf("") }
+    var pingSummary by remember { mutableStateOf<String?>(null) }
+    var forwardHost by remember { mutableStateOf("") }
+    var forwardPort by remember { mutableStateOf("22") }
+
+    Column(Modifier.fillMaxWidth()) {
+        Text("Tailnet (embedded)", style = MaterialTheme.typography.titleMedium)
+        Text(
+            buildString {
+                append("State: ${status.state}")
+                status.selfHostname?.let { append(" · $it") }
+                status.selfIp?.let { append(" · $it") }
+                if (status.proxyPort > 0) append(" · proxy :${status.proxyPort}")
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
+        status.lastError?.takeIf { it.isNotBlank() }?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+        if (status.needsLogin && !status.authUrl.isNullOrBlank()) {
+            TextButton(onClick = {
+                val url = status.authUrl!!
+                scope.launch { linkOpener.openExternalUrl(url) }
+            }) { Text("Open sign-in page") }
+        }
+        OutlinedTextField(
+            hostname, { hostname = it },
+            label = { Text("Node hostname") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            controlUrl, { controlUrl = it },
+            label = { Text("Control URL (blank = Tailscale)") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            authKey, { authKey = it },
+            label = { Text("Auth key (optional, sealed on Start)") },
+            visualTransformation = PasswordVisualTransformation(), singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row {
+            Button(
+                enabled = !status.isActive,
+                onClick = {
+                    prefs.putString("tailscale.hostname", hostname.trim())
+                    prefs.putString("tailscale.controlUrl", controlUrl.trim())
+                    val key = authKey.trim().ifBlank { null }
+                    scope.launch {
+                        backend.start(
+                            TailscaleConfig(
+                                enabled = true,
+                                hostname = hostname.trim(),
+                                controlUrl = controlUrl.trim(),
+                                authKeyPresent = key != null ||
+                                    prefs.getBoolean("tailscale.authKeyPresent", false),
+                            ),
+                            authKey = key,
+                        ).onSuccess {
+                            if (key != null) prefs.putBoolean("tailscale.authKeyPresent", true)
+                            authKey = ""
+                        }
+                    }
+                },
+            ) { Text("Start") }
+            Spacer(Modifier.width(6.dp))
+            TextButton(enabled = status.isActive, onClick = { scope.launch { backend.stop() } }) {
+                Text("Stop")
+            }
+            TextButton(enabled = status.isActive, onClick = { scope.launch { backend.logout() } }) {
+                Text("Logout")
+            }
+        }
+
+        if (peers.isNotEmpty()) {
+            Spacer(Modifier.padding(4.dp))
+            Text("Peers (click to ping)", style = MaterialTheme.typography.titleSmall)
+            peers.forEach { peer ->
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clickable {
+                            pingSummary = "Pinging ${peer.primaryAddress}…"
+                            scope.launch {
+                                val r = backend.pingPeer(peer.primaryAddress)
+                                pingSummary = if (r.isSuccess) {
+                                    "${r.nodeName.ifBlank { peer.hostName }}: ${r.latencyMs} ms" +
+                                        " (${if (r.direct) "direct" else "relay ${r.derpRegionCode}"})" +
+                                        " via ${r.endpoint.ifBlank { r.ip }}"
+                                } else {
+                                    "Ping to ${peer.hostName} failed: ${r.error}"
+                                }
+                            }
+                        }
+                        .padding(vertical = 3.dp),
+                ) {
+                    Text(
+                        "${if (peer.online) "●" else "○"} ${peer.hostName} · ${peer.primaryAddress}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (peer.primaryRoutes.isNotEmpty()) {
+                        Text(
+                            "routes: ${peer.primaryRoutes.joinToString(" · ")}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        }
+        pingSummary?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+        }
+
+        Spacer(Modifier.padding(4.dp))
+        Text("Port forwards", style = MaterialTheme.typography.titleSmall)
+        forwards.forEach { forward ->
+            Row(Modifier.fillMaxWidth()) {
+                Text(
+                    "127.0.0.1:${forward.localPort} → ${forward.targetHost}:${forward.targetPort}",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { scope.launch { backend.stopTcpForward(forward.localPort) } }) {
+                    Text("Stop")
+                }
+            }
+        }
+        Row {
+            OutlinedTextField(
+                forwardHost, { forwardHost = it },
+                label = { Text("Target host") }, singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+                forwardPort, { forwardPort = it.filter { c -> c.isDigit() } },
+                label = { Text("Port") }, singleLine = true,
+                modifier = Modifier.width(80.dp),
+            )
+            TextButton(
+                enabled = status.isRunning && forwardHost.isNotBlank() && forwardPort.toIntOrNull() != null,
+                onClick = {
+                    scope.launch { backend.startTcpForward(forwardHost.trim(), forwardPort.toInt()) }
+                },
+            ) { Text("Add") }
+        }
+    }
+}
+
 @Composable
 private fun BoxWithStatus(status: DesktopSshSession.Status, label: String) {
     val text = when (val s = status) {
@@ -831,6 +1040,7 @@ private fun AddHostDialog(
     var password by remember { mutableStateOf("") }
     var keyPath by remember { mutableStateOf("${System.getProperty("user.home")}/.ssh/id_ed25519") }
     var passphrase by remember { mutableStateOf("") }
+    var useTailscale by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -842,6 +1052,10 @@ private fun AddHostDialog(
                 OutlinedTextField(port, { port = it }, label = { Text("Port") }, singleLine = true)
                 OutlinedTextField(username, { username = it }, label = { Text("Username") }, singleLine = true)
                 Row {
+                    Checkbox(useTailscale, { useTailscale = it })
+                    Text("Connect via embedded Tailscale", Modifier.padding(top = 12.dp))
+                }
+                Row {
                     RadioButton(authType == CredentialType.PASSWORD, { authType = CredentialType.PASSWORD })
                     Text("Password", Modifier.padding(top = 12.dp))
                     RadioButton(authType == CredentialType.PRIVATE_KEY, { authType = CredentialType.PRIVATE_KEY })
@@ -850,7 +1064,7 @@ private fun AddHostDialog(
                 if (authType == CredentialType.PASSWORD) {
                     OutlinedTextField(
                         password, { password = it },
-                        label = { Text("Password (memory only; vault in US2)") },
+                        label = { Text("Password (sealed into the vault)") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                     )
@@ -879,6 +1093,7 @@ private fun AddHostDialog(
                             password = password,
                             keyPath = keyPath.trim(),
                             passphrase = passphrase,
+                            useTailscale = useTailscale,
                         )
                     )
                 },

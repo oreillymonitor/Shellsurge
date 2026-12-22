@@ -31,12 +31,12 @@ modules:
     build-commands:
       - install -Dm755 prebuilt/shellsurge-tsbridge /app/bin/shellsurge-tsbridge
       - cp -r prebuilt/shellsurge /app/shellsurge
-      - install -Dm755 flatpak/shellsurge-launcher.sh /app/bin/shellsurge
-      - install -Dm644 flatpak/io.github.oreillymonitor.shellsurge.desktop
+      - install -Dm755 shellsurge-launcher.sh /app/bin/shellsurge
+      - install -Dm644 io.github.oreillymonitor.shellsurge.desktop
           /app/share/applications/io.github.oreillymonitor.shellsurge.desktop
-      - install -Dm644 flatpak/io.github.oreillymonitor.shellsurge.metainfo.xml
+      - install -Dm644 io.github.oreillymonitor.shellsurge.metainfo.xml
           /app/share/metainfo/io.github.oreillymonitor.shellsurge.metainfo.xml
-      - install -Dm644 flatpak/icon-512.png
+      - install -Dm644 icon-512.png
           /app/share/icons/hicolor/512x512/apps/io.github.oreillymonitor.shellsurge.png
     sources:
       - type: dir

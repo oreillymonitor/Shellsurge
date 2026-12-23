@@ -22,9 +22,7 @@ docs/*
 /scripts/
 
 # Local Spec Kit working files
-.specify/
 .github/skills/
-specs/
 *.der
 .kotlin/
 *.apk

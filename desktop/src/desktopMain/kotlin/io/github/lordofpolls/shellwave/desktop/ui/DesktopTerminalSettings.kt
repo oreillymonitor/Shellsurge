@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -72,12 +74,24 @@ fun TerminalSettingsSection(
     voiceSection: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    var schemeTone by remember { mutableStateOf(SchemeTone.ALL) }
+    var goghDialogOpen by remember { mutableStateOf(false) }
+    var importDialogOpen by remember { mutableStateOf(false) }
+    val presets = BuiltInColorSchemes.ALL.filter { schemeTone.matches(it.background) }
+
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesktopSpacing.sm)) {
 
         // ---- Colour scheme ---------------------------------------------------------------
 
         SectionLabel("Colour scheme")
         SchemePreviewStrip(scheme)
+        DesktopSettingsSegmentedGroup(
+            label = "Show",
+            options = SchemeTone.entries,
+            selected = schemeTone,
+            labelOf = { it.label },
+            onSelect = { schemeTone = it },
+        )
         PickerRow(
             title = "Preset",
             value = {
@@ -88,7 +102,15 @@ fun TerminalSettingsSection(
                 )
             },
         ) { dismiss ->
-            BuiltInColorSchemes.ALL.forEach { preset ->
+            if (presets.isEmpty()) {
+                Text(
+                    "No ${schemeTone.label.lowercase()} presets.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+            presets.forEach { preset ->
                 DropdownMenuItemRow(
                     text = preset.name,
                     selected = preset.name == scheme.name,
@@ -111,6 +133,39 @@ fun TerminalSettingsSection(
                     },
                 )
             }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.xs)) {
+            ActionTrayChip(
+                label = "Gogh library",
+                onClick = { goghDialogOpen = true },
+                icon = Icons.Outlined.Palette,
+            )
+            ActionTrayChip(
+                label = "Import",
+                onClick = { importDialogOpen = true },
+                icon = Icons.Outlined.FileOpen,
+            )
+        }
+        if (goghDialogOpen) {
+            GoghLibraryDialog(
+                currentScheme = scheme,
+                onSelect = { selected ->
+                    goghDialogOpen = false
+                    onSaveScheme(selected.copy(id = scheme.id))
+                    onApply()
+                },
+                onDismiss = { goghDialogOpen = false },
+            )
+        }
+        if (importDialogOpen) {
+            ImportColorSchemeDialog(
+                onImport = { imported ->
+                    importDialogOpen = false
+                    onSaveScheme(imported.copy(id = scheme.id))
+                    onApply()
+                },
+                onDismiss = { importDialogOpen = false },
+            )
         }
         MachineText(
             "Applied live to open sessions; new sessions reset from it.",
@@ -254,7 +309,7 @@ fun TerminalSettingsSection(
 
 /** The stored scheme's own 16 ANSI colours plus foreground/background/cursor, as swatches. */
 @Composable
-private fun SchemePreviewStrip(scheme: ColorSchemeEntity) {
+internal fun SchemePreviewStrip(scheme: ColorSchemeEntity) {
     val ansi = scheme.ansiColors()
     Surface(
         shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),

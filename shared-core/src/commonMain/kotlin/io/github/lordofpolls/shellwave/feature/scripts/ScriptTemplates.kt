@@ -21,7 +21,7 @@ data class ScriptTemplate(
     val confirmBeforeRun: Boolean = false,
 ) {
     /**
-     * `id = 0`, and never inserted here: [ScriptEditorScreen] takes this as `prefill`, not `existing`,
+     * `id = 0`, and never inserted here: editors take this as `prefill`, not `existing`,
      * so nothing reaches the database until the user saves.
      *
      * `targetHostId = null` throughout. A starter script cannot know which host it is for, and "no
@@ -130,8 +130,8 @@ object ScriptTemplates {
                 ScriptParam(
                     name = "service",
                     type = ParamType.TEXT,
-                    label = "Service name"
-                )
+                    label = "Service name",
+                ),
             ),
             confirmBeforeRun = true,
         )

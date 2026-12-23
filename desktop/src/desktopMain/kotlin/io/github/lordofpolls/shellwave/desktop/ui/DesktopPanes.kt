@@ -12,7 +12,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import io.github.lordofpolls.shellwave.desktop.theme.DesktopDims
+import io.github.lordofpolls.shellwave.feature.home.QuickConnectTarget
+import io.github.lordofpolls.shellwave.feature.home.parseQuickConnect
+import io.github.lordofpolls.shellwave.ui.design.ChromeMonoFontFamily
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,22 +48,34 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.VpnKey
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.shape.CircleShape
+import io.github.lordofpolls.shellwave.feature.scripts.ScriptMode
+import io.github.lordofpolls.shellwave.feature.scripts.ScriptTemplate
+import io.github.lordofpolls.shellwave.feature.scripts.ScriptTemplates
+import io.github.lordofpolls.shellwave.feature.scripts.label
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -105,6 +133,7 @@ fun HostsPane(
     tailscaleConnected: Boolean = false,
     onOpenTailnetPeers: (() -> Unit)? = null,
     showHeader: Boolean = true,
+    onQuickConnect: ((QuickConnectTarget) -> Unit)? = null,
 ) {
     val filtered = remember(hosts, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -120,6 +149,7 @@ fun HostsPane(
     }
     val ungrouped = byGroup[null].orEmpty()
     var collapsed by rememberSaveable { mutableStateOf(emptySet<Long>()) }
+    var quickConnectText by rememberSaveable { mutableStateOf("") }
     val searching = searchQuery.isNotBlank()
 
     Column(modifier.fillMaxSize()) {
@@ -148,6 +178,17 @@ fun HostsPane(
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (onQuickConnect != null) {
+                item(key = "quickConnect") {
+                    DesktopQuickConnectRow(
+                        text = quickConnectText,
+                        onTextChange = { quickConnectText = it },
+                        onConnect = { target ->
+                            onQuickConnect(target)
+                        },
+                    )
+                }
+            }
             if (filtered.isEmpty()) {
                 item(key = "empty") {
                     if (hosts.isEmpty()) {
@@ -189,6 +230,80 @@ fun HostsPane(
                     HostCardItem(host, null, sessionsByHost, onConnect, onEdit, onDeleteRequest, onScripts, onTunnels)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DesktopQuickConnectRow(
+    text: String,
+    onTextChange: (String) -> Unit,
+    onConnect: (QuickConnectTarget) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val target = parseQuickConnect(text)
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.Surface(
+            modifier = Modifier.weight(1f),
+            shape = RoundedCornerShape(DesktopRadii.chip),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            ),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(DesktopDims.controlHeight)
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (text.isEmpty()) {
+                    MachineText(
+                        "user@host:port",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                BasicTextField(
+                    value = text,
+                    onValueChange = onTextChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        fontFamily = ChromeMonoFontFamily,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown &&
+                                (event.key == Key.Enter || event.key == Key.NumPadEnter) &&
+                                !event.isShiftPressed && !event.isCtrlPressed && !event.isAltPressed &&
+                                target != null
+                            ) {
+                                onConnect(target)
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                )
+            }
+        }
+        FilledTonalButton(
+            onClick = { target?.let(onConnect) },
+            enabled = target != null,
+            shape = RoundedCornerShape(DesktopRadii.chip),
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            modifier = Modifier.height(DesktopDims.controlHeight),
+        ) {
+            Text("Connect", maxLines = 1)
         }
     }
 }
@@ -305,6 +420,12 @@ fun SessionsPane(
  * targets a host launches the existing per-host scripts dialog; host-agnostic scripts run from a
  * host card's tray (they run against that card's host), so they are listed but not clickable.
  */
+enum class DesktopScriptsTab { SAVED, TEMPLATES }
+
+/**
+ * Scripts destination organized into two inline tabs (`My scripts` and `Templates`), matching
+ * Android's `ScriptsScreen` so built-in starter templates are directly browsable and usable.
+ */
 @Composable
 fun ScriptsPane(
     scripts: List<ScriptEntity>,
@@ -312,44 +433,232 @@ fun ScriptsPane(
     onOpenForHost: (HostEntity) -> Unit,
     modifier: Modifier = Modifier,
     showHeader: Boolean = true,
+    onAddScript: (() -> Unit)? = null,
+    onAddFromTemplate: ((ScriptTemplate) -> Unit)? = null,
+    onRunScript: ((ScriptEntity) -> Unit)? = null,
+    onEditScript: ((ScriptEntity) -> Unit)? = null,
+    onDeleteScript: ((ScriptEntity) -> Unit)? = null,
 ) {
     val hostById = remember(hosts) { hosts.associateBy { it.id } }
+    var activeTab by rememberSaveable { mutableStateOf(DesktopScriptsTab.SAVED) }
+    var pendingDeleteId by rememberSaveable { mutableStateOf<Long?>(null) }
+
     Column(modifier.fillMaxSize()) {
         if (showHeader) {
-            PaneHeader(title = { PaneTitle("Scripts") })
+            PaneHeader(
+                title = { PaneTitle("Scripts") },
+                actions = {
+                    if (onAddScript != null) {
+                        IconAction(
+                            icon = Icons.Outlined.Add,
+                            description = "Add script",
+                            onClick = onAddScript,
+                        )
+                    }
+                },
+            )
         }
-        if (scripts.isEmpty()) {
-            EmptyState("No saved scripts. Open Scripts from a host card to create one.")
-        } else {
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(scripts, key = { it.id }) { script ->
-                    val target = script.targetHostId?.let { hostById[it] }
-                    val open: (() -> Unit)? = target?.let { host -> { onOpenForHost(host) } }
-                    val body: @Composable () -> Unit = {
-                        Column(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(script.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            MachineText(
-                                script.mode.lowercase().replace('_', ' ') + " · " +
-                                    (target?.let { it.label ?: it.hostname } ?: "any host"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ActionTrayChip(
+                label = "My scripts (${scripts.size})",
+                selected = activeTab == DesktopScriptsTab.SAVED,
+                onClick = { activeTab = DesktopScriptsTab.SAVED },
+            )
+            ActionTrayChip(
+                label = "Templates (${ScriptTemplates.ALL.size})",
+                selected = activeTab == DesktopScriptsTab.TEMPLATES,
+                onClick = { activeTab = DesktopScriptsTab.TEMPLATES },
+            )
+            if (!showHeader && onAddScript != null) {
+                Spacer(Modifier.weight(1f))
+                ActionTrayChip(
+                    label = "New",
+                    onClick = onAddScript,
+                    icon = Icons.Outlined.Add,
+                )
+            }
+        }
+
+        when (activeTab) {
+            DesktopScriptsTab.SAVED -> {
+                if (scripts.isEmpty()) {
+                    EmptyState(
+                        message = "No scripts yet.",
+                        actionLabel = "Browse templates",
+                        onAction = { activeTab = DesktopScriptsTab.TEMPLATES },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                } else {
+                    LazyColumn(
+                        Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(scripts, key = { it.id }) { script ->
+                            val target = script.targetHostId?.let { hostById[it] }
+                            val decodedMode = runCatching { ScriptMode.valueOf(script.mode) }.getOrNull()
+                            val modeLabel = decodedMode?.label()?.uppercase() ?: script.mode
+                            val targetLabel = target?.let { it.label ?: it.hostname }
+                                ?: "Ask each run".takeIf {
+                                    script.targetHostId == null &&
+                                        decodedMode != null &&
+                                        decodedMode != ScriptMode.SEND_TO_CURRENT
+                                }
+                            val meta = if (targetLabel == null) modeLabel else "$modeLabel · $targetLabel"
+                            val runAction: (() -> Unit)? = when {
+                                onRunScript != null -> ({ onRunScript(script) })
+                                target != null -> ({ onOpenForHost(target) })
+                                else -> null
+                            }
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        script.color?.let { argb ->
+                                            Box(
+                                                Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(argb)),
+                                            )
+                                        }
+                                        Text(
+                                            script.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                    MachineText(
+                                        meta,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    MachineText(
+                                        script.snippet.lineSequence().firstOrNull().orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (runAction != null || onEditScript != null || onDeleteScript != null) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(top = 4.dp),
+                                        ) {
+                                            if (runAction != null) {
+                                                ActionTrayChip(
+                                                    label = "Run",
+                                                    onClick = runAction,
+                                                    icon = Icons.Outlined.PlayArrow,
+                                                )
+                                            }
+                                            if (onEditScript != null) {
+                                                IconAction(
+                                                    icon = Icons.Outlined.Edit,
+                                                    description = "Edit script",
+                                                    onClick = { onEditScript(script) },
+                                                )
+                                            }
+                                            if (onDeleteScript != null) {
+                                                IconAction(
+                                                    icon = Icons.Outlined.Delete,
+                                                    description = "Delete script",
+                                                    onClick = { pendingDeleteId = script.id },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                    if (open != null) Card(onClick = open, modifier = Modifier.fillMaxWidth()) { body() }
-                    else Card(modifier = Modifier.fillMaxWidth()) { body() }
+                }
+            }
+
+            DesktopScriptsTab.TEMPLATES -> {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(ScriptTemplates.ALL, key = { it.name }) { template ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = template.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = template.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { onAddFromTemplate?.invoke(template) },
+                                    ) {
+                                        Text("Use")
+                                    }
+                                }
+                                MachineText(
+                                    text = template.snippet,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    scripts.firstOrNull { it.id == pendingDeleteId }?.let { script ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteId = null },
+            title = { Text("Delete script?") },
+            text = { Text("Removes \"${script.name}\" and its run history. Can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteScript?.invoke(script)
+                    pendingDeleteId = null
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteId = null }) { Text("Cancel") }
+            },
+        )
     }
 }
 
@@ -414,7 +723,7 @@ fun KeysPane(
 // ---- Settings -------------------------------------------------------------------------------
 
 private fun ColourTheme.displayLabel(): String = when (this) {
-    ColourTheme.DYNAMIC -> "Dynamic"
+    ColourTheme.DYNAMIC -> "System Accent"
     ColourTheme.SCHEMATIC -> "Schematic"
     ColourTheme.NOTHING -> "Nothing"
     ColourTheme.AMBER -> "Amber"
@@ -475,6 +784,7 @@ fun SettingsPane(
     defaultResilientSession: Boolean = true,
     onDefaultResilientSessionChange: ((Boolean) -> Unit)? = null,
     onOpenKnownHosts: (() -> Unit)? = null,
+    systemAccentColorArgb: Int? = null,
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var expandedSectionNames by rememberSaveable {
@@ -542,6 +852,7 @@ fun SettingsPane(
                     DesktopColourPaletteSelector(
                         selected = colourTheme,
                         onSelect = onColourTheme,
+                        systemAccentColorArgb = systemAccentColorArgb,
                     )
                     if (onIntegratedHeaderBarChange != null) {
                         DesktopSettingsDivider()

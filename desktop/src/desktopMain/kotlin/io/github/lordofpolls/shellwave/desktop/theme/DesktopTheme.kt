@@ -6,9 +6,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.lordofpolls.shellwave.core.prefs.ColourTheme
+import io.github.lordofpolls.shellwave.ui.design.LocalDesktopAccentColorArgb
 import io.github.lordofpolls.shellwave.ui.design.ShellwaveTheme
 
 /**
@@ -87,20 +89,23 @@ val DesktopShapes = Shapes(
 fun ShellSurgeDesktopTheme(
     darkTheme: Boolean,
     colourTheme: ColourTheme,
+    systemAccentColorArgb: Int? = null,
     content: @Composable () -> Unit,
 ) {
-    ShellwaveTheme(darkTheme = darkTheme, colourTheme = colourTheme) {
-        MaterialTheme(
-            colorScheme = MaterialTheme.colorScheme,
-            typography = MaterialTheme.typography,
-            shapes = DesktopShapes,
-        ) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = MaterialTheme.colorScheme.background,
-                contentColor = MaterialTheme.colorScheme.onBackground,
-                content = content,
-            )
+    CompositionLocalProvider(LocalDesktopAccentColorArgb provides systemAccentColorArgb) {
+        ShellwaveTheme(darkTheme = darkTheme, colourTheme = colourTheme) {
+            MaterialTheme(
+                colorScheme = MaterialTheme.colorScheme,
+                typography = MaterialTheme.typography,
+                shapes = DesktopShapes,
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
+                    content = content,
+                )
+            }
         }
     }
 }

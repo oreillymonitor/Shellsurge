@@ -40,6 +40,6 @@ fun parseQuickConnect(text: String): QuickConnectTarget? {
 fun savedHostsMatching(target: QuickConnectTarget, hosts: List<HostEntity>): List<HostEntity> =
     hosts.filter {
         it.hostname.equals(target.host, ignoreCase = true) &&
-                it.port == target.port &&
-                it.username == target.username
+            it.port == target.port &&
+            it.username == target.username
     }

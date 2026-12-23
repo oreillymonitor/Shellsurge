@@ -359,10 +359,21 @@ fun DesktopNotificationsSettingsSection(
                             val tokenToSave = ntfyTokenDraft.trim()
                             scope.launch {
                                 if (tokenToSave.isNotEmpty()) {
-                                    onSaveNtfyToken(tokenToSave)
-                                    ntfyTokenDraft = ""
-                                    storedTokenPresent = true
-                                    ntfyStatus = "Saved (token sealed in vault)."
+                                    runCatching { onSaveNtfyToken(tokenToSave) }.fold(
+                                        onSuccess = {
+                                            ntfyTokenDraft = ""
+                                            storedTokenPresent = true
+                                            ntfyStatus = "Saved (token sealed in vault)."
+                                        },
+                                        onFailure = { err ->
+                                            if (err is VaultActionDeferredException) {
+                                                ntfyTokenDraft = ""
+                                                ntfyStatus = "Create or unlock the vault to finish saving your ntfy token."
+                                            } else {
+                                                ntfyStatus = "Could not save token: ${err.message}"
+                                            }
+                                        },
+                                    )
                                 } else {
                                     ntfyStatus = "Saved."
                                 }

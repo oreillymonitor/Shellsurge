@@ -1530,9 +1530,20 @@ fun VoiceSttSettingsSection(
                     val keyToSave = apiKey.trim()
                     scope.launch {
                         if (keyToSave.isNotEmpty() && mode == VoiceSttMode.OPENAI_COMPATIBLE) {
-                            onSaveApiKey(keyToSave)
-                            apiKey = ""
-                            saveNote = "Saved (API key sealed in vault)."
+                            runCatching { onSaveApiKey(keyToSave) }.fold(
+                                onSuccess = {
+                                    apiKey = ""
+                                    saveNote = "Saved (API key sealed in vault)."
+                                },
+                                onFailure = { err ->
+                                    if (err is VaultActionDeferredException) {
+                                        apiKey = ""
+                                        saveNote = "Create or unlock the vault to finish saving your voice API key."
+                                    } else {
+                                        saveNote = "Settings saved, but could not seal API key: ${err.message}"
+                                    }
+                                },
+                            )
                         } else {
                             saveNote = "Saved."
                         }
@@ -1553,8 +1564,17 @@ fun VoiceSttSettingsSection(
                             try {
                                 val keyToSave = apiKey.trim()
                                 if (keyToSave.isNotEmpty() && mode == VoiceSttMode.OPENAI_COMPATIBLE) {
-                                    onSaveApiKey(keyToSave)
-                                    apiKey = ""
+                                    val saved = runCatching { onSaveApiKey(keyToSave) }
+                                    saved.onSuccess { apiKey = "" }
+                                    saved.onFailure { err ->
+                                        testStatus = if (err is VaultActionDeferredException) {
+                                            apiKey = ""
+                                            "Create or unlock the vault first, then retry the mic test."
+                                        } else {
+                                            "Could not save API key: ${err.message}"
+                                        }
+                                        return@launch
+                                    }
                                 }
                                 val start = audioRecorder.startRecording(maxDurationMs = 4_000L)
                                 if (start.isFailure) {

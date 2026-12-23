@@ -479,6 +479,7 @@ fun <T> DesktopSettingsSegmentedGroup(
 fun DesktopColourPaletteSelector(
     selected: ColourTheme,
     onSelect: (ColourTheme) -> Unit,
+    systemAccentColorArgb: Int? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -494,9 +495,9 @@ fun DesktopColourPaletteSelector(
                     val isSelected = option == selected
                     val (title, subtitle, dotColor) = when (option) {
                         ColourTheme.DYNAMIC -> Triple(
-                            "Dynamic",
-                            "Material You",
-                            MaterialTheme.colorScheme.primary,
+                            "System Accent",
+                            "Follows desktop",
+                            systemAccentColorArgb?.let(::Color) ?: Color(0xFF3584E4),
                         )
                         ColourTheme.SCHEMATIC -> Triple(
                             "Schematic",

@@ -361,6 +361,14 @@ private fun pingPeer(
 }
 
 /**
+ * Thrown by desktop secret-saving callbacks when the vault is locked or uninitialized and the
+ * shell has queued the save behind the create/unlock dialog. Callers should show a calm
+ * informational note instead of treating this as a failure.
+ */
+internal class VaultActionDeferredException(val itemLabel: String) :
+    Exception("Create or unlock the vault to finish saving $itemLabel.")
+
+/**
  * AI provider settings (T053): guided OpenRouter onboarding (1-click OAuth PKCE sign-in, curated
  * model presets with free auto-router default, live connection tester, and saved-key management),
  * local Ollama/LM Studio presets, HTTPS enforcement shared with `AiProviderConfig.validationError`,
@@ -521,9 +529,9 @@ internal fun AiSettingsPanel(
                 )
                 if (vaultLocked) {
                     Text(
-                        "Unlock the vault first to seal your API key.",
+                        "You'll be prompted to create or unlock the vault when saving your key.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = StatusColors.warn(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 SectionLabel("1. Connect account")
@@ -533,7 +541,7 @@ internal fun AiSettingsPanel(
                 ) {
                     if (onConnectOpenRouter != null) {
                         Button(
-                            enabled = oauthJob == null && !vaultLocked,
+                            enabled = oauthJob == null,
                             onClick = {
                                 saveNote = "Waiting for browser sign-in…"
                                 saveError = false
@@ -542,31 +550,37 @@ internal fun AiSettingsPanel(
                                     try {
                                         onConnectOpenRouter().fold(
                                             onSuccess = { key ->
+                                                val resolvedUrl = baseUrl.trim().ifBlank {
+                                                    io.github.lordofpolls.shellwave.core.ai.OPENROUTER_BASE_URL
+                                                }
+                                                val resolvedModel = modelId.trim().ifBlank {
+                                                    io.github.lordofpolls.shellwave.core.ai.OPENROUTER_DEFAULT_MODEL
+                                                }
+                                                baseUrl = resolvedUrl
+                                                modelId = resolvedModel
+                                                refinement = true
+                                                persistConfig(
+                                                    type = io.github.lordofpolls.shellwave.core.ai.AiProviderType.OPENROUTER,
+                                                    url = resolvedUrl,
+                                                    model = resolvedModel,
+                                                    refine = true,
+                                                )
                                                 runCatching { onSaveApiKey(key) }.fold(
                                                     onSuccess = {
-                                                        val resolvedUrl = baseUrl.trim().ifBlank {
-                                                            io.github.lordofpolls.shellwave.core.ai.OPENROUTER_BASE_URL
-                                                        }
-                                                        val resolvedModel = modelId.trim().ifBlank {
-                                                            io.github.lordofpolls.shellwave.core.ai.OPENROUTER_DEFAULT_MODEL
-                                                        }
-                                                        baseUrl = resolvedUrl
-                                                        modelId = resolvedModel
-                                                        refinement = true
                                                         apiKey = ""
                                                         keyStored = true
-                                                        persistConfig(
-                                                            type = io.github.lordofpolls.shellwave.core.ai.AiProviderType.OPENROUTER,
-                                                            url = resolvedUrl,
-                                                            model = resolvedModel,
-                                                            refine = true,
-                                                        )
                                                         saveNote = "Connected with OpenRouter — key sealed in vault."
                                                         saveError = false
                                                     },
                                                     onFailure = { err ->
-                                                        saveNote = "Could not seal API key in vault: ${err.message}"
-                                                        saveError = true
+                                                        if (err is VaultActionDeferredException) {
+                                                            apiKey = ""
+                                                            saveNote = "Create or unlock the vault to finish saving your API key."
+                                                            saveError = false
+                                                        } else {
+                                                            saveNote = "Could not seal API key in vault: ${err.message}"
+                                                            saveError = true
+                                                        }
                                                     },
                                                 )
                                             },
@@ -723,8 +737,14 @@ internal fun AiSettingsPanel(
                                         onChanged?.invoke()
                                     },
                                     onFailure = { err ->
-                                        saveNote = "Settings saved, but could not seal API key (is the vault locked?): ${err.message}"
-                                        saveError = true
+                                        if (err is VaultActionDeferredException) {
+                                            apiKey = ""
+                                            saveNote = "Create or unlock the vault to finish saving your API key."
+                                            saveError = false
+                                        } else {
+                                            saveNote = "Settings saved, but could not seal API key: ${err.message}"
+                                            saveError = true
+                                        }
                                     },
                                 )
                             } else {
@@ -772,40 +792,6 @@ internal fun AiSettingsPanel(
     }
 }
 
-/** Param definition decoded from `ScriptEntity.paramsJson` (same wire format as Android's). */
-private data class DesktopScriptParam(
-    val name: String,
-    val type: String = "TEXT",
-    val label: String = name,
-    val choices: List<String> = emptyList(),
-)
-
-private fun decodeDesktopScriptParams(json: String): List<DesktopScriptParam> {
-    if (json.isBlank()) return emptyList()
-    val root = runCatching {
-        kotlinx.serialization.json.Json.parseToJsonElement(json)
-    }.getOrNull() ?: return emptyList()
-    val arr = root as? kotlinx.serialization.json.JsonArray ?: return emptyList()
-    return arr.mapNotNull { el ->
-        val obj = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
-        fun str(key: String): String? =
-            (obj[key] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNullCompat()
-        val name = str("name") ?: return@mapNotNull null
-        val choices = (obj["choices"] as? kotlinx.serialization.json.JsonArray)
-            ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNullCompat() }
-            ?: emptyList()
-        DesktopScriptParam(
-            name = name,
-            type = str("type") ?: "TEXT",
-            label = str("label") ?: name,
-            choices = choices,
-        )
-    }
-}
-
-private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullCompat(): String? =
-    if (this is kotlinx.serialization.json.JsonNull) null else content
-
 private fun redactSecrets(text: String, secrets: List<String>): String =
     secrets.fold(text) { acc, s -> if (s.isEmpty()) acc else acc.replace(s, "[REDACTED]") }
 
@@ -813,7 +799,7 @@ private fun redactSecrets(text: String, secrets: List<String>): String =
  * Saved-scripts dialog for one host (T044): run CAPTURE-mode scripts through the shared
  * `ScriptRunner`, substitute `{{params}}` (SECRET values redacted from persisted output),
  * record `ScriptRunEntity` history, and create simple new scripts. Full editor parity remains
- * with the shared feature screens. The run/execute/create handlers are unchanged.
+ * with [DesktopScriptEditorDialog].
  */
 @Composable
 internal fun ScriptsDialog(
@@ -824,14 +810,25 @@ internal fun ScriptsDialog(
     onCreateScript: suspend (ScriptEntity) -> Unit,
     onDismiss: () -> Unit,
     scripts: List<ScriptEntity>,
+    initialScriptId: Long? = null,
 ) {
     val scope = rememberCoroutineScope()
-    var runningScript by remember { mutableStateOf<ScriptEntity?>(null) }
-    var paramValues by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    val preselected = remember(initialScriptId, scripts) {
+        initialScriptId?.let { id -> scripts.firstOrNull { it.id == id } }
+    }
+    var runningScript by remember(initialScriptId) { mutableStateOf(preselected) }
+    var paramValues by remember(initialScriptId) {
+        mutableStateOf(
+            preselected?.let { script ->
+                io.github.lordofpolls.shellwave.feature.scripts.decodeParams(script.paramsJson)
+                    .associate { it.name to "" }
+            }.orEmpty(),
+        )
+    }
     var resultText by remember { mutableStateOf<String?>(null) }
     var newName by remember { mutableStateOf("") }
     var newSnippet by remember { mutableStateOf("") }
-    var confirmed by remember { mutableStateOf(false) }
+    var confirmed by remember(initialScriptId) { mutableStateOf(preselected?.confirmBeforeRun != true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -851,21 +848,22 @@ internal fun ScriptsDialog(
                             runningScript = script
                             confirmed = !script.confirmBeforeRun
                             resultText = null
-                            paramValues = decodeDesktopScriptParams(script.paramsJson)
+                            paramValues = io.github.lordofpolls.shellwave.feature.scripts
+                                .decodeParams(script.paramsJson)
                                 .associate { it.name to "" }
                         }, icon = Icons.Outlined.PlayArrow)
                     }
                 }
 
                 runningScript?.let { script ->
-                    val defs = decodeDesktopScriptParams(script.paramsJson)
+                    val defs = io.github.lordofpolls.shellwave.feature.scripts.decodeParams(script.paramsJson)
                     SettingsGroup(title = "Run “${script.name}”") {
                         defs.forEach { def ->
                             DesktopTextField(
                                 value = paramValues[def.name] ?: "",
                                 onValueChange = { paramValues = paramValues + (def.name to it) },
                                 label = def.label,
-                                password = def.type == "SECRET",
+                                password = def.type == io.github.lordofpolls.shellwave.feature.scripts.ParamType.SECRET,
                             )
                         }
                         if (script.confirmBeforeRun && !confirmed) {
@@ -889,7 +887,8 @@ internal fun ScriptsDialog(
                                         "Script: ${script.name}",
                                         host.hostname, host.port, host.username, auth, command,
                                     )
-                                    val secrets = defs.filter { it.type == "SECRET" }
+                                    val secrets = defs
+                                        .filter { it.type == io.github.lordofpolls.shellwave.feature.scripts.ParamType.SECRET }
                                         .mapNotNull { values[it.name] }.filter { it.isNotEmpty() }
                                     fun marked(text: String, truncated: Boolean) =
                                         redactSecrets(if (truncated) text + "[truncated]" else text, secrets)
@@ -970,6 +969,328 @@ internal fun ScriptsDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+/**
+ * Desktop script creator/editor dialog supporting template prefill (`ScriptTemplates.ALL`),
+ * mode selection, target host selection, `{{param}}` metadata preservation, confirmation flag,
+ * and accent color presets matching Android's `ScriptEditorScreen`.
+ */
+@Composable
+internal fun DesktopScriptEditorDialog(
+    hosts: List<HostEntity>,
+    existing: ScriptEntity? = null,
+    prefill: io.github.lordofpolls.shellwave.feature.scripts.ScriptTemplate? = null,
+    onSave: (ScriptEntity) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val seed = remember(existing?.id, prefill?.name) { existing ?: prefill?.toEntity() }
+    var name by remember(seed) { mutableStateOf(seed?.name.orEmpty()) }
+    var snippet by remember(seed) { mutableStateOf(seed?.snippet.orEmpty()) }
+    var mode by remember(seed) {
+        mutableStateOf(
+            runCatching {
+                io.github.lordofpolls.shellwave.feature.scripts.ScriptMode.valueOf(seed?.mode.orEmpty())
+            }.getOrDefault(io.github.lordofpolls.shellwave.feature.scripts.ScriptMode.CAPTURE),
+        )
+    }
+    var targetHostId by remember(seed) { mutableStateOf(seed?.targetHostId) }
+    var confirmBeforeRun by remember(seed) { mutableStateOf(seed?.confirmBeforeRun ?: false) }
+    var color by remember(seed) {
+        mutableStateOf(seed?.color ?: io.github.lordofpolls.shellwave.feature.scripts.ScriptColor.DEFAULT)
+    }
+    val initialParamsByName = remember(seed) {
+        io.github.lordofpolls.shellwave.feature.scripts.decodeParams(seed?.paramsJson.orEmpty())
+            .associateBy { it.name }
+    }
+    val detectedParams = remember(snippet) {
+        io.github.lordofpolls.shellwave.core.util.extractParamNames(snippet)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing != null) "Edit script" else "New script") },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(DesktopSpacing.sm),
+            ) {
+                DesktopTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = "Name",
+                    autoFocus = true,
+                )
+                SectionLabel("Mode")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+                ) {
+                    io.github.lordofpolls.shellwave.feature.scripts.ScriptMode.entries.forEach { candidate ->
+                        val label = when (candidate) {
+                            io.github.lordofpolls.shellwave.feature.scripts.ScriptMode.CAPTURE -> "Capture"
+                            io.github.lordofpolls.shellwave.feature.scripts.ScriptMode.ATTACH -> "Attach"
+                            io.github.lordofpolls.shellwave.feature.scripts.ScriptMode.SEND_TO_CURRENT -> "Send to session"
+                        }
+                        ActionTrayChip(
+                            label = label,
+                            selected = mode == candidate,
+                            onClick = { mode = candidate },
+                        )
+                    }
+                }
+                if (mode != io.github.lordofpolls.shellwave.feature.scripts.ScriptMode.SEND_TO_CURRENT) {
+                    SectionLabel("Target host")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+                    ) {
+                        ActionTrayChip(
+                            label = "Ask each run",
+                            selected = targetHostId == null,
+                            onClick = { targetHostId = null },
+                        )
+                        hosts.forEach { host ->
+                            ActionTrayChip(
+                                label = host.label ?: host.hostname,
+                                selected = targetHostId == host.id,
+                                onClick = { targetHostId = host.id },
+                            )
+                        }
+                    }
+                }
+                DesktopTextField(
+                    value = snippet,
+                    onValueChange = { snippet = it },
+                    label = "Snippet",
+                    placeholder = "{{param}} supported",
+                    singleLine = false,
+                )
+                if (detectedParams.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+                    ) {
+                        detectedParams.forEach { paramName ->
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                            ) {
+                                MachineText(
+                                    "{{$paramName}}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { confirmBeforeRun = !confirmBeforeRun },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Checkbox(
+                        checked = confirmBeforeRun,
+                        onCheckedChange = { confirmBeforeRun = it },
+                    )
+                    Text("Confirm before running", style = MaterialTheme.typography.bodyMedium)
+                }
+                SectionLabel("Accent colour")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    io.github.lordofpolls.shellwave.feature.scripts.ScriptColor.PRESETS.forEach { preset ->
+                        val selected = color == preset
+                        Surface(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .clickable { color = preset },
+                            shape = CircleShape,
+                            color = androidx.compose.ui.graphics.Color(preset),
+                            border = if (selected) {
+                                androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface)
+                            } else {
+                                null
+                            },
+                        ) {}
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = name.isNotBlank() && snippet.isNotBlank(),
+                onClick = {
+                    val encoded = io.github.lordofpolls.shellwave.feature.scripts.encodeParams(
+                        detectedParams.map { paramName ->
+                            initialParamsByName[paramName]
+                                ?: io.github.lordofpolls.shellwave.feature.scripts.ScriptParam(paramName)
+                        },
+                    )
+                    onSave(
+                        ScriptEntity(
+                            id = existing?.id ?: 0L,
+                            name = name.trim(),
+                            icon = existing?.icon,
+                            color = color,
+                            targetHostId = if (mode == io.github.lordofpolls.shellwave.feature.scripts.ScriptMode.SEND_TO_CURRENT) {
+                                null
+                            } else {
+                                targetHostId
+                            },
+                            snippet = snippet,
+                            mode = mode.name,
+                            disconnectAfter = existing?.disconnectAfter ?: false,
+                            paramsJson = encoded,
+                            confirmBeforeRun = confirmBeforeRun,
+                            createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                        ),
+                    )
+                },
+            ) {
+                Text(if (existing != null) "Save script" else "Add script")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+/**
+ * Offers saved host(s) when a Quick Connect target matches existing entries (matching Android's
+ * `QuickConnectSavedHostDialog`).
+ */
+@Composable
+internal fun DesktopQuickConnectSavedHostDialog(
+    target: io.github.lordofpolls.shellwave.feature.home.QuickConnectTarget,
+    matches: List<HostEntity>,
+    onUseSaved: (HostEntity) -> Unit,
+    onEnterPassword: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val single = matches.singleOrNull()
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(if (single != null) "Use saved host?" else "Several saved hosts match") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                MachineText(
+                    "${target.username}@${target.host}:${target.port}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (single != null) {
+                    val display = single.label?.takeIf { it.isNotBlank() }
+                        ?: "${single.username}@${single.hostname}:${single.port}"
+                    Text("$display is already saved. Connect with its saved settings?")
+                } else {
+                    Text("Pick one to connect with, or enter a password to connect as typed.")
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 240.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        matches.forEach { host ->
+                            val display = host.label?.takeIf { it.isNotBlank() }
+                                ?: "${host.username}@${host.hostname}:${host.port}"
+                            Surface(
+                                shape = RoundedCornerShape(DesktopRadii.chip),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(DesktopRadii.chip))
+                                    .clickable { onUseSaved(host) },
+                            ) {
+                                Text(
+                                    display,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (single != null) {
+                Button(onClick = { onUseSaved(single) }) { Text("Use saved") }
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onCancel) { Text("Cancel") }
+                TextButton(onClick = onEnterPassword) { Text("Enter password") }
+            }
+        },
+    )
+}
+
+/**
+ * Quick Connect password prompt for Desktop (matching Android's `QuickConnectPasswordDialog`).
+ * "Save host and password" always starts unchecked so unsaved connections stay ephemeral unless opted in.
+ */
+@Composable
+internal fun DesktopQuickConnectPasswordDialog(
+    target: io.github.lordofpolls.shellwave.feature.home.QuickConnectTarget,
+    tailscaleRunning: Boolean = false,
+    defaultUseTailscale: Boolean = false,
+    onCancel: () -> Unit,
+    onConnect: (password: String, save: Boolean, useTailscale: Boolean) -> Unit,
+) {
+    var password by remember(target) { mutableStateOf("") }
+    var save by remember(target) { mutableStateOf(false) }
+    var useTailscale by remember(target, defaultUseTailscale) { mutableStateOf(defaultUseTailscale) }
+
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Connect") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                MachineText(
+                    "${target.username}@${target.host}:${target.port}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                DesktopTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = "Password",
+                    password = true,
+                    autoFocus = true,
+                    onSubmit = { onConnect(password, save, useTailscale) },
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { save = !save },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Checkbox(checked = save, onCheckedChange = { save = it })
+                    Text("Save host and password", style = MaterialTheme.typography.bodyMedium)
+                }
+                if (tailscaleRunning) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { useTailscale = !useTailscale },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(checked = useTailscale, onCheckedChange = { useTailscale = it })
+                        Text("Route via Tailscale", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConnect(password, save, useTailscale) }) { Text("Connect") }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) { Text("Cancel") }
         },
     )
 }

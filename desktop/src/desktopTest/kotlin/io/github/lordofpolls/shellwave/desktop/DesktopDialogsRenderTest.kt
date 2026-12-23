@@ -10,6 +10,8 @@ package io.github.lordofpolls.shellwave.desktop
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Text
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.graphics.toArgb
@@ -808,6 +810,8 @@ class DesktopDialogsRenderTest {
 
         val connectAction = PendingVaultAction.ConnectHost(host)
         assertTrue(vaultUnlockDescription(connectAction, requiresSetup = false).contains("Prod Box"))
+        assertTrue(vaultUnlockDescription(connectAction, requiresSetup = true).contains("Create a master passphrase"))
+        assertTrue(vaultUnlockDescription(connectAction, requiresSetup = true).contains("Prod Box"))
         assertEquals("Unlock & connect", vaultUnlockConfirmLabel(connectAction, requiresSetup = false))
         assertEquals("Create & connect", vaultUnlockConfirmLabel(connectAction, requiresSetup = true))
 
@@ -819,13 +823,104 @@ class DesktopDialogsRenderTest {
 
         val saveAction = PendingVaultAction.SaveHostDraft(draft, existing = null)
         assertTrue(vaultUnlockDescription(saveAction, requiresSetup = false).contains("staging.example"))
+        assertTrue(vaultUnlockDescription(saveAction, requiresSetup = true).contains("only create this once"))
+        assertTrue(vaultUnlockDescription(saveAction, requiresSetup = true).contains("staging.example"))
         assertEquals("Unlock & save", vaultUnlockConfirmLabel(saveAction, requiresSetup = false))
         assertEquals("Create & save", vaultUnlockConfirmLabel(saveAction, requiresSetup = true))
+
+        val secretAction = PendingVaultAction.SaveSecret("AI API key") {}
+        assertTrue(vaultUnlockDescription(secretAction, requiresSetup = false).contains("AI API key"))
+        assertTrue(vaultUnlockDescription(secretAction, requiresSetup = true).contains("Create a master passphrase"))
+        assertTrue(vaultUnlockDescription(secretAction, requiresSetup = true).contains("AI API key"))
+        assertEquals("Unlock & save", vaultUnlockConfirmLabel(secretAction, requiresSetup = false))
+        assertEquals("Create & save", vaultUnlockConfirmLabel(secretAction, requiresSetup = true))
 
         assertTrue(
             vaultUnlockDescription(PendingVaultAction.MigrateKeyring, requiresSetup = false)
                 .contains("migrate saved credentials"),
         )
         assertEquals("Unlock", vaultUnlockConfirmLabel(PendingVaultAction.MigrateKeyring, requiresSetup = false))
+    }
+
+    @Test
+    fun scriptsPaneShowsTabsAndEditorPrefillsTemplate() {
+        val emptyPane = renderScene {
+            io.github.lordofpolls.shellwave.desktop.ui.ScriptsPane(
+                scripts = emptyList(),
+                hosts = listOf(host(1, "web-01", "web-01.example.com")),
+                onOpenForHost = {},
+                onAddScript = {},
+                onAddFromTemplate = {},
+                modifier = Modifier.height(480.dp),
+            )
+        }
+        assertContainsText("scripts-pane", emptyPane.texts, "My scripts (0)")
+        assertContainsText("scripts-pane", emptyPane.texts, "Templates (6)")
+        assertContainsText("scripts-pane", emptyPane.texts, "Browse templates")
+
+        val restartTemplate = io.github.lordofpolls.shellwave.feature.scripts.ScriptTemplates.ALL.last()
+        val editorRendered = renderScene(height = 820) {
+            io.github.lordofpolls.shellwave.desktop.ui.DesktopScriptEditorDialog(
+                hosts = listOf(host(1, "web-01", "web-01.example.com")),
+                prefill = restartTemplate,
+                onSave = {},
+                onDismiss = {},
+            )
+        }
+        assertContainsText("script-editor", editorRendered.texts, "Restart a systemd service")
+        assertContainsText("script-editor", editorRendered.texts, "systemctl restart")
+        assertContainsText("script-editor", editorRendered.texts, "{{service}}")
+    }
+
+    @Test
+    fun quickConnectRowAndDialogsRender() {
+        val h = host(1, "web-01", "web-01.example.com")
+        val target = io.github.lordofpolls.shellwave.feature.home.QuickConnectTarget("alice", "web-01.example.com", 22)
+
+        val hostsRendered = renderScene {
+            io.github.lordofpolls.shellwave.desktop.ui.HostsPane(
+                hosts = listOf(h),
+                groups = emptyList(),
+                sessionsByHost = emptyMap(),
+                searchQuery = "",
+                onSearchChange = {},
+                onConnect = {},
+                onEdit = {},
+                onDeleteRequest = {},
+                onScripts = {},
+                onTunnels = {},
+                onAddHost = {},
+                onImportSshConfig = {},
+                onQuickConnect = {},
+                modifier = Modifier.height(480.dp),
+            )
+        }
+        assertContainsText("hosts-qc", hostsRendered.texts, "user@host:port")
+        assertContainsText("hosts-qc", hostsRendered.texts, "Connect")
+
+        val savedOffer = renderScene {
+            io.github.lordofpolls.shellwave.desktop.ui.DesktopQuickConnectSavedHostDialog(
+                target = target,
+                matches = listOf(h),
+                onUseSaved = {},
+                onEnterPassword = {},
+                onCancel = {},
+            )
+        }
+        assertContainsText("qc-saved", savedOffer.texts, "Use saved host?")
+        assertContainsText("qc-saved", savedOffer.texts, "Use saved")
+        assertContainsText("qc-saved", savedOffer.texts, "Enter password")
+
+        val pwDialog = renderScene {
+            io.github.lordofpolls.shellwave.desktop.ui.DesktopQuickConnectPasswordDialog(
+                target = target,
+                tailscaleRunning = true,
+                defaultUseTailscale = true,
+                onCancel = {},
+                onConnect = { _, _, _ -> },
+            )
+        }
+        assertContainsText("qc-pw", pwDialog.texts, "Save host and password")
+        assertContainsText("qc-pw", pwDialog.texts, "Route via Tailscale")
     }
 }

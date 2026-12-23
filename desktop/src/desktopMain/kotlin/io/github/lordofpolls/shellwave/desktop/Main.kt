@@ -369,6 +369,17 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     var hostSearch by remember { mutableStateOf("") }
     val groups by container.groupDao.observeAll().collectAsState(initial = emptyList())
     var scriptsHost by remember { mutableStateOf<HostEntity?>(null) }
+    var scriptsInitialId by remember { mutableStateOf<Long?>(null) }
+    var editingScript by remember { mutableStateOf<io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity?>(null) }
+    var templateForNewScript by remember { mutableStateOf<io.github.lordofpolls.shellwave.feature.scripts.ScriptTemplate?>(null) }
+    var showScriptEditor by remember { mutableStateOf(false) }
+    var hostPickerForScript by remember { mutableStateOf<io.github.lordofpolls.shellwave.core.db.entities.ScriptEntity?>(null) }
+    var quickConnectSavedOffer by remember {
+        mutableStateOf<Pair<io.github.lordofpolls.shellwave.feature.home.QuickConnectTarget, List<HostEntity>>?>(null)
+    }
+    var pendingQuickConnect by remember {
+        mutableStateOf<io.github.lordofpolls.shellwave.feature.home.QuickConnectTarget?>(null)
+    }
     var tunnelsHost by remember { mutableStateOf<HostEntity?>(null) }
     var editTabId by remember { mutableStateOf<Long?>(null) }
     var showEditPathPrompt by remember { mutableStateOf(false) }
@@ -484,6 +495,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         mutableStateOf(container.keyValueStore.getBoolean("vault.promptOnStartup", false))
     }
     val systemDark by container.systemAppearance.isSystemDark.collectAsState()
+    val systemAccentArgb by container.systemAppearance.systemAccentColorArgb.collectAsState()
     val darkTheme = when (themeMode) {
         ThemeMode.SYSTEM -> systemDark
         ThemeMode.LIGHT -> false
@@ -716,6 +728,24 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         } else {
             stored
         }
+    }
+
+    suspend fun sealOrPromptVault(
+        itemLabel: String,
+        onSaved: () -> Unit = {},
+        sealAction: suspend () -> Unit,
+    ) {
+        if (!masterKey.capabilities.value.isUnlocked) {
+            pendingVaultAction = PendingVaultAction.SaveSecret(itemLabel) {
+                sealAction()
+                onSaved()
+            }
+            unlockError = null
+            showVaultUnlockDialog = true
+            throw io.github.lordofpolls.shellwave.desktop.ui.VaultActionDeferredException(itemLabel)
+        }
+        sealAction()
+        onSaved()
     }
 
     /** Shared add/edit save path (T024): seals changed secrets, keeps unchanged ones. */
@@ -1332,7 +1362,11 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             }
         }
 
-        ShellSurgeDesktopTheme(darkTheme = darkTheme, colourTheme = colourTheme) {
+        ShellSurgeDesktopTheme(
+            darkTheme = darkTheme,
+            colourTheme = colourTheme,
+            systemAccentColorArgb = systemAccentArgb,
+        ) {
             val activeAccentArgb = MaterialTheme.colorScheme.primary.toArgb()
             SideEffect {
                 if (themeAccentArgb != activeAccentArgb) {
@@ -1445,6 +1479,14 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                             tailscaleConnected = tailscaleStatus.isRunning,
                             onOpenTailnetPeers = { showTailnetPeers = true },
                             showHeader = !integratedHeaderBar,
+                            onQuickConnect = { target ->
+                                val matches = io.github.lordofpolls.shellwave.feature.home.savedHostsMatching(target, hosts)
+                                if (matches.isNotEmpty()) {
+                                    quickConnectSavedOffer = target to matches
+                                } else {
+                                    pendingQuickConnect = target
+                                }
+                            },
                         )
                         DesktopDestination.SESSIONS -> SessionsPane(
                             tabs = stripTabs,
@@ -1456,8 +1498,55 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                         DesktopDestination.SCRIPTS -> ScriptsPane(
                             scripts = allScripts,
                             hosts = hosts,
-                            onOpenForHost = { scriptsHost = it },
+                            onOpenForHost = {
+                                scriptsInitialId = null
+                                scriptsHost = it
+                            },
                             showHeader = !integratedHeaderBar,
+                            onAddScript = {
+                                editingScript = null
+                                templateForNewScript = null
+                                showScriptEditor = true
+                            },
+                            onAddFromTemplate = { template ->
+                                editingScript = null
+                                templateForNewScript = template
+                                showScriptEditor = true
+                            },
+                            onRunScript = { script ->
+                                val activeTab = tabs.firstOrNull { it.id == selectedTabId }
+                                val isSendToSession = script.mode == io.github.lordofpolls.shellwave.feature.scripts.ScriptMode.SEND_TO_CURRENT.name
+                                val hasParams = io.github.lordofpolls.shellwave.feature.scripts.decodeParams(script.paramsJson).isNotEmpty()
+                                if (isSendToSession && activeTab != null &&
+                                    activeTab.session.status.value is DesktopSshSession.Status.Connected &&
+                                    !hasParams
+                                ) {
+                                    activeTab.session.writeInput((script.snippet + "\n").toByteArray(Charsets.UTF_8))
+                                } else {
+                                    val target = script.targetHostId?.let { id -> hosts.firstOrNull { it.id == id } }
+                                    when {
+                                        target != null -> {
+                                            scriptsInitialId = script.id
+                                            scriptsHost = target
+                                        }
+                                        hosts.size == 1 -> {
+                                            scriptsInitialId = script.id
+                                            scriptsHost = hosts.first()
+                                        }
+                                        hosts.isNotEmpty() -> {
+                                            hostPickerForScript = script
+                                        }
+                                    }
+                                }
+                            },
+                            onEditScript = { script ->
+                                editingScript = script
+                                templateForNewScript = null
+                                showScriptEditor = true
+                            },
+                            onDeleteScript = { script ->
+                                scope.launch(Dispatchers.IO) { container.scriptDao.delete(script) }
+                            },
                         )
                         DesktopDestination.KEYS -> KeysPane(
                             credentials = credentials,
@@ -1534,6 +1623,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                     colourTheme = theme
                                     AppearancePreferences.setColourTheme(container.keyValueStore, theme)
                                 },
+                                systemAccentColorArgb = systemAccentArgb,
                                 vaultUnlocked = vaultCapabilities.isUnlocked,
                                 vaultIdleMinutes = container.keyValueStore.getInt(
                                     "vaultIdleLockMinutes", DesktopMasterKeyProvider.DEFAULT_IDLE_LOCK_MINUTES,
@@ -1579,7 +1669,12 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                         voiceSection = {
                                             VoiceSttSettingsSection(
                                                 prefs = container.keyValueStore,
-                                                onSaveApiKey = { key -> voiceKeyStore.save(key) },
+                                                onSaveApiKey = { key ->
+                                                    sealOrPromptVault(
+                                                        itemLabel = "voice API key",
+                                                        onSaved = { voiceConfigVersion++ },
+                                                    ) { voiceKeyStore.save(key) }
+                                                },
                                                 showHeader = true,
                                                 modelsDir = dataDir.resolve("whisper"),
                                                 installBinDir = File(System.getProperty("user.home", "."), ".local/bin"),
@@ -1596,7 +1691,12 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                         prefs = container.keyValueStore,
                                         notifier = desktopNotifier,
                                         ntfyClient = ntfyClient,
-                                        onSaveNtfyToken = { token -> ntfyTokenStore.save(token) },
+                                        onSaveNtfyToken = { token ->
+                                            sealOrPromptVault(
+                                                itemLabel = "ntfy token",
+                                                onSaved = { notificationsVersion++ },
+                                            ) { ntfyTokenStore.save(token) }
+                                        },
                                         onClearNtfyToken = { ntfyTokenStore.clear() },
                                         hasStoredNtfyToken = ntfyTokenStore.exists(),
                                         onChanged = { notificationsVersion++ },
@@ -1616,7 +1716,12 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                 ai = {
                                     AiSettingsPanel(
                                         prefs = container.keyValueStore,
-                                        onSaveApiKey = { key -> aiKeyStore.save(key) },
+                                        onSaveApiKey = { key ->
+                                            sealOrPromptVault(
+                                                itemLabel = "AI API key",
+                                                onSaved = { aiSettingsVersion++ },
+                                            ) { aiKeyStore.save(key) }
+                                        },
                                         showHeader = false,
                                         hasStoredApiKey = aiKeyStore.exists(),
                                         onClearApiKey = { aiKeyStore.clear() },
@@ -1913,12 +2018,13 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                         editingHost = null
                         scope.launch {
                             runCatching { saveHostDraft(draft, existing) }.onFailure {
-                                pendingVaultAction = if (!masterKey.capabilities.value.isUnlocked) {
-                                    PendingVaultAction.SaveHostDraft(draft, existing)
+                                if (!masterKey.capabilities.value.isUnlocked) {
+                                    pendingVaultAction = PendingVaultAction.SaveHostDraft(draft, existing)
+                                    unlockError = null
                                 } else {
-                                    null
+                                    pendingVaultAction = null
+                                    unlockError = "Could not save host: ${it.message}"
                                 }
-                                unlockError = "Vault is locked — unlock it to save this host."
                                 showVaultUnlockDialog = true
                             }
                         }
@@ -1952,28 +2058,41 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                         )
                     },
                     onSavePeer = { label, hostname, port, username, useTailscaleSsh, password ->
-                        runCatching {
-                            saveHostDraft(
-                                io.github.lordofpolls.shellwave.feature.host.SharedHostDraft(
-                                    label = label,
-                                    hostname = hostname,
-                                    port = port,
-                                    username = username,
-                                    authType = if (useTailscaleSsh) {
-                                        CredentialType.KEYBOARD_INTERACTIVE
-                                    } else {
-                                        CredentialType.PASSWORD
-                                    },
-                                    password = password,
-                                    keyPath = "",
-                                    passphrase = "",
-                                    groupName = "",
-                                    useTailscale = true,
-                                    useTailscaleSsh = useTailscaleSsh,
-                                    resilientSession = pendingPeerResilient,
-                                ),
-                                existing = null,
-                            )
+                        val draft = io.github.lordofpolls.shellwave.feature.host.SharedHostDraft(
+                            label = label,
+                            hostname = hostname,
+                            port = port,
+                            username = username,
+                            authType = if (useTailscaleSsh) {
+                                CredentialType.KEYBOARD_INTERACTIVE
+                            } else {
+                                CredentialType.PASSWORD
+                            },
+                            password = password,
+                            keyPath = "",
+                            passphrase = "",
+                            groupName = "",
+                            useTailscale = true,
+                            useTailscaleSsh = useTailscaleSsh,
+                            resilientSession = pendingPeerResilient,
+                        )
+                        if (!useTailscaleSsh && !masterKey.capabilities.value.isUnlocked) {
+                            pendingVaultAction = PendingVaultAction.SaveHostDraft(draft, existing = null)
+                            unlockError = null
+                            showVaultUnlockDialog = true
+                            Result.success(Unit)
+                        } else {
+                            runCatching {
+                                saveHostDraft(draft, existing = null)
+                            }.recoverCatching { err ->
+                                if (!masterKey.capabilities.value.isUnlocked) {
+                                    pendingVaultAction = PendingVaultAction.SaveHostDraft(draft, existing = null)
+                                    unlockError = null
+                                    showVaultUnlockDialog = true
+                                } else {
+                                    throw err
+                                }
+                            }
                         }
                     },
                     onDismiss = { showTailnetPeers = false },
@@ -2245,8 +2364,131 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     onCreateScript = { script ->
                         withContext(Dispatchers.IO) { container.scriptDao.insert(script) }
                     },
-                    onDismiss = { scriptsHost = null },
+                    onDismiss = {
+                        scriptsHost = null
+                        scriptsInitialId = null
+                    },
                     scripts = allScripts.filter { it.targetHostId == host.id || it.targetHostId == null },
+                    initialScriptId = scriptsInitialId,
+                )
+            }
+
+            if (showScriptEditor) {
+                io.github.lordofpolls.shellwave.desktop.ui.DesktopScriptEditorDialog(
+                    hosts = hosts,
+                    existing = editingScript,
+                    prefill = templateForNewScript,
+                    onSave = { entity ->
+                        showScriptEditor = false
+                        editingScript = null
+                        templateForNewScript = null
+                        scope.launch(Dispatchers.IO) {
+                            if (entity.id == 0L) container.scriptDao.insert(entity)
+                            else container.scriptDao.update(entity)
+                        }
+                    },
+                    onDismiss = {
+                        showScriptEditor = false
+                        editingScript = null
+                        templateForNewScript = null
+                    },
+                )
+            }
+
+            hostPickerForScript?.let { script ->
+                AlertDialog(
+                    onDismissRequest = { hostPickerForScript = null },
+                    title = { Text("Run “${script.name}” on…") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            hosts.forEach { host ->
+                                androidx.compose.material3.Card(
+                                    onClick = {
+                                        scriptsInitialId = script.id
+                                        scriptsHost = host
+                                        hostPickerForScript = null
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        host.label ?: host.hostname,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {},
+                    dismissButton = {
+                        TextButton(onClick = { hostPickerForScript = null }) { Text("Cancel") }
+                    },
+                )
+            }
+
+            quickConnectSavedOffer?.let { (target, matches) ->
+                io.github.lordofpolls.shellwave.desktop.ui.DesktopQuickConnectSavedHostDialog(
+                    target = target,
+                    matches = matches,
+                    onUseSaved = { host ->
+                        quickConnectSavedOffer = null
+                        connectHost(host)
+                    },
+                    onEnterPassword = {
+                        quickConnectSavedOffer = null
+                        pendingQuickConnect = target
+                    },
+                    onCancel = { quickConnectSavedOffer = null },
+                )
+            }
+
+            pendingQuickConnect?.let { target ->
+                val defaultUseTs = tailscaleStatus.isRunning &&
+                    io.github.lordofpolls.shellwave.core.net.isTailscaleRoutableHost(
+                        target.host,
+                        tailscaleBackend.peers.value,
+                        tailscaleStatus.tailnetName,
+                    )
+                io.github.lordofpolls.shellwave.desktop.ui.DesktopQuickConnectPasswordDialog(
+                    target = target,
+                    tailscaleRunning = tailscaleStatus.isRunning,
+                    defaultUseTailscale = defaultUseTs,
+                    onCancel = { pendingQuickConnect = null },
+                    onConnect = { password, save, useTailscale ->
+                        pendingQuickConnect = null
+                        openSession(
+                            label = target.host,
+                            hostname = target.host,
+                            port = target.port,
+                            username = target.username,
+                            auth = AuthMethod.Password(password),
+                            useTailscale = useTailscale,
+                            resilientSession = defaultResilientSession,
+                        )
+                        if (save) {
+                            val draft = io.github.lordofpolls.shellwave.feature.host.SharedHostDraft(
+                                label = target.host,
+                                hostname = target.host,
+                                port = target.port,
+                                username = target.username,
+                                authType = CredentialType.PASSWORD,
+                                password = password,
+                                keyPath = "",
+                                passphrase = "",
+                                groupName = "",
+                                useTailscale = useTailscale,
+                                useTailscaleSsh = false,
+                                resilientSession = defaultResilientSession,
+                            )
+                            if (!masterKey.capabilities.value.isUnlocked) {
+                                pendingVaultAction = PendingVaultAction.SaveHostDraft(draft, existing = null)
+                                unlockError = null
+                                showVaultUnlockDialog = true
+                            } else {
+                                scope.launch { runCatching { saveHostDraft(draft, existing = null) } }
+                            }
+                        }
+                    },
                 )
             }
 
@@ -2255,12 +2497,22 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             val vaultStateKey = "${vaultCapabilities.mode}-${vaultCapabilities.lockState}"
             if (showVaultUnlockDialog && vaultLocked) {
                 var vaultPassword by remember(vaultStateKey) { mutableStateOf("") }
+                var confirmPassword by remember(vaultStateKey) { mutableStateOf("") }
                 var unlocking by remember(vaultStateKey) { mutableStateOf(false) }
+                val confirmFocusRequester = remember(vaultStateKey) {
+                    androidx.compose.ui.focus.FocusRequester()
+                }
+                val isSetup = vaultCapabilities.requiresSetup
+                val passwordsMismatch = isSetup && confirmPassword.isNotEmpty() && vaultPassword != confirmPassword
+                val canSubmit = vaultPassword.isNotEmpty() &&
+                    (!isSetup || vaultPassword == confirmPassword) &&
+                    !unlocking
                 fun submitVaultUnlock() {
-                    if (vaultPassword.isEmpty() || unlocking) return
+                    if (!canSubmit) return
                     val pw = vaultPassword.toCharArray()
                     val action = pendingVaultAction
                     vaultPassword = ""
+                    confirmPassword = ""
                     unlocking = true
                     scope.launch {
                         try {
@@ -2296,6 +2548,19 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                                 showVaultUnlockDialog = true
                                             }
                                         }
+                                        is PendingVaultAction.SaveSecret -> {
+                                            pendingVaultAction = null
+                                            showVaultUnlockDialog = false
+                                            runCatching { action.save() }.onFailure {
+                                                pendingVaultAction = if (!masterKey.capabilities.value.isUnlocked) {
+                                                    action
+                                                } else {
+                                                    null
+                                                }
+                                                unlockError = "Could not save ${action.itemLabel}: ${it.message}"
+                                                showVaultUnlockDialog = true
+                                            }
+                                        }
                                         null -> {
                                             showVaultUnlockDialog = false
                                         }
@@ -2318,14 +2583,14 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     },
                     title = {
                         Text(
-                            if (vaultCapabilities.requiresSetup) "Create master passphrase"
+                            if (isSetup) "Create master passphrase"
                             else "Unlock vault"
                         )
                     },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
-                                vaultUnlockDescription(pendingVaultAction, vaultCapabilities.requiresSetup),
+                                vaultUnlockDescription(pendingVaultAction, isSetup),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             DesktopTextField(
@@ -2336,15 +2601,33 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                 isError = unlockError != null,
                                 supportingText = unlockError,
                                 autoFocus = true,
-                                onSubmit = ::submitVaultUnlock,
+                                onSubmit = {
+                                    if (isSetup && confirmPassword != vaultPassword) {
+                                        runCatching { confirmFocusRequester.requestFocus() }
+                                    } else {
+                                        submitVaultUnlock()
+                                    }
+                                },
                             )
+                            if (isSetup) {
+                                DesktopTextField(
+                                    value = confirmPassword,
+                                    onValueChange = { confirmPassword = it },
+                                    label = "Confirm master passphrase",
+                                    password = true,
+                                    isError = passwordsMismatch,
+                                    supportingText = if (passwordsMismatch) "Passphrases don't match." else null,
+                                    externalFocusRequester = confirmFocusRequester,
+                                    onSubmit = ::submitVaultUnlock,
+                                )
+                            }
                         }
                     },
                     confirmButton = {
                         TextButton(
-                            enabled = vaultPassword.isNotEmpty() && !unlocking,
+                            enabled = canSubmit,
                             onClick = ::submitVaultUnlock,
-                        ) { Text(vaultUnlockConfirmLabel(pendingVaultAction, vaultCapabilities.requiresSetup)) }
+                        ) { Text(vaultUnlockConfirmLabel(pendingVaultAction, isSetup)) }
                     },
                     dismissButton = {
                         TextButton(onClick = {
@@ -2925,7 +3208,7 @@ private fun DesktopTerminalView(
 
     LaunchedEffect(session) { runCatching { focusRequester.requestFocus() } }
 
-    Row(
+    androidx.compose.foundation.layout.Box(
         Modifier
             .fillMaxSize()
             .onSizeChanged { size ->
@@ -2934,7 +3217,7 @@ private fun DesktopTerminalView(
                 if (next != sidePaneWidth) sidePaneWidth = next
             },
     ) {
-        Column(Modifier.weight(1f).fillMaxHeight()) {
+        Column(Modifier.fillMaxSize()) {
                 TerminalToolbar(
                     label = session.label,
                     status = status,
@@ -3204,37 +3487,38 @@ private fun DesktopTerminalView(
                 )
             }
 
-            val paneSizeAnim = tween<androidx.compose.ui.unit.IntSize>(
-                durationMillis = 130,
-                easing = FastOutSlowInEasing,
-            )
             val paneOffsetAnim = tween<androidx.compose.ui.unit.IntOffset>(
                 durationMillis = 130,
                 easing = FastOutSlowInEasing,
             )
             AnimatedVisibility(
                 visible = robotMenuOpen,
-                enter = slideInHorizontally(animationSpec = paneOffsetAnim, initialOffsetX = { it }) +
-                    expandHorizontally(animationSpec = paneSizeAnim, expandFrom = Alignment.End),
-                exit = slideOutHorizontally(animationSpec = paneOffsetAnim, targetOffsetX = { it }) +
-                    shrinkHorizontally(animationSpec = paneSizeAnim, shrinkTowards = Alignment.End),
+                enter = slideInHorizontally(animationSpec = paneOffsetAnim, initialOffsetX = { it }),
+                exit = slideOutHorizontally(animationSpec = paneOffsetAnim, targetOffsetX = { it }),
+                modifier = Modifier.align(Alignment.CenterEnd),
             ) {
-                Row(Modifier.fillMaxHeight().clipToBounds()) {
-                    androidx.compose.foundation.layout.Box(
-                        Modifier.width(1.dp).fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.outlineVariant),
-                    )
-                    DesktopAgentSidePane(
-                        prefs = prefs,
-                        agentDeckActive = agentDeckActive,
-                        onToggleDeck = { agentDeckActive = !agentDeckActive },
-                        onSendText = ::sendQuickAction,
-                        onSendRaw = ::sendRawControl,
-                        onOpenComposerWithText = ::openComposerWith,
-                        onOpenReadableOutput = if (session.emulator != null) ({ readableOutputOpen = true }) else null,
-                        onClose = { robotMenuOpen = false },
-                        modifier = Modifier.requiredWidth(sidePaneWidth).fillMaxHeight(),
-                    )
+                androidx.compose.material3.Surface(
+                    shadowElevation = 8.dp,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.width(sidePaneWidth).fillMaxHeight(),
+                ) {
+                    Row(Modifier.fillMaxSize()) {
+                        androidx.compose.foundation.layout.Box(
+                            Modifier.width(1.dp).fillMaxHeight()
+                                .background(MaterialTheme.colorScheme.outlineVariant),
+                        )
+                        DesktopAgentSidePane(
+                            prefs = prefs,
+                            agentDeckActive = agentDeckActive,
+                            onToggleDeck = { agentDeckActive = !agentDeckActive },
+                            onSendText = ::sendQuickAction,
+                            onSendRaw = ::sendRawControl,
+                            onOpenComposerWithText = ::openComposerWith,
+                            onOpenReadableOutput = if (session.emulator != null) ({ readableOutputOpen = true }) else null,
+                            onClose = { robotMenuOpen = false },
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
+                    }
                 }
             }
     }
@@ -3487,6 +3771,10 @@ internal sealed interface PendingVaultAction {
         val draft: io.github.lordofpolls.shellwave.feature.host.SharedHostDraft,
         val existing: HostEntity?,
     ) : PendingVaultAction
+    data class SaveSecret(
+        val itemLabel: String,
+        val save: suspend () -> Unit,
+    ) : PendingVaultAction
 }
 
 internal fun vaultUnlockDescription(action: PendingVaultAction?, requiresSetup: Boolean): String = when (action) {
@@ -3494,11 +3782,26 @@ internal fun vaultUnlockDescription(action: PendingVaultAction?, requiresSetup: 
         "Unlock once to migrate saved credentials to your system keyring."
     is PendingVaultAction.ConnectHost -> {
         val display = action.host.label?.takeIf { it.isNotBlank() } ?: action.host.hostname
-        "Enter your master passphrase to unlock saved credentials and connect to $display."
+        if (requiresSetup) {
+            "Create a master passphrase to protect saved credentials and connect to $display."
+        } else {
+            "Enter your master passphrase to unlock saved credentials and connect to $display."
+        }
     }
     is PendingVaultAction.SaveHostDraft -> {
         val display = action.draft.label.ifBlank { action.draft.hostname }
-        "Enter your master passphrase to unlock the vault and save $display."
+        if (requiresSetup) {
+            "Create a master passphrase to encrypt and save $display. You'll only create this once."
+        } else {
+            "Enter your master passphrase to unlock the vault and save $display."
+        }
+    }
+    is PendingVaultAction.SaveSecret -> {
+        if (requiresSetup) {
+            "Create a master passphrase to encrypt and save your ${action.itemLabel}. You'll only create this once."
+        } else {
+            "Enter your master passphrase to unlock the vault and save your ${action.itemLabel}."
+        }
     }
     null -> if (requiresSetup) {
         "No desktop keyring / Secret Portal was found, so credentials are sealed with " +
@@ -3510,6 +3813,7 @@ internal fun vaultUnlockDescription(action: PendingVaultAction?, requiresSetup: 
 
 internal fun vaultUnlockConfirmLabel(action: PendingVaultAction?, requiresSetup: Boolean): String = when (action) {
     is PendingVaultAction.ConnectHost -> if (requiresSetup) "Create & connect" else "Unlock & connect"
-    is PendingVaultAction.SaveHostDraft -> if (requiresSetup) "Create & save" else "Unlock & save"
+    is PendingVaultAction.SaveHostDraft, is PendingVaultAction.SaveSecret ->
+        if (requiresSetup) "Create & save" else "Unlock & save"
     PendingVaultAction.MigrateKeyring, null -> if (requiresSetup) "Create & unlock" else "Unlock"
 }

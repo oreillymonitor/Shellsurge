@@ -216,9 +216,12 @@ jobs:
       - name: Stage prebuilt desktop app and tsbridge binary
         run: |
           ./gradlew --no-daemon :desktop:createDistributable
-          mkdir -p flatpak/prebuilt
+          # Clear stale artifacts first: cp -r into an existing shellsurge/ would nest
+          # ShellSurge/ShellSurge and ship the previous run's runtime alongside the new one.
+          rm -rf flatpak/prebuilt && mkdir -p flatpak/prebuilt
           cp -r desktop/build/compose/binaries/main/app/ShellSurge flatpak/prebuilt/shellsurge
-          (cd tailscale-bridge && go build -trimpath -ldflags="-s -w" -o ../flatpak/prebuilt/shellsurge-tsbridge ./cmd/tsbridge)
+          # ts_omit_logtail keeps tsnet's logtail uploads (login URLs, hostnames) out of the binary.
+          (cd tailscale-bridge && go build -tags ts_omit_logtail -trimpath -ldflags="-s -w" -o ../flatpak/prebuilt/shellsurge-tsbridge ./cmd/tsbridge)
 
       - name: Build the Flatpak bundle
         id: bundle

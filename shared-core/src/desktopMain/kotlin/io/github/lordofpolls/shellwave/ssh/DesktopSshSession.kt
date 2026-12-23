@@ -755,11 +755,12 @@ class DesktopSshSession(
         val emu = emulator ?: return
         if (cols < 1 || rows < 1) return
         scope.launch(Dispatchers.Main) {
+            if (emu.mColumns == cols && emu.mRows == rows) return@launch
             emu.resize(cols, rows, 0, 0)
             bumpFrame()
-        }
-        scope.launch(Dispatchers.IO) {
-            runCatching { shell?.changeWindowDimensions(cols, rows, 0, 0) }
+            scope.launch(Dispatchers.IO) {
+                runCatching { shell?.changeWindowDimensions(cols, rows, 0, 0) }
+            }
         }
     }
 

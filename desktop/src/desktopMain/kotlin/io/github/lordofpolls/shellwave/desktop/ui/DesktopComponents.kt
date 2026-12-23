@@ -390,13 +390,14 @@ fun DesktopTextField(
     supportingText: String? = null,
     onSubmit: (() -> Unit)? = null,
     autoFocus: Boolean = false,
+    externalFocusRequester: FocusRequester? = null,
 ) {
     val borderColor = if (isError) MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
     else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-    val focusRequester = if (autoFocus) remember { FocusRequester() } else null
-    if (focusRequester != null) {
+    val focusRequester = externalFocusRequester ?: if (autoFocus) remember { FocusRequester() } else null
+    if (focusRequester != null && autoFocus) {
         LaunchedEffect(autoFocus) {
-            if (autoFocus) runCatching { focusRequester.requestFocus() }
+            runCatching { focusRequester.requestFocus() }
         }
     }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {

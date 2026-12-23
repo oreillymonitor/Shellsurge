@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -190,6 +191,8 @@ class DesktopSshSession(
     @Volatile private var client: SSHClient? = null
     @Volatile private var shell: Session.Shell? = null
     @Volatile private var stdin: OutputStream? = null
+    @Volatile private var requestedCols: Int = 0
+    @Volatile private var requestedRows: Int = 0
 
     /** The emulator the UI renders. Created on Main at connect time; replaced never. */
     @Volatile
@@ -279,9 +282,11 @@ class DesktopSshSession(
                     }
                 }
                 client = ssh
+                val initialCols = requestedCols.takeIf { it >= 2 } ?: cols.coerceAtLeast(2)
+                val initialRows = requestedRows.takeIf { it >= 2 } ?: rows.coerceAtLeast(2)
                 val newShell = withContext(Dispatchers.IO) {
                     ssh.startSession().apply {
-                        allocatePTY("xterm-256color", cols, rows, 0, 0, emptyMap())
+                        allocatePTY("xterm-256color", initialCols, initialRows, 0, 0, emptyMap())
                     }.startShell()
                 }
                 shell = newShell
@@ -295,7 +300,7 @@ class DesktopSshSession(
                 // engine default *before* the emulator exists, so its constructor resets from it.
                 applyColorSchemeAsDefault(colorScheme)
                 val emu = withContext(Dispatchers.Main) {
-                    TerminalEmulator(this@DesktopSshSession, cols, rows, 0, 0, transcriptRows, sessionClient).also {
+                    TerminalEmulator(this@DesktopSshSession, initialCols, initialRows, 0, 0, transcriptRows, sessionClient).also {
                         emulator = it
                         if (cursorBlink) {
                             // The engine exposes the blink state; something must toggle it and
@@ -313,6 +318,11 @@ class DesktopSshSession(
                 }
                 _status.value = Status.Connected
                 bumpFrame()
+                val latestCols = requestedCols
+                val latestRows = requestedRows
+                if (latestCols >= 2 && latestRows >= 2 && (latestCols != initialCols || latestRows != initialRows)) {
+                    resize(latestCols, latestRows)
+                }
                 buildStartupBootstrap(resilientSession, startupDirectory, autoLaunchCommand)?.let { line ->
                     val bootstrap = (line + "\n").toByteArray(Charsets.UTF_8)
                     withContext(Dispatchers.IO) {
@@ -320,24 +330,48 @@ class DesktopSshSession(
                         newShell.outputStream.flush()
                     }
                 }
-                // Pump stdout -> emulator on the IO thread reads, Main appends (confinement).
-                withContext(Dispatchers.IO) {
-                    val buf = ByteArray(8192)
-                    val input = newShell.inputStream
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        val copy = buf.copyOf(n)
-                        outputWatcher.onRawOutput(copy, copy.size)
-                        osc8Tracker.scan(copy)
-                        _osc8Links.value = osc8Tracker.snapshot()
-                        mouseModeTracker.scan(copy)
-                        _mouseMode.value = mouseModeTracker.snapshot()
-                        withContext(Dispatchers.Main) {
-                            emu.append(copy, copy.size)
-                            bumpFrame()
+                // Pump stdout -> bounded channel -> batched Main appends so tmux resize bursts
+                // do not stall the IO reader behind one EDT hop + Compose recomposition per chunk.
+                val outputChannel = Channel<ByteArray>(capacity = 256)
+                val drainJob = scope.launch(Dispatchers.Main) {
+                    for (first in outputChannel) {
+                        emu.append(first, first.size)
+                        var batchBytes = first.size
+                        while (batchBytes < MAX_MAIN_BATCH_BYTES) {
+                            val next = outputChannel.tryReceive().getOrNull() ?: break
+                            emu.append(next, next.size)
+                            batchBytes += next.size
+                        }
+                        bumpFrame()
+                    }
+                }
+                try {
+                    withContext(Dispatchers.IO) {
+                        try {
+                            val buf = ByteArray(8192)
+                            val input = newShell.inputStream
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                val copy = buf.copyOf(n)
+                                outputWatcher.onRawOutput(copy, copy.size)
+                                osc8Tracker.scan(copy)
+                                val links = osc8Tracker.snapshot()
+                                if (links != _osc8Links.value) _osc8Links.value = links
+                                mouseModeTracker.scan(copy)
+                                val mm = mouseModeTracker.snapshot()
+                                if (mm != _mouseMode.value) _mouseMode.value = mm
+                                outputChannel.send(copy)
+                            }
+                        } finally {
+                            outputChannel.close()
                         }
                     }
+                    drainJob.join()
+                } catch (t: Throwable) {
+                    outputChannel.close()
+                    drainJob.cancel()
+                    throw t
                 }
                 _status.update { Status.Disconnected("remote closed") }
             } catch (e: CancellationException) {
@@ -752,8 +786,10 @@ class DesktopSshSession(
 
     /** Resize the emulator (Main) and the remote PTY. Safe to call from the UI thread. */
     fun resize(cols: Int, rows: Int) {
+        if (cols < 2 || rows < 2) return
+        requestedCols = cols
+        requestedRows = rows
         val emu = emulator ?: return
-        if (cols < 1 || rows < 1) return
         scope.launch(Dispatchers.Main) {
             if (emu.mColumns == cols && emu.mRows == rows) return@launch
             emu.resize(cols, rows, 0, 0)
@@ -816,6 +852,7 @@ class DesktopSshSession(
         private val logger = LoggerFactory.getLogger("DesktopSshSession")
         private const val CURSOR_BLINK_INTERVAL_MS = 500L
         private const val EXEC_CAPTURE_CAP_BYTES = 512 * 1024
+        private const val MAX_MAIN_BATCH_BYTES = 128 * 1024
 
         private fun readStreamCapped(stream: InputStream, maxBytes: Int): ByteArray {
             val out = java.io.ByteArrayOutputStream()

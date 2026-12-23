@@ -5,11 +5,8 @@
 
 package io.github.lordofpolls.shellwave.desktop.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.TooltipArea
@@ -54,7 +51,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -132,36 +128,36 @@ fun DesktopShell(
                     onToggleSidebar = onToggleSidebar,
                     showDrawerToggle = showRailDrawerToggle,
                 )
-                val drawerSizeAnim = tween<androidx.compose.ui.unit.IntSize>(
-                    durationMillis = 130,
-                    easing = FastOutSlowInEasing,
-                )
                 val drawerOffsetAnim = tween<androidx.compose.ui.unit.IntOffset>(
                     durationMillis = 130,
                     easing = FastOutSlowInEasing,
                 )
-                AnimatedVisibility(
-                    visible = !sidebarCollapsed,
-                    enter = slideInHorizontally(animationSpec = drawerOffsetAnim, initialOffsetX = { -it }) +
-                        expandHorizontally(animationSpec = drawerSizeAnim, expandFrom = Alignment.Start),
-                    exit = slideOutHorizontally(animationSpec = drawerOffsetAnim, targetOffsetX = { -it }) +
-                        shrinkHorizontally(animationSpec = drawerSizeAnim, shrinkTowards = Alignment.Start),
-                ) {
-                    Row(Modifier.fillMaxHeight().clipToBounds()) {
-                        Surface(
-                            modifier = Modifier.requiredWidth(sidebarWidth).fillMaxHeight(),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ) { sidebar() }
-                        ResizeHandle(
-                            onDragDeltaPx = { deltaPx ->
-                                val next = requestedDp + deltaPx / density.density
-                                requestedDp = next.coerceIn(DesktopDims.sidebarMin.value, maxSidebar.value)
-                            },
-                            onDragFinished = { onSidebarWidthCommitted(requestedDp.toInt()) },
-                        )
+                // Overlay the drawer above the content pane so opening/closing it never resizes
+                // the terminal grid or triggers tmux reflows.
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    Box(Modifier.fillMaxSize()) { content() }
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !sidebarCollapsed,
+                        enter = slideInHorizontally(animationSpec = drawerOffsetAnim, initialOffsetX = { -it }),
+                        exit = slideOutHorizontally(animationSpec = drawerOffsetAnim, targetOffsetX = { -it }),
+                        modifier = Modifier.align(Alignment.CenterStart),
+                    ) {
+                        Row(Modifier.fillMaxHeight()) {
+                            Surface(
+                                shadowElevation = 8.dp,
+                                modifier = Modifier.requiredWidth(sidebarWidth).fillMaxHeight(),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            ) { sidebar() }
+                            ResizeHandle(
+                                onDragDeltaPx = { deltaPx ->
+                                    val next = requestedDp + deltaPx / density.density
+                                    requestedDp = next.coerceIn(DesktopDims.sidebarMin.value, maxSidebar.value)
+                                },
+                                onDragFinished = { onSidebarWidthCommitted(requestedDp.toInt()) },
+                            )
+                        }
                     }
                 }
-                Box(Modifier.weight(1f).fillMaxHeight()) { content() }
             }
         }
     }

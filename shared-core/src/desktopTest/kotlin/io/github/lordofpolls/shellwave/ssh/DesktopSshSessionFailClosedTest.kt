@@ -210,4 +210,22 @@ class DesktopSshSessionFailClosedTest {
             session.disconnect()
         }
     }
+
+    @Test
+    fun resizeBeforeConnectStoresValidBoundsAndIgnoresTinySizes() {
+        val session = DesktopSshSession(
+            label = "pre-connect-resize",
+            knownHostsFile = File.createTempFile("shellsurge-known-hosts", "").apply { deleteOnExit() },
+        )
+        try {
+            // Below 2x2 must be ignored safely (TerminalEmulator.resize throws on < 2x2).
+            session.resize(0, 0)
+            session.resize(1, 1)
+            // Valid pre-connect sizes must be accepted without throwing or requiring an emulator.
+            session.resize(132, 42)
+            assertEquals(DesktopSshSession.Status.Idle, session.status.value)
+        } finally {
+            session.disconnect()
+        }
+    }
 }

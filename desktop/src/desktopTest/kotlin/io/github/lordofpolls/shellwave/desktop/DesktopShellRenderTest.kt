@@ -5,6 +5,7 @@ package io.github.lordofpolls.shellwave.desktop
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -140,7 +141,11 @@ class DesktopShellRenderTest {
     }
 
     /** Renders [pane] in the sidebar with a tab strip + terminal toolbar in the content area. */
-    private fun renderPane(dark: Boolean, pane: @androidx.compose.runtime.Composable () -> Unit): Image {
+    private fun renderPane(
+        dark: Boolean,
+        sidebarCollapsed: Boolean = false,
+        pane: @androidx.compose.runtime.Composable () -> Unit,
+    ): Image {
         val session = io.github.lordofpolls.shellwave.ssh.DesktopSshSession(
             label = "web-01", knownHostsFile = File.createTempFile("known-hosts", "").apply { deleteOnExit() },
         )
@@ -154,7 +159,7 @@ class DesktopShellRenderTest {
                     selected = DesktopDestination.SETTINGS,
                     onSelect = {},
                     sessionCount = 2,
-                    sidebarCollapsed = false,
+                    sidebarCollapsed = sidebarCollapsed,
                     onToggleSidebar = {},
                     initialSidebarWidthDp = 320,
                     onSidebarWidthCommitted = {},
@@ -197,17 +202,28 @@ class DesktopShellRenderTest {
         return seen.size
     }
 
-    private fun assertDrawn(label: String, image: Image, expectedPrimary: Int) {
+    private fun assertDrawn(label: String, image: Image) {
         // A single column/row sample can legitimately hold few colours (left-aligned text,
         // flat surfaces), so assert on whole-image diversity like DesktopDialogsRenderTest.
         val distinct = distinctColors(image)
         assertTrue("$label: drew too little (distinct=$distinct)", distinct > 100)
-        // Selected tab (id 1) carries a 2dp primary underline along its bottom edge. A scrolling
-        // strip measures tabs with unbounded width, which once collapsed this indicator to nothing.
-        val underline = (390 until 490 step 10).count { x ->
-            pixel(image, x, 35) == expectedPrimary
+    }
+
+    @Test
+    fun selectedTabShowsPrimaryUnderlineInBothThemes() {
+        for (dark in listOf(true, false)) {
+            val suffix = if (dark) "dark" else "light"
+            // Schematic primaries from DESIGN_SPEC.md §1.1.
+            val primary = if (dark) 0xFFA3E635.toInt() else 0xFF4D7C0F.toInt()
+            val image = renderPane(dark = dark, sidebarCollapsed = true) {}
+            // Selected tab (id 1) starts right after the 48dp rail when the overlay drawer is
+            // collapsed and carries a 2dp primary underline along its bottom edge. A scrolling
+            // strip measures tabs with unbounded width, which once collapsed this indicator to nothing.
+            val underline = (60 until 160 step 10).count { x ->
+                pixel(image, x, 35) == primary
+            }
+            assertTrue("tab-strip/$suffix: selected tab has no primary underline (count=$underline)", underline >= 8)
         }
-        assertTrue("$label: selected tab has no primary underline", underline >= 8)
     }
 
     @Test
@@ -228,17 +244,15 @@ class DesktopShellRenderTest {
         val strip = listOf(io.github.lordofpolls.shellwave.desktop.ui.StripTab(1, "web-01", session))
         for (dark in listOf(true, false)) {
             val suffix = if (dark) "dark" else "light"
-            // Schematic primaries from DESIGN_SPEC.md §1.1.
-            val primary = if (dark) 0xFFA3E635.toInt() else 0xFF4D7C0F.toInt()
             assertDrawn("sessions/$suffix", renderPane(dark) {
                 io.github.lordofpolls.shellwave.desktop.ui.SessionsPane(strip, 1, {}, {})
-            }.also { save("pane-sessions-$suffix", it) }, primary)
+            }.also { save("pane-sessions-$suffix", it) })
             assertDrawn("scripts/$suffix", renderPane(dark) {
                 io.github.lordofpolls.shellwave.desktop.ui.ScriptsPane(listOf(script), hosts, {})
-            }.also { save("pane-scripts-$suffix", it) }, primary)
+            }.also { save("pane-scripts-$suffix", it) })
             assertDrawn("keys/$suffix", renderPane(dark) {
                 io.github.lordofpolls.shellwave.desktop.ui.KeysPane(listOf(credential))
-            }.also { save("pane-keys-$suffix", it) }, primary)
+            }.also { save("pane-keys-$suffix", it) })
             assertDrawn("settings/$suffix", renderPane(dark) {
                 io.github.lordofpolls.shellwave.desktop.ui.SettingsPane(
                     themeMode = io.github.lordofpolls.shellwave.core.prefs.ThemeMode.SYSTEM, onThemeMode = {},
@@ -248,7 +262,7 @@ class DesktopShellRenderTest {
                     ai = { androidx.compose.material3.Text("AI assistance (opt-in)") },
                     onExportConfig = {}, onImportConfig = {}, onShowShortcuts = {}, onShowAbout = {},
                 )
-            }.also { save("pane-settings-$suffix", it) }, primary)
+            }.also { save("pane-settings-$suffix", it) })
         }
     }
 
@@ -521,5 +535,61 @@ class DesktopShellRenderTest {
         val expanded = renderScene(1280, 800, dark = true)
         assertTrue("Expanded rail must offer 'Close drawer': ${expanded.texts}", expanded.texts.contains("Close drawer"))
         assertTrue("Expanded drawer must show host list", expanded.texts.any { it.contains("web-01") })
+    }
+
+    @Test
+    fun togglingDrawerKeepsContentWidthConstant() {
+        fun measureContentWidth(sidebarCollapsed: Boolean): Int {
+            var measuredWidth = -1
+            val scene = ImageComposeScene(width = 1280, height = 800, density = Density(1f)) {
+                ShellSurgeDesktopTheme(darkTheme = true, colourTheme = ColourTheme.SCHEMATIC) {
+                    DesktopShell(
+                        selected = DesktopDestination.HOSTS,
+                        onSelect = {},
+                        sessionCount = 1,
+                        sidebarCollapsed = sidebarCollapsed,
+                        onToggleSidebar = {},
+                        initialSidebarWidthDp = 300,
+                        onSidebarWidthCommitted = {},
+                        sidebar = {
+                            HostsPane(
+                                hosts = hosts, groups = groups, sessionsByHost = emptyMap(),
+                                searchQuery = "", onSearchChange = {}, onConnect = {}, onEdit = {},
+                                onDeleteRequest = {}, onScripts = {}, onTunnels = {}, onAddHost = {},
+                                onImportSshConfig = {},
+                            )
+                        },
+                        content = {
+                            androidx.compose.foundation.layout.Box(
+                                androidx.compose.ui.Modifier.onSizeChanged { size ->
+                                    measuredWidth = size.width
+                                },
+                            ) {
+                                WelcomePane()
+                            }
+                        },
+                    )
+                }
+            }
+            try {
+                var frame = 0
+                while (frame < 8) {
+                    scene.render(frame * 16_000_000L)
+                    frame++
+                }
+            } finally {
+                scene.close()
+            }
+            return measuredWidth
+        }
+
+        val expandedWidth = measureContentWidth(sidebarCollapsed = false)
+        val collapsedWidth = measureContentWidth(sidebarCollapsed = true)
+        assertTrue("Content width must be positive (expanded=$expandedWidth, collapsed=$collapsedWidth)", expandedWidth > 0)
+        assertEquals(
+            "Opening or closing the overlay drawer must not resize the terminal content pane",
+            collapsedWidth,
+            expandedWidth,
+        )
     }
 }

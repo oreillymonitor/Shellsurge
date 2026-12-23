@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.coroutines.FlowPreview::class)
+
 package io.github.lordofpolls.shellwave.desktop
 
 import androidx.compose.animation.AnimatedVisibility
@@ -30,11 +32,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.sample
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -347,6 +354,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     var selectedTabId by remember { mutableStateOf<Long?>(null) }
     var splitTabId by remember { mutableStateOf<Long?>(null) }
     var sidebarCollapsed by remember { mutableStateOf(false) }
+    var lastTerminalGrid by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var editingHost by remember { mutableStateOf<HostEntity?>(null) }
     var showHostEditor by remember { mutableStateOf(false) }
     var showTailnetPeers by remember { mutableStateOf(false) }
@@ -1029,11 +1037,16 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         )
         tabs = tabs + tab
         selectedTabId = tab.id
+        if (destination == DesktopDestination.HOSTS) {
+            sidebarCollapsed = true
+        }
         session.connect(
             hostname = hostname,
             port = port,
             username = username,
             auth = auth,
+            cols = lastTerminalGrid?.first ?: 80,
+            rows = lastTerminalGrid?.second ?: 24,
             resilientSession = resilientSession,
             startupDirectory = startupDirectory,
             autoLaunchCommand = autoLaunchCommand,
@@ -1905,6 +1918,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                         onBrowseFiles = { browseTabId = splitTab.id },
                                         tailscaleBackend = tailscaleBackend,
                                         selectionColor = colorScheme.selectionHighlightColor(),
+                                        onGridMeasured = { grid -> lastTerminalGrid = grid },
                                         onOpenRemotePath = { path ->
                                             editTabId = splitTab.id
                                             scope.launch {
@@ -1966,6 +1980,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                 onBrowseFiles = { browseTabId = selected.id },
                                 tailscaleBackend = tailscaleBackend,
                                 selectionColor = colorScheme.selectionHighlightColor(),
+                                onGridMeasured = { grid -> lastTerminalGrid = grid },
                                 onOpenRemotePath = { path ->
                                     editTabId = selected.id
                                     scope.launch {
@@ -2786,6 +2801,7 @@ private fun TerminalPaneForTab(
     onBrowseFiles: () -> Unit = {},
     tailscaleBackend: TailscaleBackend? = null,
     selectionColor: Int = 0x662196F3,
+    onGridMeasured: (Pair<Int, Int>) -> Unit = {},
     onOpenRemotePath: ((String) -> Unit)? = null,
 ) {
     DesktopTerminalView(
@@ -2814,6 +2830,7 @@ private fun TerminalPaneForTab(
         onBrowseFiles = onBrowseFiles,
         tailscaleBackend = tailscaleBackend,
         selectionColor = selectionColor,
+        onGridMeasured = onGridMeasured,
         onOpenRemotePath = onOpenRemotePath,
     )
 }
@@ -2845,13 +2862,41 @@ private fun DesktopTerminalView(
     onBrowseFiles: () -> Unit = {},
     tailscaleBackend: TailscaleBackend? = null,
     selectionColor: Int = 0x662196F3,
+    onGridMeasured: (Pair<Int, Int>) -> Unit = {},
     onOpenRemotePath: ((String) -> Unit)? = null,
 ) {
     DisposableEffect(session) {
         onDispose { /* session lifecycle owned by tab close / window exit */ }
     }
     val status by session.status.collectAsState()
-    val frame by session.frame.collectAsState()
+    // Coalesce frame invalidations into a draw-phase-only IntState (mirroring Android's
+    // SessionsScreen): reading drawFrame.intValue only inside Canvas prevents DesktopTerminalView
+    // from recomposing on every incoming SSH chunk during tmux resize bursts.
+    val drawFrame = remember(session) { mutableIntStateOf(0) }
+    val redrawRequests = remember(session) { Channel<Unit>(Channel.CONFLATED) }
+    var topRow by remember(session) { mutableStateOf(0) }
+    val currentTopRow by rememberUpdatedState(topRow)
+    LaunchedEffect(session) {
+        for (unused in redrawRequests) {
+            withFrameNanos { }
+            drawFrame.intValue++
+        }
+    }
+    LaunchedEffect(session) {
+        session.frame.collect {
+            redrawRequests.trySend(Unit)
+            val emu = session.emulator
+            if (emu != null) {
+                val scrolled = emu.scrollCounter
+                if (scrolled != 0) {
+                    if (currentTopRow < 0) {
+                        topRow = (currentTopRow - scrolled).coerceIn(-emu.screen.activeTranscriptRows, 0)
+                    }
+                    emu.clearScrollCounter()
+                }
+            }
+        }
+    }
     // Bell: VIBRATE mode (the desktop reading of Android's haptic) flashes a chip; the session
     // already gated SILENT/NOTIFY at the source.
     val bellTick by session.bell.collectAsState()
@@ -2874,6 +2919,9 @@ private fun DesktopTerminalView(
             fontFamily = fontFamily,
         )
     }
+    val terminalMetrics = remember(renderer, measurer, textStyle) {
+        renderer.metrics(measurer, textStyle)
+    }
     // Quick-bar latches: one-shot modifiers for the next key from the bar OR the physical
     // keyboard (Android's latch rule, SessionsScreen:917-940). Hidden bar or dead session
     // clears them, Android's keyBarHidden LaunchedEffect.
@@ -2889,15 +2937,34 @@ private fun DesktopTerminalView(
     }
 
     val focusRequester = remember(session) { FocusRequester() }
-    var topRow by remember(session) { mutableStateOf(0) }
-    var pendingGrid by remember(session) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var terminalBoxSize by remember(session) { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     var appliedGrid by remember(session) { mutableStateOf<Pair<Int, Int>?>(null) }
-    LaunchedEffect(session, pendingGrid) {
-        val target = pendingGrid ?: return@LaunchedEffect
-        if (target == appliedGrid) return@LaunchedEffect
-        kotlinx.coroutines.delay(160L)
-        appliedGrid = target
-        session.resize(target.first, target.second)
+    val currentOnGridMeasured by rememberUpdatedState(onGridMeasured)
+    val measuredGrid = remember(terminalBoxSize, terminalMetrics, renderer) {
+        if (terminalBoxSize.width == 0 || terminalBoxSize.height == 0) {
+            null
+        } else {
+            renderer.gridSize(terminalMetrics, terminalBoxSize.width.toFloat(), terminalBoxSize.height.toFloat())
+        }
+    }
+    LaunchedEffect(measuredGrid) {
+        if (measuredGrid != null) currentOnGridMeasured(measuredGrid)
+    }
+    LaunchedEffect(session, status, measuredGrid) {
+        val target = measuredGrid ?: return@LaunchedEffect
+        if (status !is DesktopSshSession.Status.Connected) {
+            // Retain the viewport size before/during handshake so allocatePTY uses the real grid.
+            session.resize(target.first, target.second)
+            return@LaunchedEffect
+        }
+        if (appliedGrid == null) {
+            appliedGrid = target
+            session.resize(target.first, target.second)
+        } else if (target != appliedGrid) {
+            kotlinx.coroutines.delay(300L)
+            appliedGrid = target
+            session.resize(target.first, target.second)
+        }
     }
     val density = androidx.compose.ui.platform.LocalDensity.current
     var sidePaneWidth by remember { mutableStateOf(340.dp) }
@@ -2926,21 +2993,36 @@ private fun DesktopTerminalView(
         kotlinx.coroutines.delay(4_000L)
         if (statusToast == current) statusToast = null
     }
-    LaunchedEffect(frame, topRow, osc8Links, session) {
+    LaunchedEffect(session, topRow, osc8Links) {
         val emu = session.emulator ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(80L)
         visibleLinks = runCatching { findVisibleUrlLinks(emu, topRow, osc8Links) }.getOrDefault(emptyList())
     }
-    LaunchedEffect(searchOpen, searchQuery, frame, session) {
+    LaunchedEffect(session) {
+        session.frame.sample(150L).collect {
+            val emu = session.emulator ?: return@collect
+            visibleLinks = runCatching {
+                findVisibleUrlLinks(emu, currentTopRow, session.osc8Links.value)
+            }.getOrDefault(emptyList())
+        }
+    }
+    LaunchedEffect(session, searchOpen, searchQuery) {
         if (!searchOpen || searchQuery.isEmpty()) {
             searchMatches = emptyList()
             return@LaunchedEffect
         }
         val emu = session.emulator ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(60L)
         val matches = runCatching { findMatches(collectTerminalRows(emu), searchQuery) }.getOrDefault(emptyList())
         searchMatches = matches
         if (activeSearchMatchIndex >= matches.size) activeSearchMatchIndex = 0
+    }
+    LaunchedEffect(session, searchOpen, searchQuery) {
+        if (!searchOpen || searchQuery.isEmpty()) return@LaunchedEffect
+        session.frame.sample(300L).collect {
+            val emu = session.emulator ?: return@collect
+            val matches = runCatching { findMatches(collectTerminalRows(emu), searchQuery) }.getOrDefault(emptyList())
+            searchMatches = matches
+            if (activeSearchMatchIndex >= matches.size) activeSearchMatchIndex = 0
+        }
     }
 
     fun jumpToMatch(index: Int) {
@@ -3050,13 +3132,19 @@ private fun DesktopTerminalView(
     var voiceTranscribing by remember(session) { mutableStateOf(false) }
     var voiceStatus by remember(session) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(frame, agentDeckActive, session) {
+    LaunchedEffect(session, agentDeckActive) {
         if (!agentDeckActive) return@LaunchedEffect
-        val emu = session.emulator ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(200L)
-        agentBarContext = detectAgentBarContext(
-            TerminalTextSanitizer.extractCleanTail(emu, maxLines = 18),
-        )
+        session.emulator?.let { emu ->
+            agentBarContext = detectAgentBarContext(
+                TerminalTextSanitizer.extractCleanTail(emu, maxLines = 18),
+            )
+        }
+        session.frame.sample(200L).collect {
+            val emu = session.emulator ?: return@collect
+            agentBarContext = detectAgentBarContext(
+                TerminalTextSanitizer.extractCleanTail(emu, maxLines = 18),
+            )
+        }
     }
     LaunchedEffect(voiceStatus) {
         val current = voiceStatus ?: return@LaunchedEffect
@@ -3232,7 +3320,6 @@ private fun DesktopTerminalView(
                     onEditRemoteFile = onEditRemoteFile,
                     onBrowseFiles = onBrowseFiles,
                 )
-                BoxWithStatus(status, session.label)
                 if (searchOpen) {
                     DesktopTerminalSearchBar(
                         query = searchQuery,
@@ -3344,28 +3431,21 @@ private fun DesktopTerminalView(
                             true
                         }
                         .onSizeChanged { size ->
-                            if (size.width == 0 || size.height == 0) return@onSizeChanged
-                            val metrics = renderer.metrics(measurer, textStyle)
-                            val grid = renderer.gridSize(metrics, size.width.toFloat(), size.height.toFloat())
-                            if (appliedGrid == null) {
-                                appliedGrid = grid
-                                pendingGrid = grid
-                                session.resize(grid.first, grid.second)
-                            } else if (grid != pendingGrid) {
-                                pendingGrid = grid
+                            if (size.width > 0 && size.height > 0) {
+                                terminalBoxSize = size
                             }
                         },
                 ) {
                     Canvas(Modifier.fillMaxSize()) {
                         @Suppress("UNUSED_EXPRESSION")
-                        frame // read in draw phase: redraws without recomposing on new output
+                        drawFrame.intValue // read in draw phase: redraws without recomposing on new output
                         val emu = session.emulator ?: return@Canvas
                         with(renderer) { render(emu, measurer, textStyle, topRow = topRow) }
                     }
                     io.github.lordofpolls.shellwave.terminal.DesktopTerminalPointerOverlay(
                         emulatorProvider = { session.emulator },
-                        fontWidthPx = renderer.metrics(measurer, textStyle).fontWidth,
-                        lineHeightPx = renderer.metrics(measurer, textStyle).lineHeight,
+                        fontWidthPx = terminalMetrics.fontWidth,
+                        lineHeightPx = terminalMetrics.lineHeight,
                         clipboard = clipboard,
                         linkOpener = linkOpener,
                         osc8Links = { session.osc8Links.value },
@@ -3413,6 +3493,13 @@ private fun DesktopTerminalView(
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 14.dp, bottom = 10.dp),
                         )
+                    }
+                    androidx.compose.foundation.layout.Box(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth(),
+                    ) {
+                        BoxWithStatus(status, session.label)
                     }
                     statusToast?.let { toast ->
                         androidx.compose.material3.Surface(
@@ -3584,7 +3671,8 @@ private fun DesktopTerminalView(
     }
 
     if (linksDialogOpen) {
-        val allLinks = remember(frame, osc8Links) {
+        val dialogFrame by session.frame.collectAsState()
+        val allLinks = remember(dialogFrame, osc8Links) {
             val emu = session.emulator
             if (emu != null) runCatching { findAllUrlsInBuffer(emu, osc8Links = osc8Links) }.getOrDefault(emptyList())
             else emptyList()

@@ -49,9 +49,10 @@ object DesktopDims {
     val tabHeight = 38.dp
     val toolbarHeight = 36.dp
 
-    val sidebarDefault = 300.dp
+    val sidebarDefault = 380.dp
+    val railWidth = 48.dp
     val sidebarMin = 240.dp
-    val sidebarMax = 520.dp
+    val sidebarMax = 640.dp
     /** The sidebar never takes more than this fraction of the window, so the terminal keeps room. */
     const val SIDEBAR_MAX_FRACTION = 0.5f
     val resizeHandle = 6.dp

@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,22 +29,25 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -81,6 +85,7 @@ import io.github.lordofpolls.shellwave.ui.design.StatusColors
 import io.github.lordofpolls.shellwave.ui.design.StatusSquareSize
 import io.github.lordofpolls.shellwave.ui.design.neutral
 import io.github.lordofpolls.shellwave.ui.design.ok
+import io.github.lordofpolls.shellwave.ui.design.warn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -94,6 +99,8 @@ internal fun TailscalePanel(
     backend: TailscaleBackend,
     linkOpener: PlatformLinkOpener,
     prefs: KeyValueStore,
+    onBrowsePeers: (() -> Unit)? = null,
+    showHeader: Boolean = true,
 ) {
     val status by backend.status.collectAsState()
     val peers by backend.peers.collectAsState()
@@ -113,32 +120,56 @@ internal fun TailscalePanel(
     var forwardPort by remember { mutableStateOf("22") }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesktopSpacing.sm)) {
-        SectionLabel("Tailnet (embedded)")
-        // Status line: state word in the status vocabulary, identity in the mono face.
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val stateColor = when {
-                status.isRunning -> StatusColors.ok()
-                status.needsLogin -> StatusColors.neutral()
-                else -> StatusColors.neutral()
-            }
-            Box(Modifier.size(StatusSquareSize).background(stateColor))
-            MachineText(status.state, style = MaterialTheme.typography.labelLarge, color = stateColor)
-            buildString {
-                status.selfHostname?.let { append(" · $it") }
-                status.selfIp?.let { append(" · $it") }
-                if (status.proxyPort > 0) append(" · proxy :${status.proxyPort}")
-            }.takeIf { it.isNotEmpty() }?.let {
-                MachineText(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (showHeader) {
+            SectionLabel("Tailnet (embedded)")
+        }
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                // Status line: state word in the status vocabulary, identity in the mono face.
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val stateColor = when {
+                        status.isRunning -> StatusColors.ok()
+                        else -> StatusColors.neutral()
+                    }
+                    Box(Modifier.size(StatusSquareSize).background(stateColor))
+                    MachineText(status.state, style = MaterialTheme.typography.labelLarge, color = stateColor)
+                    buildString {
+                        status.selfHostname?.let { append(" · $it") }
+                        status.selfIp?.let { append(" · $it") }
+                        if (status.proxyPort > 0) append(" · proxy :${status.proxyPort}")
+                    }.takeIf { it.isNotEmpty() }?.let {
+                        MachineText(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                status.lastError?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         }
-        status.lastError?.takeIf { it.isNotBlank() }?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-        }
-        if (status.needsLogin && !status.authUrl.isNullOrBlank()) {
-            ActionTrayChip("Open sign-in page", {
-                val url = status.authUrl!!
-                scope.launch { linkOpener.openExternalUrl(url) }
-            }, icon = Icons.AutoMirrored.Outlined.OpenInNew)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+        ) {
+            if (onBrowsePeers != null) {
+                ActionTrayChip(
+                    "Browse tailnet devices",
+                    onBrowsePeers,
+                    icon = Icons.Outlined.Hub,
+                )
+            }
+            if (status.needsLogin && !status.authUrl.isNullOrBlank()) {
+                ActionTrayChip("Open sign-in page", {
+                    val url = status.authUrl!!
+                    scope.launch { linkOpener.openExternalUrl(url) }
+                }, icon = Icons.AutoMirrored.Outlined.OpenInNew)
+            }
         }
         DesktopTextField(
             value = hostname,
@@ -156,22 +187,27 @@ internal fun TailscalePanel(
             label = "Auth key (optional, sealed on Start)",
             password = true,
         )
-        CheckboxRow("Enable embedded Tailscale", featureEnabled) { enabled ->
-            featureEnabled = enabled
-            TailscalePreferences.setEnabled(prefs, enabled)
-        }
-        if (!featureEnabled) {
-            MachineText(
-                "Off: sessions dial hosts directly, and the app won't bring the node up.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        CheckboxRow("Start tailnet when the app launches", autoStart) { enabled ->
-            autoStart = enabled
-            TailscalePreferences.setAutoStartEnabled(prefs, enabled)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.sm)) {
+        DesktopSettingsSwitch(
+            title = "Enable embedded Tailscale",
+            description = if (!featureEnabled) "Off: sessions dial hosts directly." else null,
+            checked = featureEnabled,
+            onCheckedChange = { enabled ->
+                featureEnabled = enabled
+                TailscalePreferences.setEnabled(prefs, enabled)
+            },
+        )
+        DesktopSettingsSwitch(
+            title = "Auto-start on launch",
+            checked = autoStart,
+            onCheckedChange = { enabled ->
+                autoStart = enabled
+                TailscalePreferences.setAutoStartEnabled(prefs, enabled)
+            },
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+        ) {
             Button(
                 enabled = featureEnabled && !status.isActive,
                 onClick = {
@@ -199,9 +235,6 @@ internal fun TailscalePanel(
                     }
                 },
             ) { Text("Start") }
-            startError?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            }
             ActionTrayChip("Stop", { scope.launch { backend.stop() } }, enabled = status.isActive, icon = Icons.Outlined.Stop)
             ActionTrayChip(
                 "Logout",
@@ -217,8 +250,12 @@ internal fun TailscalePanel(
                 icon = Icons.AutoMirrored.Outlined.Logout,
             )
         }
+        startError?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
 
         if (peers.isNotEmpty()) {
+            DesktopSettingsDivider()
             SectionLabel("Peers (click to ping)")
             peers.forEach { peer -> PeerRow(peer, onClick = { pingPeer(backend, peer, scope) { pingSummary = it } }) }
         }
@@ -226,6 +263,7 @@ internal fun TailscalePanel(
             MachineText(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
         }
 
+        DesktopSettingsDivider()
         SectionLabel("Port forwards")
         forwards.forEach { forward ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -323,20 +361,25 @@ private fun pingPeer(
 }
 
 /**
- * AI provider settings (T053): provider/endpoint/model + sealed API key, separate opt-in
- * toggles for prompt refinement and automatic digests, HTTPS enforcement shared with
- * `AiProviderConfig.validationError`, and an off-device privacy banner whenever a remote
- * endpoint is enabled. Only non-secret fields reach prefs; the key is sealed via
- * `AiApiKeyStore` on save. Handlers are unchanged; the provider radios became chips.
- *
- * NOTE (AUDIT_REPORT.md §2.3): nothing consumes the saved configuration yet — the
- * `OpenAiCompatibleTextBackend` is never constructed. Visual refactor only; wiring it is
- * backend work and stays out of scope.
+ * AI provider settings (T053): guided OpenRouter onboarding (1-click OAuth PKCE sign-in, curated
+ * model presets with free auto-router default, live connection tester, and saved-key management),
+ * local Ollama/LM Studio presets, HTTPS enforcement shared with `AiProviderConfig.validationError`,
+ * and an off-device privacy banner whenever a remote endpoint is enabled. Only non-secret fields
+ * reach prefs; the key is sealed via `AiApiKeyStore` and consumed by `OpenAiCompatibleTextBackend`.
  */
 @Composable
 internal fun AiSettingsPanel(
     prefs: KeyValueStore,
     onSaveApiKey: suspend (String) -> Unit,
+    showHeader: Boolean = true,
+    hasStoredApiKey: Boolean = false,
+    onClearApiKey: (() -> Unit)? = null,
+    onOpenUrl: ((String) -> Unit)? = null,
+    onConnectOpenRouter: (suspend () -> Result<String>)? = null,
+    onTestConnection: (suspend (io.github.lordofpolls.shellwave.core.ai.AiProviderConfig, String?) -> io.github.lordofpolls.shellwave.core.ai.AiTestResult)? = null,
+    vaultLocked: Boolean = false,
+    onUnlockVault: (() -> Unit)? = null,
+    onChanged: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var providerType by remember {
@@ -351,66 +394,308 @@ internal fun AiSettingsPanel(
     var baseUrl by remember { mutableStateOf(prefs.getString("ai.baseUrl", "") ?: "") }
     var modelId by remember { mutableStateOf(prefs.getString("ai.modelId", "") ?: "") }
     var apiKey by remember { mutableStateOf("") }
+    var keyStored by remember(hasStoredApiKey) { mutableStateOf(hasStoredApiKey) }
     var refinement by remember { mutableStateOf(prefs.getBoolean("ai.promptRefinementEnabled", false)) }
-    var autoDigest by remember { mutableStateOf(prefs.getBoolean("ai.autoSessionDigestEnabled", false)) }
-    var digestConfirmed by remember { mutableStateOf(prefs.getBoolean("ai.remoteDigestConfirmed", false)) }
     var saveNote by remember { mutableStateOf<String?>(null) }
+    var saveError by remember { mutableStateOf(false) }
+    var oauthJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<io.github.lordofpolls.shellwave.core.ai.AiTestResult?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose { oauthJob?.cancel() }
+    }
 
     val config = io.github.lordofpolls.shellwave.core.ai.AiProviderConfig(
         providerType = providerType,
         baseUrl = baseUrl.trim(),
         modelId = modelId.trim(),
         promptRefinementEnabled = refinement,
-        autoSessionDigestEnabled = autoDigest,
-        remoteDigestConfirmed = digestConfirmed,
+        autoSessionDigestEnabled = false,
+        remoteDigestConfirmed = false,
     )
     val validationError = config.validationError()
     val isRemote = providerType != io.github.lordofpolls.shellwave.core.ai.AiProviderType.DISABLED &&
         !config.isLoopbackBaseUrl
+    val isOpenRouter = providerType == io.github.lordofpolls.shellwave.core.ai.AiProviderType.OPENROUTER
+    val isCustomLocal = providerType == io.github.lordofpolls.shellwave.core.ai.AiProviderType.CUSTOM_OPENAI_COMPATIBLE
+
+    fun persistConfig(
+        type: io.github.lordofpolls.shellwave.core.ai.AiProviderType = providerType,
+        url: String = baseUrl.trim(),
+        model: String = modelId.trim(),
+        refine: Boolean = refinement,
+    ) {
+        prefs.putString("ai.providerType", type.name)
+        prefs.putString("ai.baseUrl", url)
+        prefs.putString("ai.modelId", model)
+        prefs.putBoolean("ai.promptRefinementEnabled", refine)
+        prefs.putBoolean("ai.autoSessionDigestEnabled", false)
+        prefs.putBoolean("ai.remoteDigestConfirmed", false)
+        onChanged?.invoke()
+    }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesktopSpacing.sm)) {
-        SectionLabel("AI assistance (opt-in)")
-        Row(horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.sm)) {
+        if (showHeader) {
+            SectionLabel("AI assistance (opt-in)")
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+        ) {
             listOf(
                 io.github.lordofpolls.shellwave.core.ai.AiProviderType.DISABLED to "Disabled",
                 io.github.lordofpolls.shellwave.core.ai.AiProviderType.OPENROUTER to "OpenRouter",
                 io.github.lordofpolls.shellwave.core.ai.AiProviderType.CUSTOM_OPENAI_COMPATIBLE to "Custom / local",
             ).forEach { (value, label) ->
-                FilterChip(
+                ActionTrayChip(
+                    label = label,
                     selected = providerType == value,
-                    onClick = { providerType = value },
-                    label = { Text(label) },
+                    onClick = {
+                        val wasDisabled = providerType == io.github.lordofpolls.shellwave.core.ai.AiProviderType.DISABLED
+                        providerType = value
+                        saveNote = null
+                        saveError = false
+                        testResult = null
+                        when (value) {
+                            io.github.lordofpolls.shellwave.core.ai.AiProviderType.OPENROUTER -> {
+                                if (baseUrl.isBlank() || io.github.lordofpolls.shellwave.core.ai.AiProviderConfig.isLoopbackUrl(baseUrl)) {
+                                    baseUrl = io.github.lordofpolls.shellwave.core.ai.OPENROUTER_BASE_URL
+                                }
+                                if (modelId.isBlank()) {
+                                    modelId = io.github.lordofpolls.shellwave.core.ai.OPENROUTER_DEFAULT_MODEL
+                                }
+                                if (wasDisabled) refinement = true
+                            }
+                            io.github.lordofpolls.shellwave.core.ai.AiProviderType.CUSTOM_OPENAI_COMPATIBLE -> {
+                                val firstLocal = io.github.lordofpolls.shellwave.core.ai.LOCAL_AI_PRESETS.first()
+                                if (baseUrl.isBlank() || baseUrl.trim() == io.github.lordofpolls.shellwave.core.ai.OPENROUTER_BASE_URL) {
+                                    baseUrl = firstLocal.baseUrl
+                                }
+                                if (modelId.isBlank() || modelId.trim() == io.github.lordofpolls.shellwave.core.ai.OPENROUTER_DEFAULT_MODEL) {
+                                    modelId = firstLocal.defaultModel
+                                }
+                                if (wasDisabled) refinement = true
+                            }
+                            io.github.lordofpolls.shellwave.core.ai.AiProviderType.DISABLED -> {
+                                oauthJob?.cancel()
+                                oauthJob = null
+                                prefs.putString("ai.providerType", value.name)
+                                onChanged?.invoke()
+                            }
+                        }
+                    },
                 )
             }
         }
         if (providerType != io.github.lordofpolls.shellwave.core.ai.AiProviderType.DISABLED) {
+            if (isOpenRouter) {
+                val (statusLabel, statusColor) = when {
+                    keyStored && validationError == null && refinement -> "Ready" to StatusColors.ok()
+                    !keyStored -> "Needs API key" to StatusColors.warn()
+                    else -> "Check settings" to StatusColors.warn()
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = statusColor.copy(alpha = 0.14f),
+                    ) {
+                        Text(
+                            statusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = statusColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    if (vaultLocked && onUnlockVault != null) {
+                        TextButton(onClick = onUnlockVault) { Text("Unlock vault") }
+                    }
+                }
+                Text(
+                    "One OpenRouter account gives access to free ($0) and pay-as-you-go models. Prompts are only sent when you click Refine or Cmd.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (vaultLocked) {
+                    Text(
+                        "Unlock the vault first to seal your API key.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusColors.warn(),
+                    )
+                }
+                SectionLabel("1. Connect account")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+                ) {
+                    if (onConnectOpenRouter != null) {
+                        Button(
+                            enabled = oauthJob == null && !vaultLocked,
+                            onClick = {
+                                saveNote = "Waiting for browser sign-in…"
+                                saveError = false
+                                testResult = null
+                                oauthJob = scope.launch {
+                                    try {
+                                        onConnectOpenRouter().fold(
+                                            onSuccess = { key ->
+                                                runCatching { onSaveApiKey(key) }.fold(
+                                                    onSuccess = {
+                                                        val resolvedUrl = baseUrl.trim().ifBlank {
+                                                            io.github.lordofpolls.shellwave.core.ai.OPENROUTER_BASE_URL
+                                                        }
+                                                        val resolvedModel = modelId.trim().ifBlank {
+                                                            io.github.lordofpolls.shellwave.core.ai.OPENROUTER_DEFAULT_MODEL
+                                                        }
+                                                        baseUrl = resolvedUrl
+                                                        modelId = resolvedModel
+                                                        refinement = true
+                                                        apiKey = ""
+                                                        keyStored = true
+                                                        persistConfig(
+                                                            type = io.github.lordofpolls.shellwave.core.ai.AiProviderType.OPENROUTER,
+                                                            url = resolvedUrl,
+                                                            model = resolvedModel,
+                                                            refine = true,
+                                                        )
+                                                        saveNote = "Connected with OpenRouter — key sealed in vault."
+                                                        saveError = false
+                                                    },
+                                                    onFailure = { err ->
+                                                        saveNote = "Could not seal API key in vault: ${err.message}"
+                                                        saveError = true
+                                                    },
+                                                )
+                                            },
+                                            onFailure = { err ->
+                                                if (err !is kotlinx.coroutines.CancellationException) {
+                                                    saveNote = err.message ?: "OpenRouter sign-in failed."
+                                                    saveError = true
+                                                }
+                                            },
+                                        )
+                                    } finally {
+                                        oauthJob = null
+                                    }
+                                }
+                            },
+                        ) { Text("Sign in with OpenRouter") }
+                    }
+                    if (oauthJob != null) {
+                        OutlinedButton(
+                            onClick = {
+                                oauthJob?.cancel()
+                                oauthJob = null
+                                saveNote = "Sign-in cancelled."
+                                saveError = false
+                            },
+                        ) { Text("Cancel") }
+                    }
+                    if (onOpenUrl != null) {
+                        TextButton(
+                            onClick = { onOpenUrl(io.github.lordofpolls.shellwave.core.ai.OPENROUTER_KEYS_PAGE_URL) },
+                        ) { Text("Get a free key") }
+                    }
+                    if (keyStored && onClearApiKey != null) {
+                        TextButton(
+                            onClick = {
+                                onClearApiKey()
+                                keyStored = false
+                                testResult = null
+                                saveNote = "Saved key removed."
+                                saveError = false
+                                onChanged?.invoke()
+                            },
+                        ) { Text("Clear key") }
+                    }
+                }
+                SectionLabel("2. Pick a model")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+                ) {
+                    io.github.lordofpolls.shellwave.core.ai.OPENROUTER_MODEL_PRESETS.forEach { preset ->
+                        ActionTrayChip(
+                            label = preset.label,
+                            selected = modelId.trim() == preset.id,
+                            onClick = {
+                                modelId = preset.id
+                                testResult = null
+                            },
+                        )
+                    }
+                }
+                io.github.lordofpolls.shellwave.core.ai.OPENROUTER_MODEL_PRESETS
+                    .firstOrNull { it.id == modelId.trim() }
+                    ?.let { preset ->
+                        Text(
+                            preset.hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                if (onOpenUrl != null) {
+                    TextButton(
+                        onClick = { onOpenUrl(io.github.lordofpolls.shellwave.core.ai.OPENROUTER_MODELS_PAGE_URL) },
+                    ) { Text("Browse all models") }
+                }
+            }
+            if (isCustomLocal) {
+                SectionLabel("Local server presets")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+                ) {
+                    io.github.lordofpolls.shellwave.core.ai.LOCAL_AI_PRESETS.forEach { preset ->
+                        ActionTrayChip(
+                            label = preset.label,
+                            selected = baseUrl.trim() == preset.baseUrl,
+                            onClick = {
+                                baseUrl = preset.baseUrl
+                                modelId = preset.defaultModel
+                                testResult = null
+                            },
+                        )
+                    }
+                }
+            }
             DesktopTextField(
                 value = baseUrl,
-                onValueChange = { baseUrl = it },
+                onValueChange = { baseUrl = it; testResult = null },
                 label = "Base URL",
-                placeholder = "https://openrouter.ai/api/v1",
+                placeholder = io.github.lordofpolls.shellwave.core.ai.OPENROUTER_BASE_URL,
                 isError = validationError != null && !baseUrl.isBlank(),
             )
             DesktopTextField(
                 value = modelId,
-                onValueChange = { modelId = it },
+                onValueChange = { modelId = it; testResult = null },
                 label = "Model ID",
+                placeholder = if (isOpenRouter) io.github.lordofpolls.shellwave.core.ai.OPENROUTER_DEFAULT_MODEL else null,
             )
             DesktopTextField(
                 value = apiKey,
-                onValueChange = { apiKey = it },
+                onValueChange = { apiKey = it; testResult = null },
                 label = "API key",
+                placeholder = if (isOpenRouter) "sk-or-v1-…" else null,
                 password = true,
-                supportingText = "Blank keeps the sealed key. Sealed into the vault on save.",
+                supportingText = when {
+                    keyStored -> "Key saved in vault — leave blank to keep it."
+                    isOpenRouter -> "Paste an OpenRouter key (sk-or-v1-…) or use Sign in above."
+                    else -> "Optional for local servers. Sealed into the vault on save."
+                },
             )
-            CheckboxRow("Prompt refinement", refinement, { refinement = it })
-            CheckboxRow("Automatic session digests", autoDigest, { autoDigest = it })
-            if (isRemote && autoDigest) {
-                CheckboxRow("I understand digests leave this device", digestConfirmed, { digestConfirmed = it })
-            }
-            if (isRemote && (refinement || autoDigest)) {
+            DesktopSettingsSwitch(
+                title = "Prompt refinement",
+                description = "Polish prompts and translate requests to shell commands.",
+                checked = refinement,
+                onCheckedChange = { refinement = it },
+            )
+            if (isRemote && refinement) {
                 Text(
-                    "Privacy: prompt/digest text is sent to ${config.baseUrl} and leaves this device.",
+                    "Privacy: prompt text is sent to ${config.baseUrl} and leaves this device.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -418,28 +703,71 @@ internal fun AiSettingsPanel(
             validationError?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            Button(
-                enabled = validationError == null,
-                onClick = {
-                    prefs.putString("ai.providerType", providerType.name)
-                    prefs.putString("ai.baseUrl", baseUrl.trim())
-                    prefs.putString("ai.modelId", modelId.trim())
-                    prefs.putBoolean("ai.promptRefinementEnabled", refinement)
-                    prefs.putBoolean("ai.autoSessionDigestEnabled", autoDigest)
-                    prefs.putBoolean("ai.remoteDigestConfirmed", digestConfirmed)
-                    val keyToSave = apiKey.trim()
-                    scope.launch {
-                        if (keyToSave.isNotEmpty()) {
-                            onSaveApiKey(keyToSave)
-                            apiKey = ""
-                            saveNote = "Saved (key sealed in vault)."
-                        } else {
-                            saveNote = "Saved."
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+            ) {
+                Button(
+                    enabled = validationError == null,
+                    onClick = {
+                        persistConfig()
+                        val keyToSave = apiKey.trim()
+                        scope.launch {
+                            if (keyToSave.isNotEmpty()) {
+                                runCatching { onSaveApiKey(keyToSave) }.fold(
+                                    onSuccess = {
+                                        apiKey = ""
+                                        keyStored = true
+                                        saveNote = "Saved (key sealed in vault)."
+                                        saveError = false
+                                        onChanged?.invoke()
+                                    },
+                                    onFailure = { err ->
+                                        saveNote = "Settings saved, but could not seal API key (is the vault locked?): ${err.message}"
+                                        saveError = true
+                                    },
+                                )
+                            } else {
+                                saveNote = "Saved."
+                                saveError = false
+                            }
                         }
-                    }
-                },
-            ) { Text("Save AI settings") }
-            saveNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    },
+                ) { Text("Save AI settings") }
+                if (onTestConnection != null) {
+                    val canTest = validationError == null && !testing &&
+                        (!isOpenRouter || keyStored || apiKey.isNotBlank())
+                    OutlinedButton(
+                        enabled = canTest,
+                        onClick = {
+                            testing = true
+                            testResult = null
+                            val candidateKey = apiKey.trim().takeIf { it.isNotEmpty() }
+                            scope.launch {
+                                try {
+                                    testResult = onTestConnection(config, candidateKey)
+                                } finally {
+                                    testing = false
+                                }
+                            }
+                        },
+                    ) { Text(if (testing) "Testing…" else "Test connection") }
+                }
+            }
+            testResult?.let { res ->
+                Text(
+                    res.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (res.ok) StatusColors.ok() else MaterialTheme.colorScheme.error,
+                )
+            }
+            saveNote?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (saveError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -724,12 +1052,15 @@ internal fun TunnelsDialog(
                 }
 
                 SettingsGroup(title = "New forward") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.sm)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(DesktopSpacing.xs),
+                    ) {
                         listOf("LOCAL", "REMOTE", "DYNAMIC").forEach { candidate ->
-                            FilterChip(
+                            ActionTrayChip(
+                                label = candidate,
                                 selected = type == candidate,
                                 onClick = { type = candidate },
-                                label = { Text(candidate) },
                             )
                         }
                     }
@@ -953,4 +1284,128 @@ private fun formatBytes(size: Long): String = when {
     size < 1024 * 1024 -> "${size / 1024} KiB"
     size < 1024 * 1024 * 1024 -> "${size / (1024 * 1024)} MiB"
     else -> "${size / (1024 * 1024 * 1024)} GiB"
+}
+
+/**
+ * Lists and removes trusted host keys from `known_hosts` (Android `KnownHostsScreen` parity).
+ * Keys are only added via the TOFU gate on connect.
+ */
+@Composable
+fun DesktopKnownHostsDialog(
+    knownHostsFile: java.io.File,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var rows by remember { mutableStateOf<List<io.github.lordofpolls.shellwave.ssh.KnownHostRow>>(emptyList()) }
+    var filter by remember { mutableStateOf("") }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    suspend fun reload() {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { io.github.lordofpolls.shellwave.ssh.listKnownHosts(knownHostsFile) }
+        }.onSuccess {
+            rows = it
+            errorMessage = null
+        }.onFailure { err ->
+            errorMessage = "Couldn't read trusted host keys: ${err.message ?: "error"}"
+        }
+    }
+
+    LaunchedEffect(knownHostsFile) { reload() }
+
+    val filtered = remember(rows, filter) {
+        val q = filter.trim().lowercase()
+        if (q.isEmpty()) rows else rows.filter {
+            it.hostDisplay.lowercase().contains(q) ||
+                it.keyType.lowercase().contains(q) ||
+                it.fingerprint.lowercase().contains(q)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Trusted host keys") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 440.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SearchField(filter, { filter = it }, placeholder = "Filter host, type or fingerprint…")
+                errorMessage?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                statusMessage?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (filtered.isEmpty()) {
+                    Text(
+                        if (rows.isEmpty()) {
+                            "No trusted host keys yet. Keys are added when you approve a host fingerprint on first connect."
+                        } else {
+                            "No trusted host keys match \"$filter\"."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(filtered, key = { it.line }) { row ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            row.hostDisplay,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        MachineText(
+                                            row.keyType,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        io.github.lordofpolls.shellwave.ui.design.FingerprintBlock(row.fingerprint)
+                                    }
+                                    IconAction(
+                                        Icons.Outlined.Delete,
+                                        "Remove ${row.hostDisplay}",
+                                        onClick = {
+                                            scope.launch {
+                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                    runCatching {
+                                                        io.github.lordofpolls.shellwave.ssh.removeKnownHost(knownHostsFile, row.line)
+                                                    }
+                                                }.onSuccess {
+                                                    statusMessage = "Removed ${row.hostDisplay}."
+                                                    reload()
+                                                }.onFailure { err ->
+                                                    errorMessage = "Remove failed: ${err.message ?: "error"}"
+                                                }
+                                            }
+                                        },
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
 }

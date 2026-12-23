@@ -135,4 +135,61 @@ class OpenAiCompatibleTextBackendTest {
             OpenAiCompatibleTextBackend.normalizeChatCompletionsUrl("https://x/v1/chat/completions"),
         )
     }
+
+    @Test
+    fun freeOpenRouterExpandsBudgetAndRetriesWhenReasoningExhaustsLength() = runBlocking {
+        val bodies = mutableListOf<String>()
+        var call = 0
+        val backend = OpenAiCompatibleTextBackend(
+            configProvider = {
+                AiProviderConfig(
+                    providerType = AiProviderType.OPENROUTER,
+                    baseUrl = OPENROUTER_BASE_URL,
+                    modelId = OPENROUTER_DEFAULT_MODEL,
+                    promptRefinementEnabled = true,
+                )
+            },
+            apiKeyProvider = { "sk-or-test" },
+            exchange = HttpExchange { _, _, body ->
+                bodies += body
+                call++
+                if (call == 1) {
+                    HttpExchangeResponse(
+                        200,
+                        """{"model":"nvidia/nemotron:free","choices":[{"finish_reason":"length","message":{"role":"assistant","content":"","reasoning":"thinking hard"}}]}""",
+                    )
+                } else {
+                    HttpExchangeResponse(
+                        200,
+                        """{"model":"nvidia/nemotron:free","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Polished prompt"}}]}""",
+                    )
+                }
+            },
+        )
+
+        val result = backend.generateText(request())
+        assertEquals("Polished prompt", result.text)
+        assertEquals("nvidia/nemotron:free", result.modelLabel)
+        assertEquals(2, bodies.size)
+        assertTrue("first attempt must expand max_tokens >= 1024: ${bodies[0]}", bodies[0].contains("\"max_tokens\":1024"))
+        assertTrue("first attempt must include reasoning object: ${bodies[0]}", bodies[0].contains("\"reasoning\""))
+        assertTrue("retry must expand max_tokens >= 2048: ${bodies[1]}", bodies[1].contains("\"max_tokens\":4096"))
+    }
+
+    @Test
+    fun parsesArrayContentStripsThinkBlocksAndSurfacesEmbeddedErrors() {
+        val arrayResp = OpenAiCompatibleTextBackend.parseCompletionResponse(
+            """{"model":"m1","choices":[{"finish_reason":"stop","message":{"content":[{"type":"text","text":"<think>draft</think>polished "},{"type":"text","text":"result"}]}}]}""",
+        )
+        assertEquals("polished result", arrayResp.content)
+        assertEquals("m1", arrayResp.responseModel)
+        assertNull(arrayResp.errorMessage)
+
+        val embeddedErr = OpenAiCompatibleTextBackend.parseCompletionResponse(
+            """{"error":{"message":"Provider returned error","metadata":{"raw":"rate limit exceeded"}}}""",
+        )
+        assertNull(embeddedErr.content)
+        assertTrue(embeddedErr.errorMessage!!.contains("Provider returned error"))
+        assertTrue(embeddedErr.errorMessage.contains("rate limit exceeded"))
+    }
 }

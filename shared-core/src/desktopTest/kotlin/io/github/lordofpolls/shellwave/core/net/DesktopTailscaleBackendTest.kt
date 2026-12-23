@@ -279,22 +279,123 @@ class DesktopTailscaleBackendTest {
             Files.write(path, ByteArray(0))
             Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"))
         }
+        val bundledExe = tmp.newFolder("bundled").toPath().resolve("shellsurge-tsbridge").also { path ->
+            Files.write(path, ByteArray(0))
+            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"))
+        }
+        val nonExe = tmp.newFile("not-executable").toPath().also { path ->
+            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"))
+        }
         val pathEntry = tmp.root.toPath().resolve("bin").toString() + File.pathSeparator + "."
 
         // An absolute PATH entry wins; the trailing relative "." is skipped.
         assertEquals(exe, DesktopTailscaleBackend.resolveBinaryPath(envBin = null, pathEntry))
         // A PATH of only relative entries finds nothing, even if the cwd holds a planted binary.
         assertNull(DesktopTailscaleBackend.resolveBinaryPath(envBin = null, pathEnv = "."))
-        // A relative env override fails closed without consulting PATH.
+        // A relative env override fails closed without consulting sysProp, PATH, or bundled.
         assertNull(
             DesktopTailscaleBackend.resolveBinaryPath(
                 envBin = "bin/shellsurge-tsbridge",
                 pathEnv = pathEntry,
+                sysPropBin = bundledExe.toString(),
+                bundledCandidates = listOf(bundledExe),
             ),
         )
-        // An absolute env override wins outright.
-        assertEquals(exe, DesktopTailscaleBackend.resolveBinaryPath(envBin = exe.toString(), pathEnv = null))
+        // A non-executable absolute env override also fails closed without falling through.
+        assertNull(
+            DesktopTailscaleBackend.resolveBinaryPath(
+                envBin = nonExe.toString(),
+                pathEnv = pathEntry,
+                sysPropBin = bundledExe.toString(),
+                bundledCandidates = listOf(bundledExe),
+            ),
+        )
+        // An absolute executable env override wins over sysProp, PATH, and bundled.
+        assertEquals(
+            exe,
+            DesktopTailscaleBackend.resolveBinaryPath(
+                envBin = exe.toString(),
+                pathEnv = null,
+                sysPropBin = bundledExe.toString(),
+                bundledCandidates = listOf(bundledExe),
+            ),
+        )
+        // sysPropBin (set by :desktop:run) beats PATH and bundled when envBin is absent.
+        assertEquals(
+            bundledExe,
+            DesktopTailscaleBackend.resolveBinaryPath(
+                envBin = null,
+                pathEnv = pathEntry,
+                sysPropBin = bundledExe.toString(),
+                bundledCandidates = listOf(exe),
+            ),
+        )
+        // Relative or non-executable sysPropBin fails closed without falling through.
+        assertNull(
+            DesktopTailscaleBackend.resolveBinaryPath(
+                envBin = null,
+                pathEnv = pathEntry,
+                sysPropBin = "build/tsbridge/shellsurge-tsbridge",
+                bundledCandidates = listOf(bundledExe),
+            ),
+        )
+        assertNull(
+            DesktopTailscaleBackend.resolveBinaryPath(
+                envBin = null,
+                pathEnv = pathEntry,
+                sysPropBin = nonExe.toString(),
+                bundledCandidates = listOf(bundledExe),
+            ),
+        )
+        // Bundled candidates are checked only after env/sysProp/PATH; relative ones are ignored.
+        assertEquals(
+            bundledExe,
+            DesktopTailscaleBackend.resolveBinaryPath(
+                envBin = null,
+                pathEnv = ".",
+                sysPropBin = null,
+                bundledCandidates = listOf(Paths.get("rel/shellsurge-tsbridge"), nonExe, bundledExe),
+            ),
+        )
         assertNull(DesktopTailscaleBackend.resolveBinaryPath(envBin = null, pathEnv = null))
+    }
+
+    @Test
+    fun startReportsClearDiagnosticsForMissingOrFailingBinary() = runBlocking {
+        val dir = tmp.newFolder("tsdiag")
+        val missing = dir.toPath().resolve("does-not-exist")
+        val backendMissing = DesktopTailscaleBackend(
+            stateDir = dir,
+            socketPath = dir.toPath().resolve("missing.sock"),
+            tsbridgeBinary = missing,
+        )
+        try {
+            val res = backendMissing.start(TailscaleConfig(enabled = true, hostname = "desktop"), authKey = null)
+            assertTrue(res.isFailure)
+            val msg = res.exceptionOrNull()?.message.orEmpty()
+            assertTrue("expected non-executable/missing diagnostic, got: $msg", msg.contains("not executable"))
+        } finally {
+            backendMissing.close()
+        }
+
+        val exitStub = dir.toPath().resolve("exit-early").also { path ->
+            Files.writeString(path, "#!/bin/sh\nexit 42\n")
+            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"))
+        }
+        val backendEarly = DesktopTailscaleBackend(
+            stateDir = dir,
+            socketPath = dir.toPath().resolve("early.sock"),
+            tsbridgeBinary = exitStub,
+            daemonStartTimeoutMs = 2_000L,
+        )
+        try {
+            val res = backendEarly.start(TailscaleConfig(enabled = true, hostname = "desktop"), authKey = null)
+            assertTrue(res.isFailure)
+            val msg = res.exceptionOrNull()?.message.orEmpty()
+            assertTrue("expected early-exit code 42 diagnostic, got: $msg", msg.contains("exited early with code 42"))
+        } finally {
+            backendEarly.close()
+        }
     }
 
     /** L3: a relative XDG_RUNTIME_DIR is rejected in favour of the home-based socket path. */

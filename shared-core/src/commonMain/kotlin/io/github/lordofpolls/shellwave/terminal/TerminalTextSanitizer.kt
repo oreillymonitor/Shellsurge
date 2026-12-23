@@ -515,4 +515,45 @@ object TerminalTextSanitizer {
         val tail = cleanedLines.takeLast(maxLines)
         return tail.joinToString("\n").trim()
     }
+
+    private val REFLOW_STRUCTURAL_START_REGEX = Regex(
+        "^(?:[-*•●◦▸▹]|\\d+[.)\\]]\\s+|#+\\s+|Diff\\s+|e:\\s+|(?:error|failure|fatal|exception|traceback|build failed|build successful)\\b[:\\s]).*",
+        RegexOption.IGNORE_CASE,
+    )
+    private val REFLOW_TOOL_ACTIVITY_REGEX = Regex(
+        "^(?:[○●•*◦▸▹]\\s+(?:Thought|Thinking|Planned|Planning|Analyzed|Analyzing|Ran|Running|Explored|Exploring|Read|Reading|Edited|Editing|Wrote|Writing|Created|Creating|Searched|Searching|Listed|Listing|Viewed|Viewing|Checked|Checking|Called|Calling|Updated|Updating|Deleted|Deleting|Verified|Verifying|Fetched|Fetching|Built|Building|Tested|Testing)\\b.*|(?:Read|Glob|Grep|Search|Edit|Write|Bash|Task|WebFetch|WebSearch)\\([^)]*\\)\\s*$|\\(ctrl\\+o to expand\\))$",
+        RegexOption.IGNORE_CASE,
+    )
+    private val REFLOW_PROMPT_LINE_REGEX = Regex("^[\\w.-]+@[\\w.-]+:.*[$#%]\\s*$|^[$#>❯➜%]\\s*$")
+
+    fun reflowWrappedLines(lines: List<String>): List<String> {
+        val result = mutableListOf<String>()
+        for (raw in lines) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            val prev = result.lastOrNull()
+            if (prev == null) {
+                result += line
+                continue
+            }
+            val prevEndsSentence = prev.endsWith('.') ||
+                prev.endsWith('!') ||
+                prev.endsWith('?') ||
+                prev.endsWith(':') ||
+                prev.endsWith(';')
+            val prevIsStructural = REFLOW_STRUCTURAL_START_REGEX.matches(prev) ||
+                REFLOW_TOOL_ACTIVITY_REGEX.containsMatchIn(prev) ||
+                REFLOW_PROMPT_LINE_REGEX.matches(prev)
+            val nextIsStructural = REFLOW_STRUCTURAL_START_REGEX.matches(line) ||
+                REFLOW_TOOL_ACTIVITY_REGEX.containsMatchIn(line) ||
+                REFLOW_PROMPT_LINE_REGEX.matches(line)
+
+            if (!prevEndsSentence && !prevIsStructural && !nextIsStructural) {
+                result[result.lastIndex] = "$prev $line"
+            } else {
+                result += line
+            }
+        }
+        return result
+    }
 }

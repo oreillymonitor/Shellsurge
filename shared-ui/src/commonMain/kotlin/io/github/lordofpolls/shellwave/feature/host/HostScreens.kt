@@ -1,17 +1,27 @@
 package io.github.lordofpolls.shellwave.feature.host
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -21,12 +31,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.lordofpolls.shellwave.core.crypto.CredentialType
 import io.github.lordofpolls.shellwave.core.db.entities.GroupEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
+import io.github.lordofpolls.shellwave.core.prefs.HostAutoLaunchPreset
+import io.github.lordofpolls.shellwave.core.prefs.HostStartupConfig
 
 /**
  * Shared host list + editor (T024): the desktop realization of Android's home/host
@@ -45,6 +60,13 @@ data class SharedHostDraft(
     val passphrase: String,
     val groupName: String,
     val useTailscale: Boolean,
+    val useTailscaleSsh: Boolean = false,
+    val resilientSession: Boolean = true,
+    val startupDirectory: String = "",
+    val autoLaunchPreset: HostAutoLaunchPreset = HostAutoLaunchPreset.NONE,
+    val customAutoLaunchCommand: String = "",
+    val color: Int? = null,
+    val macAddress: String = "",
 )
 
 @Composable
@@ -163,6 +185,11 @@ fun HostEditorDialog(
     initial: HostEntity?,
     initialGroupName: String = "",
     initialUseTailscale: Boolean = false,
+    initialUseTailscaleSsh: Boolean = false,
+    initialResilientSession: Boolean = true,
+    initialStartupConfig: HostStartupConfig = HostStartupConfig(),
+    initialColor: Int? = null,
+    initialMacAddress: String = "",
     onDismiss: () -> Unit,
     onSave: (SharedHostDraft) -> Unit,
 ) {
@@ -179,48 +206,161 @@ fun HostEditorDialog(
     var passphrase by remember(initial?.id) { mutableStateOf("") }
     var groupName by remember(initial?.id) { mutableStateOf(initialGroupName) }
     var useTailscale by remember(initial?.id) { mutableStateOf(initialUseTailscale) }
+    var useTailscaleSsh by remember(initial?.id) { mutableStateOf(initialUseTailscale && initialUseTailscaleSsh) }
+    var resilientSession by remember(initial?.id) { mutableStateOf(initial?.resilientSession ?: initialResilientSession) }
+    var startupDirectory by remember(initial?.id) { mutableStateOf(initialStartupConfig.startupDirectory.orEmpty()) }
+    var autoLaunchPreset by remember(initial?.id) { mutableStateOf(initialStartupConfig.autoLaunchPreset) }
+    var customAutoLaunchCommand by remember(initial?.id) { mutableStateOf(initialStartupConfig.customCommand.orEmpty()) }
+    var autoLaunchMenuOpen by remember { mutableStateOf(false) }
+    var selectedColor by remember(initial?.id) { mutableStateOf(initial?.color ?: initialColor) }
+    var macAddress by remember(initial?.id) { mutableStateOf(initial?.macAddress ?: initialMacAddress) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (editing) "Edit host" else "Add host") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(label, { label = it }, label = { Text("Label (optional)") }, singleLine = true)
-                OutlinedTextField(hostname, { hostname = it }, label = { Text("Hostname") }, singleLine = true)
-                OutlinedTextField(port, { port = it }, label = { Text("Port") }, singleLine = true)
-                OutlinedTextField(username, { username = it }, label = { Text("Username") }, singleLine = true)
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(label, { label = it }, label = { Text("Label (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(hostname, { hostname = it }, label = { Text("Hostname") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(port, { port = it }, label = { Text("Port") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(username, { username = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     groupName, { groupName = it },
                     label = { Text("Group (optional)") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                Row {
-                    RadioButton(authType == CredentialType.PASSWORD, { authType = CredentialType.PASSWORD })
-                    Text("Password", Modifier.padding(top = 12.dp))
-                    RadioButton(authType == CredentialType.PRIVATE_KEY, { authType = CredentialType.PRIVATE_KEY })
-                    Text("Private key file", Modifier.padding(top = 12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(useTailscale, {
+                        useTailscale = it
+                        if (!it) useTailscaleSsh = false
+                    })
+                    Text("Connect via embedded Tailscale")
                 }
-                if (authType == CredentialType.PASSWORD) {
+                if (useTailscale) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(useTailscaleSsh, { useTailscaleSsh = it })
+                        Text("Use Tailscale SSH (keyless)")
+                    }
+                }
+                if (!(useTailscale && useTailscaleSsh)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(authType == CredentialType.PASSWORD, { authType = CredentialType.PASSWORD })
+                        Text("Password")
+                        RadioButton(authType == CredentialType.PRIVATE_KEY, { authType = CredentialType.PRIVATE_KEY })
+                        Text("Private key file")
+                    }
+                    if (authType == CredentialType.PASSWORD) {
+                        OutlinedTextField(
+                            password, { password = it },
+                            label = {
+                                Text(if (editing) "Password (blank = keep current)" else "Password (sealed into the vault)")
+                            },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        OutlinedTextField(keyPath, { keyPath = it }, label = { Text("Key file path") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(
+                            passphrase, { passphrase = it },
+                            label = { Text(if (editing) "Key passphrase (blank = keep current)" else "Key passphrase (optional)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Text("Session & Startup", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Row(verticalAlignment = Alignment.Top) {
+                    Checkbox(resilientSession, { resilientSession = it })
+                    Column(Modifier.weight(1f).padding(top = 8.dp)) {
+                        Text("Resilient session (tmux shellsurge)", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Reattaches to the shared 'shellsurge' tmux session (same as Android). Falls back to plain shell if tmux isn't installed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    startupDirectory,
+                    { startupDirectory = it },
+                    label = { Text("Startup directory (optional)") },
+                    placeholder = { Text("~/projects") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Auto-launch on connect", style = MaterialTheme.typography.labelLarge)
+                    Box {
+                        OutlinedButton(onClick = { autoLaunchMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text(autoLaunchPreset.label, modifier = Modifier.weight(1f))
+                        }
+                        DropdownMenu(expanded = autoLaunchMenuOpen, onDismissRequest = { autoLaunchMenuOpen = false }) {
+                            HostAutoLaunchPreset.entries.forEach { preset ->
+                                DropdownMenuItem(
+                                    text = { Text(preset.label) },
+                                    onClick = {
+                                        autoLaunchPreset = preset
+                                        autoLaunchMenuOpen = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (autoLaunchPreset == HostAutoLaunchPreset.CUSTOM) {
                     OutlinedTextField(
-                        password, { password = it },
-                        label = {
-                            Text(if (editing) "Password (blank = keep current)" else "Password (sealed into the vault)")
-                        },
-                        visualTransformation = PasswordVisualTransformation(),
+                        customAutoLaunchCommand,
+                        { customAutoLaunchCommand = it },
+                        label = { Text("Custom command") },
+                        placeholder = { Text("htop") },
                         singleLine = true,
-                    )
-                } else {
-                    OutlinedTextField(keyPath, { keyPath = it }, label = { Text("Key file path") }, singleLine = true)
-                    OutlinedTextField(
-                        passphrase, { passphrase = it },
-                        label = { Text(if (editing) "Key passphrase (blank = keep current)" else "Key passphrase (optional)") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                Row {
-                    Checkbox(useTailscale, { useTailscale = it })
-                    Text("Connect via embedded Tailscale", Modifier.padding(top = 12.dp))
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Text("Appearance & Optional", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    TextButton(onClick = { selectedColor = null }) {
+                        Text(
+                            "Default",
+                            color = if (selectedColor == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    GroupEntity.SWATCHES.take(8).forEach { swatch ->
+                        val active = selectedColor == swatch
+                        Box(
+                            Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color(swatch))
+                                .then(
+                                    if (active) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                    else Modifier,
+                                )
+                                .clickable { selectedColor = swatch },
+                        )
+                    }
                 }
+                OutlinedTextField(
+                    macAddress,
+                    { macAddress = it },
+                    label = { Text("Wake-on-LAN MAC (optional)") },
+                    placeholder = { Text("3c:22:fb:01:02:03") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         },
         confirmButton = {
@@ -239,6 +379,13 @@ fun HostEditorDialog(
                             passphrase = passphrase,
                             groupName = groupName.trim(),
                             useTailscale = useTailscale,
+                            useTailscaleSsh = useTailscale && useTailscaleSsh,
+                            resilientSession = resilientSession,
+                            startupDirectory = startupDirectory.trim(),
+                            autoLaunchPreset = autoLaunchPreset,
+                            customAutoLaunchCommand = customAutoLaunchCommand.trim(),
+                            color = selectedColor,
+                            macAddress = macAddress.trim(),
                         )
                     )
                 },

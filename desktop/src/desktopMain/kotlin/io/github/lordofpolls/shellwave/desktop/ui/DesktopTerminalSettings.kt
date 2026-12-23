@@ -8,7 +8,6 @@ package io.github.lordofpolls.shellwave.desktop.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -33,9 +32,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
 import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
-import io.github.lordofpolls.shellwave.core.prefs.BellMode
-import io.github.lordofpolls.shellwave.core.prefs.BellPreferences
-import io.github.lordofpolls.shellwave.core.prefs.NotificationPreferences
 import io.github.lordofpolls.shellwave.desktop.theme.DesktopSpacing
 import io.github.lordofpolls.shellwave.terminal.BuiltInColorSchemes
 import io.github.lordofpolls.shellwave.terminal.FONT_SIZE_SP_RANGE
@@ -47,7 +43,6 @@ import io.github.lordofpolls.shellwave.terminal.ansiColors
 import io.github.lordofpolls.shellwave.ui.design.ActionTrayChip
 import io.github.lordofpolls.shellwave.ui.design.MachineText
 import io.github.lordofpolls.shellwave.ui.design.PickerRow
-import io.github.lordofpolls.shellwave.ui.design.asComposeFontFamily
 
 /**
  * Terminal section of the desktop Settings pane: colour scheme (the 24 built-in presets, the same
@@ -72,207 +67,187 @@ fun TerminalSettingsSection(
     prefs: io.github.lordofpolls.shellwave.platform.KeyValueStore,
     quickBarVisible: Boolean,
     onToggleQuickBar: () -> Unit,
+    exactSchemeColours: Boolean = false,
+    onExactSchemeColoursChange: ((Boolean) -> Unit)? = null,
+    voiceSection: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesktopSpacing.sm)) {
 
         // ---- Colour scheme ---------------------------------------------------------------
 
-        SettingsGroup(title = "Colour scheme") {
-            SchemePreviewStrip(scheme)
-            PickerRow(
-                title = "Preset",
-                value = {
-                    MachineText(
-                        scheme.name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                },
-            ) { dismiss ->
-                BuiltInColorSchemes.ALL.forEach { preset ->
+        SectionLabel("Colour scheme")
+        SchemePreviewStrip(scheme)
+        PickerRow(
+            title = "Preset",
+            value = {
+                MachineText(
+                    scheme.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            },
+        ) { dismiss ->
+            BuiltInColorSchemes.ALL.forEach { preset ->
+                DropdownMenuItemRow(
+                    text = preset.name,
+                    selected = preset.name == scheme.name,
+                    onClick = {
+                        dismiss()
+                        // A preset selection replaces the stored row's colours; isBuiltIn
+                        // stays true until a per-colour edit flips it (Android's rule).
+                        onSaveScheme(
+                            scheme.copy(
+                                name = preset.name,
+                                isBuiltIn = true,
+                                background = preset.background,
+                                foreground = preset.foreground,
+                                cursor = preset.cursor,
+                                selection = preset.selection,
+                                ansiColorsCsv = preset.ansiColorsCsv,
+                            )
+                        )
+                        onApply()
+                    },
+                )
+            }
+        }
+        MachineText(
+            "Applied live to open sessions; new sessions reset from it.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (onExactSchemeColoursChange != null) {
+            DesktopSettingsSwitch(
+                title = "Exact scheme colours",
+                description = "Disable subtle accent harmonization and use the scheme's raw palette values.",
+                checked = exactSchemeColours,
+                onCheckedChange = onExactSchemeColoursChange,
+            )
+        }
+
+        DesktopSettingsDivider()
+
+        // ---- Font & cursor ----------------------------------------------------------------
+
+        SectionLabel("Font")
+        val currentFamily = TerminalFontFamily.fromStored(profile.fontFamily)
+        PickerRow(
+            title = "Family",
+            value = {
+                MachineText(
+                    currentFamily.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            },
+        ) { dismiss ->
+            TerminalFontFamily.entries
+                // CUSTOM needs an Android SAF file picker the JVM target does not have.
+                .filter { it != TerminalFontFamily.CUSTOM }
+                .forEach { family ->
                     DropdownMenuItemRow(
-                        text = preset.name,
-                        selected = preset.name == scheme.name,
+                        text = family.displayName,
+                        selected = family == currentFamily,
                         onClick = {
                             dismiss()
-                            // A preset selection replaces the stored row's colours; isBuiltIn
-                            // stays true until a per-colour edit flips it (Android's rule).
-                            onSaveScheme(
-                                scheme.copy(
-                                    name = preset.name,
-                                    isBuiltIn = true,
-                                    background = preset.background,
-                                    foreground = preset.foreground,
-                                    cursor = preset.cursor,
-                                    selection = preset.selection,
-                                    ansiColorsCsv = preset.ansiColorsCsv,
-                                )
-                            )
+                            onSaveProfile(profile.copy(fontFamily = family.name))
                             onApply()
                         },
                     )
                 }
-            }
-            MachineText(
-                "Applied live to open sessions; new sessions reset from it.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
+        StepperRow(
+            label = "Size",
+            value = "%.0f sp".format(profile.fontSizeSp),
+            onDecrease = {
+                onSaveProfile(profile.copy(fontSizeSp = (profile.fontSizeSp - 1f).coerceIn(FONT_SIZE_SP_RANGE.start, FONT_SIZE_SP_RANGE.endInclusive)))
+                onApply()
+            },
+            onIncrease = {
+                onSaveProfile(profile.copy(fontSizeSp = (profile.fontSizeSp + 1f).coerceIn(FONT_SIZE_SP_RANGE.start, FONT_SIZE_SP_RANGE.endInclusive)))
+                onApply()
+            },
+        )
+        StepperRow(
+            label = "Line height",
+            value = "%.2fx".format(profile.lineHeightMultiplier),
+            onDecrease = {
+                onSaveProfile(
+                    profile.copy(
+                        lineHeightMultiplier = (profile.lineHeightMultiplier - 0.05f)
+                            .coerceIn(LINE_HEIGHT_MULTIPLIER_RANGE.start, LINE_HEIGHT_MULTIPLIER_RANGE.endInclusive)
+                    )
+                )
+                onApply()
+            },
+            onIncrease = {
+                onSaveProfile(
+                    profile.copy(
+                        lineHeightMultiplier = (profile.lineHeightMultiplier + 0.05f)
+                            .coerceIn(LINE_HEIGHT_MULTIPLIER_RANGE.start, LINE_HEIGHT_MULTIPLIER_RANGE.endInclusive)
+                    )
+                )
+                onApply()
+            },
+        )
 
-        // ---- Font & cursor ----------------------------------------------------------------
+        DesktopSettingsDivider()
 
-        SettingsGroup(title = "Font") {
-            val currentFamily = TerminalFontFamily.fromStored(profile.fontFamily)
-            PickerRow(
-                title = "Family",
-                value = {
-                    MachineText(
-                        currentFamily.displayName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                },
-            ) { dismiss ->
-                TerminalFontFamily.entries
-                    // CUSTOM needs an Android SAF file picker the JVM target does not have.
-                    .filter { it != TerminalFontFamily.CUSTOM }
-                    .forEach { family ->
-                        DropdownMenuItemRow(
-                            text = family.displayName,
-                            selected = family == currentFamily,
-                            onClick = {
-                                dismiss()
-                                onSaveProfile(profile.copy(fontFamily = family.name))
-                                onApply()
-                            },
-                        )
-                    }
-            }
-            StepperRow(
-                label = "Size",
-                value = "%.0f sp".format(profile.fontSizeSp),
-                onDecrease = {
-                    onSaveProfile(profile.copy(fontSizeSp = (profile.fontSizeSp - 1f).coerceIn(FONT_SIZE_SP_RANGE.start, FONT_SIZE_SP_RANGE.endInclusive)))
-                    onApply()
-                },
-                onIncrease = {
-                    onSaveProfile(profile.copy(fontSizeSp = (profile.fontSizeSp + 1f).coerceIn(FONT_SIZE_SP_RANGE.start, FONT_SIZE_SP_RANGE.endInclusive)))
-                    onApply()
-                },
-            )
-            StepperRow(
-                label = "Line height",
-                value = "%.2fx".format(profile.lineHeightMultiplier),
-                onDecrease = {
-                    onSaveProfile(
-                        profile.copy(
-                            lineHeightMultiplier = (profile.lineHeightMultiplier - 0.05f)
-                                .coerceIn(LINE_HEIGHT_MULTIPLIER_RANGE.start, LINE_HEIGHT_MULTIPLIER_RANGE.endInclusive)
-                        )
-                    )
-                    onApply()
-                },
-                onIncrease = {
-                    onSaveProfile(
-                        profile.copy(
-                            lineHeightMultiplier = (profile.lineHeightMultiplier + 0.05f)
-                                .coerceIn(LINE_HEIGHT_MULTIPLIER_RANGE.start, LINE_HEIGHT_MULTIPLIER_RANGE.endInclusive)
-                        )
-                    )
-                    onApply()
-                },
-            )
-        }
+        SectionLabel("Cursor")
+        DesktopSettingsSegmentedGroup(
+            label = null,
+            options = TerminalCursorStyle.entries,
+            selected = TerminalCursorStyle.fromStored(profile.cursorStyle),
+            labelOf = { it.displayName },
+            onSelect = { style -> onSaveProfile(profile.copy(cursorStyle = style.name)); onApply() },
+        )
+        DesktopSettingsSwitch(
+            title = "Blinking cursor",
+            checked = profile.cursorBlink,
+            onCheckedChange = { onSaveProfile(profile.copy(cursorBlink = it)); onApply() },
+        )
 
-        SettingsGroup(title = "Cursor") {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.sm)) {
-                TerminalCursorStyle.entries.forEach { style ->
-                    ActionTrayChip(
-                        style.displayName,
-                        { onSaveProfile(profile.copy(cursorStyle = style.name)); onApply() },
-                        selected = style.name == profile.cursorStyle,
-                    )
-                }
-            }
-            CheckboxRow(
-                label = "Blinking cursor",
-                checked = profile.cursorBlink,
-                onCheckedChange = { onSaveProfile(profile.copy(cursorBlink = it)); onApply() },
-            )
-        }
+        DesktopSettingsDivider()
 
         // ---- Behaviour --------------------------------------------------------------------
 
-        SettingsGroup(title = "Behaviour") {
-            var scrollbackText by remember(profile.scrollbackLines) {
-                mutableStateOf(profile.scrollbackLines.toString())
-            }
-            DesktopTextField(
-                value = scrollbackText,
-                onValueChange = { text -> scrollbackText = text.filter { c -> c.isDigit() } },
-                label = "Scrollback lines",
-                supportingText = "${SCROLLBACK_LINES_RANGE.first}–${SCROLLBACK_LINES_RANGE.last}; applied to new sessions",
-                modifier = Modifier.fillMaxWidth(),
-            )
-            ActionTrayChip(
-                "Apply scrollback",
-                {
-                    scrollbackText.toIntOrNull()
-                        ?.takeIf { it in SCROLLBACK_LINES_RANGE }
-                        ?.let { lines -> onSaveProfile(profile.copy(scrollbackLines = lines)); onApply() }
-                },
-                enabled = scrollbackText.toIntOrNull()?.let { it in SCROLLBACK_LINES_RANGE } == true &&
-                    scrollbackText.toIntOrNull() != profile.scrollbackLines,
-                icon = Icons.Outlined.Add,
-            )
-
-            var bellMode by remember { mutableStateOf(BellPreferences.get(prefs)) }
-            Text("Bell", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(DesktopSpacing.sm)) {
-                BellMode.entries.forEach { mode ->
-                    ActionTrayChip(
-                        BellPreferences.modeName(mode),
-                        {
-                            bellMode = mode
-                            BellPreferences.set(prefs, mode)
-                        },
-                        selected = mode == bellMode,
-                    )
-                }
-            }
-            MachineText(
-                "Notify posts a desktop notification; Vibrate flashes a BEL chip in the toolbar.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            var commandNotify by remember { mutableStateOf(NotificationPreferences.isCommandNotifyEnabled(prefs)) }
-            CheckboxRow(
-                label = "Command-finished notifications",
-                checked = commandNotify,
-                onCheckedChange = {
-                    commandNotify = it
-                    NotificationPreferences.setCommandNotifyEnabled(prefs, it)
-                },
-            )
+        SectionLabel("Behaviour")
+        var scrollbackText by remember(profile.scrollbackLines) {
+            mutableStateOf(profile.scrollbackLines.toString())
         }
+        DesktopTextField(
+            value = scrollbackText,
+            onValueChange = { text -> scrollbackText = text.filter { c -> c.isDigit() } },
+            label = "Scrollback lines",
+            supportingText = "${SCROLLBACK_LINES_RANGE.first}–${SCROLLBACK_LINES_RANGE.last}; applied to new sessions",
+            modifier = Modifier.fillMaxWidth(),
+        )
+        ActionTrayChip(
+            "Apply scrollback",
+            {
+                scrollbackText.toIntOrNull()
+                    ?.takeIf { it in SCROLLBACK_LINES_RANGE }
+                    ?.let { lines -> onSaveProfile(profile.copy(scrollbackLines = lines)); onApply() }
+            },
+            enabled = scrollbackText.toIntOrNull()?.let { it in SCROLLBACK_LINES_RANGE } == true &&
+                scrollbackText.toIntOrNull() != profile.scrollbackLines,
+            icon = Icons.Outlined.Add,
+        )
 
         // ---- Quick bar --------------------------------------------------------------------
 
-        SettingsGroup(title = "Quick bar") {
-            CheckboxRow(
-                label = "Show the quick bar under the terminal",
-                checked = quickBarVisible,
-                onCheckedChange = { checked -> if (checked != quickBarVisible) onToggleQuickBar() },
-            )
-            MachineText(
-                "Ctrl+Shift+K toggles it in any session. Ctrl and Alt latch for the next key, " +
-                    "from the bar or the physical keyboard.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        SectionLabel("Quick bar")
+        DesktopSettingsSwitch(
+            title = "Show quick bar under terminal",
+            description = "Ctrl+Shift+K toggles the bar; Ctrl+Shift+R Agent side pane; Ctrl+Shift+P Focus Composer; Ctrl+Shift+M Mic.",
+            checked = quickBarVisible,
+            onCheckedChange = { checked -> if (checked != quickBarVisible) onToggleQuickBar() },
+        )
+
+        if (voiceSection != null) {
+            DesktopSettingsDivider()
+            voiceSection()
         }
     }
 }

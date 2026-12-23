@@ -100,7 +100,8 @@ class DesktopTailscaleBackend(
                 val effectiveAuthKey = authKey?.takeIf { it.isNotBlank() } ?: loadSealedAuthKey()
                 if (!authKey.isNullOrBlank()) sealAuthKey(authKey)
 
-                check(ensureDaemon()) { "shellsurge-tsbridge binary not found or failed to start (set SHELLSURGE_TSBRIDGE_BIN)" }
+                val daemonError = ensureDaemon()
+                if (daemonError != null) error(daemonError)
                 val response = udsRequest(
                     "POST", "/start",
                     jsonBody(
@@ -174,6 +175,13 @@ class DesktopTailscaleBackend(
             credentialsCache ?: refreshProxyAuth()
         }
 
+    suspend fun refresh() = withContext(Dispatchers.IO) {
+        runCatching { refreshOnce() }
+        Unit
+    }
+
+    suspend fun refreshPeers() = refresh()
+
     override fun socketFactory(): SocketFactory? {
         val creds = credentialsCache ?: return null
         if (creds.port <= 0) return null
@@ -215,31 +223,55 @@ class DesktopTailscaleBackend(
 
     // --- daemon lifecycle -----------------------------------------------------
 
-    private fun ensureDaemon(): Boolean {
-        if (health()) return true
+    private fun ensureDaemon(): String? {
+        if (health()) return null
         val binary = tsbridgeBinary ?: resolveBinaryPath() ?: run {
-            logger.warn("shellsurge-tsbridge not found (set SHELLSURGE_TSBRIDGE_BIN to an absolute path, or install it on PATH)")
-            return false
+            val envOverride = System.getenv("SHELLSURGE_TSBRIDGE_BIN")?.takeIf { it.isNotBlank() }
+            val sysPropOverride = System.getProperty(TSBRIDGE_BIN_PROPERTY)?.takeIf { it.isNotBlank() }
+            val msg = when {
+                envOverride != null ->
+                    "SHELLSURGE_TSBRIDGE_BIN is not an absolute executable file: $envOverride"
+                sysPropOverride != null ->
+                    "$TSBRIDGE_BIN_PROPERTY is not an absolute executable file: $sysPropOverride"
+                else ->
+                    "shellsurge-tsbridge binary not found (run via :desktop:run, install on PATH, or set SHELLSURGE_TSBRIDGE_BIN)"
+            }
+            logger.warn(msg)
+            return msg
+        }
+        if (!Files.isExecutable(binary)) {
+            val msg = "shellsurge-tsbridge binary is not executable: $binary"
+            logger.warn(msg)
+            return msg
         }
         socketPath.parent?.let { runCatching { Files.createDirectories(it) } }
-        val process = ProcessBuilder(binary.toString(), "--socket", socketPath.toString())
-            .redirectErrorStream(true)
-            .redirectOutput(ProcessBuilder.Redirect.INHERIT)
-            .start()
+        val process = try {
+            ProcessBuilder(binary.toString(), "--socket", socketPath.toString())
+                .redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.INHERIT)
+                .start()
+        } catch (e: IOException) {
+            val msg = "Failed to spawn shellsurge-tsbridge ($binary): ${e.message ?: e.javaClass.simpleName}"
+            logger.warn(msg)
+            return msg
+        }
         synchronized(this) { daemonProcess = process }
         logger.info("spawned shellsurge-tsbridge pid={}", process.pid())
         val deadline = System.currentTimeMillis() + daemonStartTimeoutMs
         while (System.currentTimeMillis() < deadline) {
-            if (health()) return true
+            if (health()) return null
             if (!process.isAlive) {
-                logger.warn("shellsurge-tsbridge exited early with code {}", process.exitValue())
-                return false
+                val code = process.exitValue()
+                val msg = "shellsurge-tsbridge exited early with code $code ($binary)"
+                logger.warn(msg)
+                return msg
             }
             Thread.sleep(100)
         }
-        logger.warn("shellsurge-tsbridge did not become healthy in {}ms", daemonStartTimeoutMs)
+        val msg = "shellsurge-tsbridge did not become healthy within ${daemonStartTimeoutMs}ms ($binary)"
+        logger.warn(msg)
         shutdownDaemonProcess()
-        return false
+        return msg
     }
 
     private fun shutdownDaemonProcess() {
@@ -638,6 +670,7 @@ class DesktopTailscaleBackend(
 
         const val AUTH_KEY_SEALED_NAME = "tailscale_auth_key.sealed"
         const val AUTH_KEY_ALIAS = "tailscale_auth_key"
+        const val TSBRIDGE_BIN_PROPERTY = "shellsurge.tsbridge.bin"
 
         private const val AUTH_KEY_IV_BYTES = 12
         private const val DAEMON_START_TIMEOUT_MS = 15_000L
@@ -671,29 +704,57 @@ class DesktopTailscaleBackend(
         }
 
         /**
-         * Resolution order: the explicit env override, then PATH — both only for absolute
-         * paths. A relative candidate resolves against the working directory, so a planted
+         * Resolution order: explicit env override, JVM system property (set by `:desktop:run`),
+         * PATH, then absolute bundled locations — all only for absolute executable paths. A
+         * relative candidate resolves against the working directory, so a planted
          * `build/shellsurge-tsbridge` in a cloned repo would be executed and handed the
-         * stored auth key (audit H4). Development builds point SHELLSURGE_TSBRIDGE_BIN at
-         * an absolute path instead.
+         * stored auth key (audit H4).
          */
         fun resolveBinaryPath(): Path? = resolveBinaryPath(
             envBin = System.getenv("SHELLSURGE_TSBRIDGE_BIN"),
             pathEnv = System.getenv("PATH"),
+            sysPropBin = System.getProperty(TSBRIDGE_BIN_PROPERTY),
+            bundledCandidates = defaultBundledCandidates(),
         )
 
-        internal fun resolveBinaryPath(envBin: String?, pathEnv: String?): Path? {
+        private fun defaultBundledCandidates(): List<Path> = buildList {
+            add(Paths.get("/app/bin/shellsurge-tsbridge"))
+            System.getProperty("compose.application.resources.dir")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw ->
+                    val resDir = Paths.get(raw)
+                    if (resDir.isAbsolute) {
+                        resDir.parent?.resolve("shellsurge-tsbridge")?.let(::add)
+                        add(resDir.resolve("shellsurge-tsbridge"))
+                    }
+                }
+        }
+
+        internal fun resolveBinaryPath(
+            envBin: String?,
+            pathEnv: String?,
+            sysPropBin: String? = null,
+            bundledCandidates: List<Path> = emptyList(),
+        ): Path? {
             envBin?.takeIf { it.isNotBlank() }?.let { value ->
-                // A relative override fails closed: never resolve it against the cwd.
-                return Paths.get(value).takeIf { it.isAbsolute }
+                // A relative or non-executable override fails closed without falling through.
+                return Paths.get(value).takeIf { it.isAbsolute && Files.isExecutable(it) }
             }
-            if (pathEnv.isNullOrBlank()) return null
-            for (dir in pathEnv.split(File.pathSeparator)) {
-                if (dir.isBlank()) continue
-                val base = Paths.get(dir)
-                if (!base.isAbsolute) continue
-                val candidate = base.resolve("shellsurge-tsbridge")
-                if (Files.isExecutable(candidate)) return candidate
+            sysPropBin?.takeIf { it.isNotBlank() }?.let { value ->
+                // Same fail-closed rule for the Gradle-supplied system property.
+                return Paths.get(value).takeIf { it.isAbsolute && Files.isExecutable(it) }
+            }
+            if (!pathEnv.isNullOrBlank()) {
+                for (dir in pathEnv.split(File.pathSeparator)) {
+                    if (dir.isBlank()) continue
+                    val base = Paths.get(dir)
+                    if (!base.isAbsolute) continue
+                    val candidate = base.resolve("shellsurge-tsbridge")
+                    if (Files.isExecutable(candidate)) return candidate
+                }
+            }
+            for (candidate in bundledCandidates) {
+                if (candidate.isAbsolute && Files.isExecutable(candidate)) return candidate
             }
             return null
         }

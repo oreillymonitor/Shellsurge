@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -108,9 +111,10 @@ class DesktopDialogsRenderTest {
 
     private fun renderScene(
         frames: Int = 8,
+        height: Int = 760,
         content: @androidx.compose.runtime.Composable () -> Unit,
     ): RenderedScene {
-        val scene = ImageComposeScene(width = 420, height = 760, density = Density(1f)) {
+        val scene = ImageComposeScene(width = 420, height = height, density = Density(1f)) {
             ShellSurgeDesktopTheme(darkTheme = true, colourTheme = io.github.lordofpolls.shellwave.core.prefs.ColourTheme.SCHEMATIC) {
                 Column(Modifier.fillMaxWidth()) { content() }
             }
@@ -253,6 +257,90 @@ class DesktopDialogsRenderTest {
         assertTrue("AI panel drew too little", distinctColors(rendered.image) > 100)
         assertContainsText("ai", rendered.texts, "https://openrouter.ai/api/v1")
         assertContainsText("ai", rendered.texts, "qwen/qwen-2.5")
+        assertTrue(
+            "Digest toggle should be omitted from Desktop AI settings",
+            rendered.texts.none { it.contains("Automatic session digests", ignoreCase = true) },
+        )
+    }
+
+    @Test
+    fun aiSettingsPanelShowsOpenRouterOnboardingAndModelPresets() {
+        val prefsNoKey = DesktopKeyValueStore(tmp.newFile("prefs-or-nokey.json"))
+        prefsNoKey.putString("ai.providerType", "OPENROUTER")
+        prefsNoKey.putString("ai.baseUrl", io.github.lordofpolls.shellwave.core.ai.OPENROUTER_BASE_URL)
+        prefsNoKey.putString("ai.modelId", io.github.lordofpolls.shellwave.core.ai.OPENROUTER_DEFAULT_MODEL)
+        val noKeyRendered = renderScene(height = 960) {
+            AiSettingsPanel(
+                prefs = prefsNoKey,
+                onSaveApiKey = {},
+                showHeader = false,
+                hasStoredApiKey = false,
+                onOpenUrl = {},
+                onConnectOpenRouter = { Result.success("sk-or-v1-test") },
+                onTestConnection = { _, _ -> io.github.lordofpolls.shellwave.core.ai.AiTestResult(true, "ok") },
+            )
+        }
+        assertContainsText("or-nokey", noKeyRendered.texts, "Needs API key")
+        assertContainsText("or-nokey", noKeyRendered.texts, "Sign in with OpenRouter")
+        assertContainsText("or-nokey", noKeyRendered.texts, "Free auto-router")
+        assertContainsText("or-nokey", noKeyRendered.texts, "Test connection")
+
+        val withKeyRendered = renderScene(height = 960) {
+            AiSettingsPanel(
+                prefs = prefsNoKey,
+                onSaveApiKey = {},
+                showHeader = false,
+                hasStoredApiKey = true,
+                onClearApiKey = {},
+                onOpenUrl = {},
+                onConnectOpenRouter = { Result.success("sk-or-v1-test") },
+                onTestConnection = { _, _ -> io.github.lordofpolls.shellwave.core.ai.AiTestResult(true, "ok") },
+            )
+        }
+        assertContainsText("or-key", withKeyRendered.texts, "Key saved in vault")
+        assertContainsText("or-key", withKeyRendered.texts, "Clear key")
+    }
+
+    @Test
+    fun aiSettingsPanelRendersProviderButtonsWithoutVerticalWordWrapAtNarrowWidth() {
+        val prefs = DesktopKeyValueStore(tmp.newFile("prefs-narrow-ai.json"))
+        val scene = ImageComposeScene(width = 260, height = 240, density = Density(1f)) {
+            ShellSurgeDesktopTheme(
+                darkTheme = true,
+                colourTheme = io.github.lordofpolls.shellwave.core.prefs.ColourTheme.SCHEMATIC,
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    AiSettingsPanel(prefs, onSaveApiKey = {}, showHeader = false)
+                }
+            }
+        }
+        try {
+            var image = scene.render(0L)
+            for (frame in 1..6) image = scene.render(frame * 16_000_000L)
+            save("dialog-ai-narrow-dark", image)
+
+            val nodes = mutableListOf<SemanticsNode>()
+            fun visit(node: SemanticsNode) {
+                nodes += node
+                node.children.forEach(::visit)
+            }
+            scene.semanticsOwners.forEach { visit(it.unmergedRootSemanticsNode) }
+
+            val allTexts = nodes.flatMap { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty()
+            }
+            assertTrue("Missing Disabled chip: $allTexts", allTexts.contains("Disabled"))
+            assertTrue("Missing OpenRouter chip: $allTexts", allTexts.contains("OpenRouter"))
+            val customNode = nodes.firstOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Custom / local" } == true
+            } ?: error("Missing 'Custom / local' button text in $allTexts")
+            assertTrue(
+                "Custom / local text wrapped vertically! bounds=${customNode.boundsInRoot}",
+                customNode.boundsInRoot.height <= 28f,
+            )
+        } finally {
+            scene.close()
+        }
     }
 
     @Test
@@ -418,5 +506,326 @@ class DesktopDialogsRenderTest {
             0xFFA3E635.toInt(),
             findFirstPixelOf(image, 0xFFA3E635.toInt()),
         )
+    }
+
+    @Test
+    fun desktopTextFieldSubmitsOnEnterAndIgnoresShiftEnterOrLetters() {
+        var submitted = 0
+        val scene = ImageComposeScene(width = 420, height = 160, density = Density(1f)) {
+            ShellSurgeDesktopTheme(darkTheme = true, colourTheme = io.github.lordofpolls.shellwave.core.prefs.ColourTheme.SCHEMATIC) {
+                io.github.lordofpolls.shellwave.desktop.ui.DesktopTextField(
+                    value = "secret",
+                    onValueChange = {},
+                    label = "Master passphrase",
+                    password = true,
+                    singleLine = true,
+                    autoFocus = true,
+                    onSubmit = { submitted++ },
+                )
+            }
+        }
+        try {
+            scene.render(0L)
+            scene.render(16_000_000L)
+            fun pressKey(
+                key: Key,
+                codePoint: Int = 0,
+                isShiftPressed: Boolean = false,
+            ) {
+                scene.sendKeyEvent(
+                    KeyEvent(
+                        key = key,
+                        type = KeyEventType.KeyDown,
+                        codePoint = codePoint,
+                        isShiftPressed = isShiftPressed,
+                    ),
+                )
+                scene.render(32_000_000L)
+            }
+
+            pressKey(Key.A, codePoint = 'a'.code)
+            assertEquals("Letter key must not submit", 0, submitted)
+
+            pressKey(Key.Enter, codePoint = '\n'.code, isShiftPressed = true)
+            assertEquals("Shift+Enter must not submit", 0, submitted)
+
+            pressKey(Key.Enter, codePoint = '\n'.code)
+            assertEquals("Enter must submit once", 1, submitted)
+
+            pressKey(Key.NumPadEnter, codePoint = '\n'.code)
+            assertEquals("NumPad Enter must submit", 2, submitted)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun desktopNotificationsSettingsSectionRendersAlertsBellAndNtfy() {
+        val prefs = DesktopKeyValueStore(tmp.newFile("notify-prefs.json")).apply {
+            io.github.lordofpolls.shellwave.core.notify.DesktopNotificationPreferences.saveNtfyConfig(
+                this,
+                io.github.lordofpolls.shellwave.core.notify.NtfyConfig(enabled = true, topic = "test-topic"),
+            )
+        }
+        val notifier = io.github.lordofpolls.shellwave.platform.DesktopPlatformNotifier(
+            isWindowFocused = { false },
+            runCommand = { true },
+        )
+        val rendered = renderScene {
+            io.github.lordofpolls.shellwave.desktop.ui.DesktopNotificationsSettingsSection(
+                prefs = prefs,
+                notifier = notifier,
+            )
+        }
+        assertTrue("Missing Command & output alerts: ${rendered.texts}", rendered.texts.any { it.contains("Command & output alerts") })
+        assertTrue("Missing Notify on: ${rendered.texts}", rendered.texts.any { it.contains("Notify on") })
+        assertTrue("Missing Idle settle delay: ${rendered.texts}", rendered.texts.any { it.contains("Idle settle delay") })
+        assertTrue("Missing Terminal bell: ${rendered.texts}", rendered.texts.any { it.contains("Terminal bell") })
+        assertTrue("Missing ntfy Push Relay: ${rendered.texts}", rendered.texts.any { it.contains("ntfy Push Relay") })
+        assertTrue("Missing Server URL: ${rendered.texts}", rendered.texts.any { it.contains("Server URL") })
+    }
+
+    @Test
+    fun desktopKnownHostsDialogListsFingerprint() = kotlinx.coroutines.runBlocking {
+        val knownHosts = tmp.newFile("known_hosts")
+        val rsaKey = java.security.KeyPairGenerator.getInstance("RSA")
+            .apply { initialize(2048) }
+            .generateKeyPair().public as java.security.interfaces.RSAPublicKey
+        val blob = java.io.ByteArrayOutputStream().apply {
+            val dos = java.io.DataOutputStream(this)
+            val typeBytes = "ssh-rsa".toByteArray(Charsets.US_ASCII)
+            val eBytes = rsaKey.publicExponent.toByteArray()
+            val nBytes = rsaKey.modulus.toByteArray()
+            dos.writeInt(typeBytes.size); dos.write(typeBytes)
+            dos.writeInt(eBytes.size); dos.write(eBytes)
+            dos.writeInt(nBytes.size); dos.write(nBytes)
+        }.toByteArray()
+        val encoded = java.util.Base64.getEncoder().encodeToString(blob)
+        knownHosts.writeText("prod.example.com ssh-rsa $encoded\n")
+
+        val rendered = renderSceneUntil(
+            sceneContext = kotlin.coroutines.coroutineContext,
+            waitUntil = { texts -> texts.any { it.contains("prod.example.com") } },
+        ) {
+            io.github.lordofpolls.shellwave.desktop.ui.DesktopKnownHostsDialog(
+                knownHostsFile = knownHosts,
+                onDismiss = {},
+            )
+        }
+        assertTrue("Missing title: ${rendered.texts}", rendered.texts.any { it.contains("Trusted host keys") })
+        assertTrue("Missing host pattern: ${rendered.texts}", rendered.texts.any { it.contains("prod.example.com") })
+        assertTrue("Missing key type: ${rendered.texts}", rendered.texts.any { it.contains("ssh-rsa") })
+        assertTrue("Missing fingerprint: ${rendered.texts}", rendered.texts.any { it.contains("SHA256:") })
+    }
+
+    @Test
+    fun hostEditorDialogRendersSessionStartupOptionsAndDefaultsResilientTrue() {
+        val rendered = renderScene {
+            io.github.lordofpolls.shellwave.feature.host.HostEditorDialog(
+                initial = null,
+                onDismiss = {},
+                onSave = {},
+            )
+        }
+        assertTrue("Missing Session & Startup: ${rendered.texts}", rendered.texts.any { it.contains("Session & Startup") })
+        assertTrue("Missing Resilient session: ${rendered.texts}", rendered.texts.any { it.contains("Resilient session (tmux shellsurge)") })
+        assertTrue("Missing Auto-launch: ${rendered.texts}", rendered.texts.any { it.contains("Auto-launch on connect") })
+        val defaultDraft = io.github.lordofpolls.shellwave.feature.host.SharedHostDraft(
+            label = "box",
+            hostname = "box.internal",
+            port = 22,
+            username = "dev",
+            authType = io.github.lordofpolls.shellwave.core.crypto.CredentialType.PASSWORD,
+            password = "",
+            keyPath = "",
+            passphrase = "",
+            groupName = "",
+            useTailscale = false,
+        )
+        assertTrue("SharedHostDraft must default resilientSession=true", defaultDraft.resilientSession)
+    }
+
+    @Test
+    fun sessionToolsDialogsRenderLinksPortsTmuxAndGitDiff() = kotlinx.coroutines.runBlocking {
+        val links = listOf(
+            io.github.lordofpolls.shellwave.terminal.TerminalLink(
+                type = io.github.lordofpolls.shellwave.terminal.LinkType.URL,
+                text = "http://nas.tail-scale.ts.net:3000/ui",
+                startCol = 0,
+                endCol = 35,
+                row = 0,
+            ),
+            io.github.lordofpolls.shellwave.terminal.TerminalLink(
+                type = io.github.lordofpolls.shellwave.terminal.LinkType.URL,
+                text = "http://127.0.0.1:43210/callback",
+                startCol = 0,
+                endCol = 30,
+                row = 1,
+            ),
+        )
+        val linksRendered = renderScene {
+            io.github.lordofpolls.shellwave.desktop.ui.DesktopSessionLinksDialog(
+                links = links,
+                activeEphemeralPorts = setOf(43210),
+                tailscaleForwards = listOf(BackendForward(localPort = 51000, targetHost = "nas.tail-scale.ts.net", targetPort = 3000)),
+                canTunnel = true,
+                resolveTailscaleTarget = { url ->
+                    if (url.contains("ts.net")) {
+                        io.github.lordofpolls.shellwave.core.net.TailscaleWebTarget("http", "nas.tail-scale.ts.net", 3000, url)
+                    } else null
+                },
+                onOpen = {},
+                onTunnelAndOpen = { _, _ -> },
+                onStopTunnel = {},
+                onTailscalePreviewAndOpen = { _, _ -> },
+                onStopTailscaleForward = {},
+                onEditRemoteFile = {},
+                onCopy = {},
+                onDismiss = {},
+            )
+        }
+        assertTrue("Missing Tailscale preview button: ${linksRendered.texts}", linksRendered.texts.any { it.contains("Tailscale preview") })
+        assertTrue("Missing OAuth tunnel pill: ${linksRendered.texts}", linksRendered.texts.any { it.contains("localhost:43210") })
+
+        val portsRendered = renderSceneUntil(
+            sceneContext = kotlin.coroutines.coroutineContext,
+            waitUntil = { texts -> texts.any { it.contains(":3000") } },
+        ) {
+            io.github.lordofpolls.shellwave.desktop.ui.DesktopListeningPortsDialog(
+                activeEphemeralPorts = emptySet(),
+                onRefreshPorts = {
+                    Result.success(
+                        listOf(
+                            io.github.lordofpolls.shellwave.session.RemoteListeningPort(3000, "127.0.0.1", "node", 4242),
+                        ),
+                    )
+                },
+                onForwardAndOpen = {},
+                onForwardOnly = {},
+                onOpenForwarded = {},
+                onStopForward = {},
+                onDismiss = {},
+            )
+        }
+        assertTrue("Missing node process: ${portsRendered.texts}", portsRendered.texts.any { it.contains("node") })
+
+        val tmuxRendered = renderSceneUntil(
+            sceneContext = kotlin.coroutines.coroutineContext,
+            waitUntil = { texts -> texts.any { it.contains("shellsurge") } },
+        ) {
+            io.github.lordofpolls.shellwave.desktop.ui.DesktopTmuxInspectorDialog(
+                onRefresh = {
+                    io.github.lordofpolls.shellwave.session.RemoteTmuxInspectResult.Available(
+                        listOf(
+                            io.github.lordofpolls.shellwave.session.RemoteTmuxSession(
+                                name = "shellsurge",
+                                attached = true,
+                                windows = listOf(
+                                    io.github.lordofpolls.shellwave.session.RemoteTmuxWindow(
+                                        sessionName = "shellsurge",
+                                        index = 0,
+                                        name = "claude",
+                                        active = true,
+                                        bellFlag = false,
+                                        activityFlag = false,
+                                        panes = listOf(
+                                            io.github.lordofpolls.shellwave.session.RemoteTmuxPane("shellsurge", 0, 0, "dev", "node", "/home/dev", true),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    )
+                },
+                onSelectWindow = { _, _ -> },
+                onSelectPane = { _, _, _ -> },
+                onNewWindow = {},
+                onKillWindow = { _, _ -> },
+                onSwitchOrAttachSession = {},
+                onNewSession = {},
+                onKillSession = {},
+                onDismiss = {},
+            )
+        }
+        assertTrue("Missing tmux session: ${tmuxRendered.texts}", tmuxRendered.texts.any { it.contains("shellsurge") })
+        assertTrue("Missing tmux window: ${tmuxRendered.texts}", tmuxRendered.texts.any { it.contains("claude") })
+
+        val gitRendered = renderSceneUntil(
+            sceneContext = kotlin.coroutines.coroutineContext,
+            waitUntil = { texts -> texts.any { it.contains("src/Main.kt") } },
+        ) {
+            io.github.lordofpolls.shellwave.desktop.ui.DesktopGitDiffDialog(
+                onRefresh = {
+                    io.github.lordofpolls.shellwave.session.RemoteGitRepoSnapshot(
+                        repoRoot = "/home/dev/repo",
+                        branch = "main",
+                        files = listOf(
+                            io.github.lordofpolls.shellwave.session.RemoteGitChangedFile("M", "src/Main.kt", "@@ -1 +1 @@\n-old\n+new"),
+                        ),
+                    )
+                },
+                onEditFile = {},
+                onAskAgent = {},
+                onDismiss = {},
+            )
+        }
+        assertTrue("Missing branch: ${gitRendered.texts}", gitRendered.texts.any { it == "main" })
+        assertTrue("Missing changed file: ${gitRendered.texts}", gitRendered.texts.any { it.contains("src/Main.kt") })
+    }
+
+    @Test
+    fun vaultUnlockCopyReflectsPendingAction() {
+        val host = io.github.lordofpolls.shellwave.core.db.entities.HostEntity(
+            id = 1L,
+            label = "Prod Box",
+            hostname = "prod.example",
+            port = 22,
+            username = "ops",
+            credentialId = 1L,
+            lastConnectedAt = null,
+            createdAt = 0L,
+        )
+        val draft = io.github.lordofpolls.shellwave.feature.host.SharedHostDraft(
+            label = "",
+            hostname = "staging.example",
+            port = 22,
+            username = "dev",
+            authType = io.github.lordofpolls.shellwave.core.crypto.CredentialType.PASSWORD,
+            password = "pw",
+            keyPath = "",
+            passphrase = "",
+            groupName = "",
+            useTailscale = false,
+        )
+
+        assertEquals(
+            "Enter your master passphrase to unlock saved credentials.",
+            vaultUnlockDescription(null, requiresSetup = false),
+        )
+        assertTrue(vaultUnlockDescription(null, requiresSetup = true).contains("Argon2id"))
+        assertEquals("Unlock", vaultUnlockConfirmLabel(null, requiresSetup = false))
+        assertEquals("Create & unlock", vaultUnlockConfirmLabel(null, requiresSetup = true))
+
+        val connectAction = PendingVaultAction.ConnectHost(host)
+        assertTrue(vaultUnlockDescription(connectAction, requiresSetup = false).contains("Prod Box"))
+        assertEquals("Unlock & connect", vaultUnlockConfirmLabel(connectAction, requiresSetup = false))
+        assertEquals("Create & connect", vaultUnlockConfirmLabel(connectAction, requiresSetup = true))
+
+        val unnamedHost = host.copy(label = " ")
+        assertTrue(
+            vaultUnlockDescription(PendingVaultAction.ConnectHost(unnamedHost), requiresSetup = false)
+                .contains("prod.example"),
+        )
+
+        val saveAction = PendingVaultAction.SaveHostDraft(draft, existing = null)
+        assertTrue(vaultUnlockDescription(saveAction, requiresSetup = false).contains("staging.example"))
+        assertEquals("Unlock & save", vaultUnlockConfirmLabel(saveAction, requiresSetup = false))
+        assertEquals("Create & save", vaultUnlockConfirmLabel(saveAction, requiresSetup = true))
+
+        assertTrue(
+            vaultUnlockDescription(PendingVaultAction.MigrateKeyring, requiresSetup = false)
+                .contains("migrate saved credentials"),
+        )
+        assertEquals("Unlock", vaultUnlockConfirmLabel(PendingVaultAction.MigrateKeyring, requiresSetup = false))
     }
 }

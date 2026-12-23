@@ -67,39 +67,67 @@ class DesktopSshSessionFailClosedTest {
 
     @Test
     fun unsupportedDesktopAuthMethodsFailClosedBeforeDialing() = runBlocking {
-        val methods = listOf(
-            AuthMethod.HardwareKey(alias = "hw-1", label = "test-hw"),
-            AuthMethod.TailscaleSsh,
+        var providerCalled = false
+        val session = DesktopSshSession(
+            label = "unsupported-HardwareKey",
+            knownHostsFile = File.createTempFile("shellsurge-known-hosts", "").apply { deleteOnExit() },
+            socketFactoryProvider = {
+                providerCalled = true
+                null
+            },
         )
-        for (auth in methods) {
-            var providerCalled = false
-            val session = DesktopSshSession(
-                label = "unsupported-${auth::class.simpleName}",
-                knownHostsFile = File.createTempFile("shellsurge-known-hosts", "").apply { deleteOnExit() },
-                socketFactoryProvider = {
-                    providerCalled = true
-                    null
-                },
+        try {
+            session.connect(
+                "example.invalid",
+                22,
+                "user",
+                AuthMethod.HardwareKey(alias = "hw-1", label = "test-hw"),
+                cols = 80,
+                rows = 24,
             )
-            try {
-                session.connect("example.invalid", 22, "user", auth, cols = 80, rows = 24)
-                withTimeout(10_000) {
-                    while (session.status.value !is DesktopSshSession.Status.Failed) {
-                        if (session.status.value is DesktopSshSession.Status.Connected) {
-                            error("unsupported auth must never connect")
-                        }
-                        delay(25)
+            withTimeout(10_000) {
+                while (session.status.value !is DesktopSshSession.Status.Failed) {
+                    if (session.status.value is DesktopSshSession.Status.Connected) {
+                        error("unsupported auth must never connect")
                     }
+                    delay(25)
                 }
-                val failed = session.status.value as DesktopSshSession.Status.Failed
-                assertTrue(
-                    "expected unavailable desktop message, got: ${failed.message}",
-                    failed.message.contains("not available on desktop"),
-                )
-                assertTrue("must fail closed before calling socketFactoryProvider", !providerCalled)
-            } finally {
-                session.disconnect()
             }
+            val failed = session.status.value as DesktopSshSession.Status.Failed
+            assertTrue(
+                "expected unavailable desktop message, got: ${failed.message}",
+                failed.message.contains("not available on desktop"),
+            )
+            assertTrue("must fail closed before calling socketFactoryProvider", !providerCalled)
+        } finally {
+            session.disconnect()
+        }
+    }
+
+    @Test
+    fun tailscaleSshFailsClosedWithoutTailscaleSocketFactory() = runBlocking {
+        val session = DesktopSshSession(
+            label = "ts-ssh-no-route",
+            knownHostsFile = File.createTempFile("shellsurge-known-hosts", "").apply { deleteOnExit() },
+            socketFactoryProvider = { null },
+        )
+        try {
+            session.connect("peer.tail.ts.net", 22, "root", AuthMethod.TailscaleSsh, cols = 80, rows = 24)
+            withTimeout(10_000) {
+                while (session.status.value !is DesktopSshSession.Status.Failed) {
+                    if (session.status.value is DesktopSshSession.Status.Connected) {
+                        error("Tailscale SSH must never connect without a Tailscale socket factory")
+                    }
+                    delay(25)
+                }
+            }
+            val failed = session.status.value as DesktopSshSession.Status.Failed
+            assertTrue(
+                "expected active Tailscale route failure, got: ${failed.message}",
+                failed.message.contains("Tailscale SSH requires an active Tailscale route"),
+            )
+        } finally {
+            session.disconnect()
         }
     }
 
@@ -147,6 +175,39 @@ class DesktopSshSessionFailClosedTest {
                 session.disconnect()
                 synchronized(accepted) { accepted.forEach { runCatching { it.close() } } }
             }
+        }
+    }
+
+    @Test
+    fun oscTitleAndClipboardCallbacksHandleNullArguments() {
+        val session = DesktopSshSession(
+            label = "osc-null-callbacks",
+            knownHostsFile = File.createTempFile("shellsurge-known-hosts", "").apply { deleteOnExit() },
+        )
+        try {
+            val client = object : com.termux.terminal.TerminalSessionClient {
+                override fun onTerminalCursorStateChange(state: Boolean) = Unit
+                override fun getTerminalCursorStyle(): Int? = null
+                override fun logError(tag: String?, message: String?) = Unit
+                override fun logWarn(tag: String?, message: String?) = Unit
+                override fun logInfo(tag: String?, message: String?) = Unit
+                override fun logDebug(tag: String?, message: String?) = Unit
+                override fun logVerbose(tag: String?, message: String?) = Unit
+            }
+            val emulator = com.termux.terminal.TerminalEmulator(session, 80, 24, 0, 0, 128, client)
+
+            val sequences = "\u001B]0;tmux: shellsurge\u0007\u001B]2;bash\u0007\u001B]52;c;aGVsbG8=\u0007"
+                .toByteArray(Charsets.UTF_8)
+            emulator.append(sequences, sequences.size)
+            assertEquals("bash", emulator.title)
+
+            session.titleChanged(null, "first")
+            session.titleChanged("first", null)
+            session.titleChanged(null, null)
+            session.onCopyTextToClipboard(null)
+            session.write(null, 0, 0)
+        } finally {
+            session.disconnect()
         }
     }
 }

@@ -122,7 +122,7 @@ jobs:
           assert m["command"] == "shellsurge", m.get("command")
           allowed = {
               "--socket=x11", "--share=ipc", "--device=dri",
-              "--share=network", "--socket=ssh-auth",
+              "--share=network", "--socket=ssh-auth", "--socket=pulseaudio",
           }
           finish = set(m.get("finish-args", []))
           assert finish <= allowed, f"finish-args outside allowlist: {finish - allowed}"

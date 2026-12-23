@@ -40,7 +40,8 @@ data class Argon2Params(
  */
 class DesktopMasterKeyProvider(
     private val stateDir: File,
-    private val portalSecretSource: PortalSecretSource = GdbusPortalSecretSource,
+    private val portalSecretSource: PortalSecretSource = DesktopSecretSources.default(),
+    private val useSystemKeyringProvider: () -> Boolean = { true },
     private val idleLockMinutesProvider: () -> Int = { DEFAULT_IDLE_LOCK_MINUTES },
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
     private val argonParams: Argon2Params = Argon2Params(),
@@ -126,17 +127,53 @@ class DesktopMasterKeyProvider(
         }
     }
 
-    private fun resolveInitialCapabilities(): VaultCapabilities {
-        val secret = runCatching { portalSecretSource.retrieveSecret() }.getOrNull()
-        return if (secret != null && secret.isNotEmpty()) {
-            portalSecret = secret
-            VaultCapabilities(VaultUnlockMode.PORTAL_AUTO_UNLOCK, VaultLockState.UNLOCKED)
+    /** Returns true when a system keyring / portal secret is reachable right now. */
+    fun isSystemKeyringAvailable(): Boolean {
+        val existing = portalSecret
+        if (existing != null && existing.isNotEmpty()) return true
+        val retrieved = runCatching { portalSecretSource.retrieveSecret() }.getOrNull()
+        return if (retrieved != null && retrieved.isNotEmpty()) {
+            portalSecret = retrieved
+            true
         } else {
-            VaultCapabilities(
-                VaultUnlockMode.PASSPHRASE,
-                if (saltFile.exists()) VaultLockState.LOCKED_PASSPHRASE else VaultLockState.UNINITIALIZED_PASSPHRASE,
-            )
+            false
         }
+    }
+
+    /** Re-evaluates unlock mode (e.g. after toggling system keyring preference). */
+    fun reevaluateUnlockMode() {
+        _capabilities.value = resolveInitialCapabilities()
+    }
+
+    /**
+     * Switches off passphrase mode onto the system keyring by removing `vault_passphrase.bin`
+     * and clearing the in-memory passphrase key. Callers must migrate any passphrase-sealed
+     * credentials BEFORE calling this so nothing is orphaned.
+     */
+    fun switchToSystemKeyring(): Boolean {
+        passphraseKey?.fill(0)
+        passphraseKey = null
+        runCatching { Files.deleteIfExists(saltFile.toPath()) }
+        val next = resolveInitialCapabilities()
+        _capabilities.value = next
+        return next.mode == VaultUnlockMode.PORTAL_AUTO_UNLOCK
+    }
+
+    private fun resolveInitialCapabilities(): VaultCapabilities {
+        // Never silently switch away from an existing passphrase vault file: that would
+        // orphan credentials already sealed under VaultAliases.PASSPHRASE.
+        if (useSystemKeyringProvider() && !saltFile.exists()) {
+            val secret = portalSecret?.takeIf { it.isNotEmpty() }
+                ?: runCatching { portalSecretSource.retrieveSecret() }.getOrNull()
+            if (secret != null && secret.isNotEmpty()) {
+                portalSecret = secret
+                return VaultCapabilities(VaultUnlockMode.PORTAL_AUTO_UNLOCK, VaultLockState.UNLOCKED)
+            }
+        }
+        return VaultCapabilities(
+            VaultUnlockMode.PASSPHRASE,
+            if (saltFile.exists()) VaultLockState.LOCKED_PASSPHRASE else VaultLockState.UNINITIALIZED_PASSPHRASE,
+        )
     }
 
     private fun publishCapabilities() {

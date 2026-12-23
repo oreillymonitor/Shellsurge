@@ -28,6 +28,8 @@ finish-args:
   - --device=dri
   - --share=network
   - --socket=ssh-auth
+  # Enables PipeWire/PulseAudio microphone capture for voice dictation in the Composer/KeyBar.
+  - --socket=pulseaudio
 
 modules:
   - name: shellsurge

@@ -5,7 +5,9 @@ import io.github.lordofpolls.shellwave.core.crypto.SealedBox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -76,7 +78,117 @@ class OpenAiCompatibleTextBackend(
             if (!apiKey.isNullOrBlank()) put("Authorization", "Bearer $apiKey")
             if (config.providerType == AiProviderType.OPENROUTER) put("X-Title", "ShellSurge")
         }
-        val body = buildJsonObject {
+        val isOpenRouter = config.providerType == AiProviderType.OPENROUTER
+        val isFreeOpenRouter = isOpenRouter &&
+            (config.modelId == OPENROUTER_DEFAULT_MODEL || config.modelId.endsWith(":free"))
+        val initialMaxTokens = if (isFreeOpenRouter) maxOf(request.maxTokens, 1024) else request.maxTokens
+        var reasoningEffort: String? = if (isFreeOpenRouter) "low" else null
+        var excludeReasoning = isOpenRouter && (isFreeOpenRouter || !request.allowThinking)
+
+        fun sendAttempt(maxTokens: Int, effort: String?, exclude: Boolean): HttpExchangeResponse =
+            exchange.execute(
+                url,
+                headers,
+                buildRequestBody(
+                    config = config,
+                    request = request,
+                    maxTokens = maxTokens,
+                    reasoningEffort = effort,
+                    excludeReasoning = exclude,
+                ),
+            )
+
+        var response = runCatching { sendAttempt(initialMaxTokens, reasoningEffort, excludeReasoning) }
+            .getOrElse { e ->
+                return@withContext TextGenerationResult(
+                    unavailableNotice = "AI request failed: ${e.message ?: e.javaClass.simpleName}"
+                )
+            }
+        if (response.status == 400 && isOpenRouter &&
+            (reasoningEffort != null || excludeReasoning) &&
+            response.body.contains("reasoning", ignoreCase = true)
+        ) {
+            reasoningEffort = null
+            excludeReasoning = false
+            response = runCatching { sendAttempt(initialMaxTokens, null, false) }
+                .getOrElse { e ->
+                    return@withContext TextGenerationResult(
+                        unavailableNotice = "AI request failed: ${e.message ?: e.javaClass.simpleName}"
+                    )
+                }
+        }
+        if (response.status !in 200..299) {
+            return@withContext TextGenerationResult(
+                unavailableNotice = "AI endpoint returned HTTP ${response.status}: ${response.body.take(200)}"
+            )
+        }
+        var parsed = parseCompletionResponse(response.body)
+        if (parsed.errorMessage != null) {
+            return@withContext TextGenerationResult(
+                unavailableNotice = "AI endpoint error: ${parsed.errorMessage}"
+            )
+        }
+        if (parsed.content.isNullOrBlank() && (parsed.finishReason == "length" || parsed.hasReasoning)) {
+            val retryMaxTokens = maxOf(initialMaxTokens * 4, 2048)
+            val retryEffort = if (isOpenRouter) "low" else null
+            val retryExclude = isOpenRouter
+            val retryResponse = runCatching { sendAttempt(retryMaxTokens, retryEffort, retryExclude) }
+                .getOrElse { e ->
+                    return@withContext TextGenerationResult(
+                        unavailableNotice = "AI request failed: ${e.message ?: e.javaClass.simpleName}"
+                    )
+                }
+            if (retryResponse.status in 200..299) {
+                parsed = parseCompletionResponse(retryResponse.body)
+                if (parsed.errorMessage != null) {
+                    return@withContext TextGenerationResult(
+                        unavailableNotice = "AI endpoint error: ${parsed.errorMessage}"
+                    )
+                }
+            }
+        }
+        val content = parsed.content
+        val effectiveModel = parsed.responseModel ?: config.modelId
+        if (content.isNullOrBlank()) {
+            val notice = when {
+                parsed.finishReason == "length" || parsed.hasReasoning ->
+                    "Model '$effectiveModel' ran out of tokens while reasoning. Retry or pick a fast model like Gemini 2.5 Flash."
+                parsed.finishReason == "content_filter" ->
+                    "Model '$effectiveModel' filtered this response."
+                else ->
+                    "AI endpoint returned no content (model: $effectiveModel, finish_reason: ${parsed.finishReason ?: "none"})."
+            }
+            TextGenerationResult(unavailableNotice = notice)
+        } else {
+            onPartialText?.invoke(content)
+            TextGenerationResult(text = content, modelLabel = effectiveModel)
+        }
+    }
+
+    internal data class ParsedCompletion(
+        val content: String?,
+        val finishReason: String?,
+        val hasReasoning: Boolean,
+        val errorMessage: String?,
+        val responseModel: String?,
+    )
+
+    companion object {
+        private val THINK_BLOCK_REGEX = Regex("""<think>[\s\S]*?</think>\s*""")
+
+        /** Accepts a bare `…/v1` base or a full `…/chat/completions` URL. */
+        fun normalizeChatCompletionsUrl(baseUrl: String): String {
+            val trimmed = baseUrl.trim().trimEnd('/')
+            return if (trimmed.endsWith("/chat/completions")) trimmed else "$trimmed/chat/completions"
+        }
+
+        internal fun buildRequestBody(
+            config: AiProviderConfig,
+            request: TextGenerationRequest,
+            maxTokens: Int,
+            reasoningEffort: String? = null,
+            excludeReasoning: Boolean = false,
+        ): String = buildJsonObject {
             put("model", config.modelId)
             put("messages", buildJsonArray {
                 add(buildJsonObject {
@@ -88,40 +200,72 @@ class OpenAiCompatibleTextBackend(
                     put("content", request.userPrompt)
                 })
             })
-            put("max_tokens", request.maxTokens)
+            put("max_tokens", maxTokens)
             request.temperature?.let { put("temperature", it.toDouble()) }
+            if (reasoningEffort != null || excludeReasoning) {
+                put("reasoning", buildJsonObject {
+                    if (reasoningEffort != null) put("effort", reasoningEffort)
+                    if (excludeReasoning) put("exclude", true)
+                })
+            }
             put("stream", false)
         }.toString()
 
-        val response = runCatching { exchange.execute(url, headers, body) }
-            .getOrElse { e ->
-                return@withContext TextGenerationResult(
-                    unavailableNotice = "AI request failed: ${e.message ?: e.javaClass.simpleName}"
-                )
-            }
-        if (response.status !in 200..299) {
-            return@withContext TextGenerationResult(
-                unavailableNotice = "AI endpoint returned HTTP ${response.status}: ${response.body.take(200)}"
-            )
-        }
-        val content = runCatching {
-            val obj = Json.parseToJsonElement(response.body).jsonObject
-            obj["choices"]?.jsonArray?.firstOrNull()
-                ?.jsonObject?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull
-        }.getOrNull()
-        if (content.isNullOrBlank()) {
-            TextGenerationResult(unavailableNotice = "AI endpoint returned no content.")
-        } else {
-            onPartialText?.invoke(content)
-            TextGenerationResult(text = content, modelLabel = config.modelId)
-        }
-    }
+        internal fun parseCompletionResponse(body: String): ParsedCompletion {
+            val obj = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+                ?: return ParsedCompletion(null, null, false, null, null)
+            val responseModel = (obj["model"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 
-    companion object {
-        /** Accepts a bare `…/v1` base or a full `…/chat/completions` URL. */
-        fun normalizeChatCompletionsUrl(baseUrl: String): String {
-            val trimmed = baseUrl.trim().trimEnd('/')
-            return if (trimmed.endsWith("/chat/completions")) trimmed else "$trimmed/chat/completions"
+            val errEl = obj["error"]
+            if (errEl != null && errEl !is kotlinx.serialization.json.JsonNull) {
+                val errObj = errEl as? JsonObject
+                val baseMsg = (errObj?.get("message") as? JsonPrimitive)?.contentOrNull
+                    ?: (errEl as? JsonPrimitive)?.contentOrNull
+                    ?: errEl.toString().take(200)
+                val rawMeta = (errObj?.get("metadata") as? JsonObject)
+                    ?.get("raw")
+                    ?.let { (it as? JsonPrimitive)?.contentOrNull }
+                    ?.takeIf { it.isNotBlank() }
+                val message = if (rawMeta != null && baseMsg.contains("Provider returned error", ignoreCase = true)) {
+                    "$baseMsg: ${rawMeta.take(200)}"
+                } else {
+                    baseMsg
+                }
+                return ParsedCompletion(null, null, false, message, responseModel)
+            }
+
+            val choice = (obj["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
+                ?: return ParsedCompletion(null, null, false, null, responseModel)
+            val finishReason = (choice["finish_reason"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            val message = choice["message"] as? JsonObject
+
+            val rawContent = when (val contentEl = message?.get("content")) {
+                is JsonPrimitive -> contentEl.contentOrNull
+                is JsonArray -> contentEl.mapNotNull { part ->
+                    ((part as? JsonObject)?.get("text") as? JsonPrimitive)?.contentOrNull
+                }.joinToString("").takeIf { it.isNotEmpty() }
+                else -> null
+            }?.takeIf { it.isNotBlank() }
+                ?: (choice["text"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+
+            val cleanedContent = rawContent
+                ?.replace(THINK_BLOCK_REGEX, "")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+
+            val hasReasoning = message != null && (
+                !((message["reasoning"] as? JsonPrimitive)?.contentOrNull).isNullOrBlank() ||
+                    !((message["reasoning_content"] as? JsonPrimitive)?.contentOrNull).isNullOrBlank() ||
+                    (message["reasoning_details"] as? JsonArray)?.isNotEmpty() == true
+                )
+
+            return ParsedCompletion(
+                content = cleanedContent,
+                finishReason = finishReason,
+                hasReasoning = hasReasoning,
+                errorMessage = null,
+                responseModel = responseModel,
+            )
         }
     }
 }
@@ -151,6 +295,12 @@ class AiApiKeyStore(
     private val masterKey: MasterKeyProvider,
     private val sealedFile: File,
 ) {
+    fun exists(): Boolean = sealedFile.exists()
+
+    fun clear() {
+        if (sealedFile.exists()) sealedFile.delete()
+    }
+
     suspend fun load(): String? {
         if (!sealedFile.exists()) return null
         return runCatching {

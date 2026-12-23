@@ -24,16 +24,28 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,7 +71,9 @@ import io.github.lordofpolls.shellwave.ssh.DesktopSshSession
 import io.github.lordofpolls.shellwave.ui.design.ActionTrayChip
 import io.github.lordofpolls.shellwave.ui.design.EmptyState
 import io.github.lordofpolls.shellwave.ui.design.MachineText
+import io.github.lordofpolls.shellwave.ui.design.StatusColors
 import io.github.lordofpolls.shellwave.ui.design.Wordmark
+import io.github.lordofpolls.shellwave.ui.design.ok
 import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.lordofpolls.shellwave.desktop.theme.DesktopRadii
 
@@ -88,6 +102,9 @@ fun HostsPane(
     onAddHost: () -> Unit,
     onImportSshConfig: () -> Unit,
     modifier: Modifier = Modifier,
+    tailscaleConnected: Boolean = false,
+    onOpenTailnetPeers: (() -> Unit)? = null,
+    showHeader: Boolean = true,
 ) {
     val filtered = remember(hosts, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -106,14 +123,24 @@ fun HostsPane(
     val searching = searchQuery.isNotBlank()
 
     Column(modifier.fillMaxSize()) {
-        PaneHeader(
-            title = { Wordmark() },
-            actions = {
-                IconAction(Icons.Outlined.FileOpen, "Import from ~/.ssh/config", onImportSshConfig)
-                IconAction(Icons.Outlined.Add, "Add host (Ctrl+Shift+T)", onAddHost)
-            },
-        )
-        Box(Modifier.padding(horizontal = 12.dp)) {
+        if (showHeader) {
+            PaneHeader(
+                title = { Wordmark() },
+                actions = {
+                    if (onOpenTailnetPeers != null) {
+                        IconAction(
+                            Icons.Outlined.Hub,
+                            if (tailscaleConnected) "Tailnet Devices (connected)" else "Tailnet Devices",
+                            onOpenTailnetPeers,
+                            tint = if (tailscaleConnected) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                        )
+                    }
+                    IconAction(Icons.Outlined.FileOpen, "Import from ~/.ssh/config", onImportSshConfig)
+                    IconAction(Icons.Outlined.Add, "Add host (Ctrl+Shift+T)", onAddHost)
+                },
+            )
+        }
+        Box(Modifier.padding(start = 12.dp, end = 12.dp, top = if (showHeader) 0.dp else 10.dp)) {
             SearchField(searchQuery, onSearchChange, placeholder = "Search hosts")
         }
         LazyColumn(
@@ -230,9 +257,12 @@ fun SessionsPane(
     onSelect: (Long) -> Unit,
     onClose: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    showHeader: Boolean = true,
 ) {
     Column(modifier.fillMaxSize()) {
-        PaneHeader(title = { PaneTitle("Sessions") })
+        if (showHeader) {
+            PaneHeader(title = { PaneTitle("Sessions") })
+        }
         if (tabs.isEmpty()) {
             EmptyState("No open sessions. Connect to a host from the Hosts tab.")
         } else {
@@ -281,10 +311,13 @@ fun ScriptsPane(
     hosts: List<HostEntity>,
     onOpenForHost: (HostEntity) -> Unit,
     modifier: Modifier = Modifier,
+    showHeader: Boolean = true,
 ) {
     val hostById = remember(hosts) { hosts.associateBy { it.id } }
     Column(modifier.fillMaxSize()) {
-        PaneHeader(title = { PaneTitle("Scripts") })
+        if (showHeader) {
+            PaneHeader(title = { PaneTitle("Scripts") })
+        }
         if (scripts.isEmpty()) {
             EmptyState("No saved scripts. Open Scripts from a host card to create one.")
         } else {
@@ -324,9 +357,15 @@ fun ScriptsPane(
 
 /** Keys destination: stored credentials, read-only for now (add/import/delete is Step 6). */
 @Composable
-fun KeysPane(credentials: List<CredentialEntity>, modifier: Modifier = Modifier) {
+fun KeysPane(
+    credentials: List<CredentialEntity>,
+    modifier: Modifier = Modifier,
+    showHeader: Boolean = true,
+) {
     Column(modifier.fillMaxSize()) {
-        PaneHeader(title = { PaneTitle("Keys") })
+        if (showHeader) {
+            PaneHeader(title = { PaneTitle("Keys") })
+        }
         if (credentials.isEmpty()) {
             EmptyState("No stored credentials yet. Save a host with a password or key to add one.")
         } else {
@@ -374,24 +413,23 @@ fun KeysPane(credentials: List<CredentialEntity>, modifier: Modifier = Modifier)
 
 // ---- Settings -------------------------------------------------------------------------------
 
-private fun ColourTheme.chipLabel(): String = when (this) {
-    ColourTheme.DYNAMIC -> "Auto"
+private fun ColourTheme.displayLabel(): String = when (this) {
+    ColourTheme.DYNAMIC -> "Dynamic"
     ColourTheme.SCHEMATIC -> "Schematic"
     ColourTheme.NOTHING -> "Nothing"
     ColourTheme.AMBER -> "Amber"
     ColourTheme.PHOSPHOR -> "Phosphor"
 }
 
-private fun ThemeMode.chipLabel(): String = when (this) {
+private fun ThemeMode.displayLabel(): String = when (this) {
     ThemeMode.SYSTEM -> "System"
     ThemeMode.LIGHT -> "Light"
     ThemeMode.DARK -> "Dark"
 }
 
 /**
- * Settings destination. Everything the old sidebar bottom half offered (vault lock + idle
- * timeout, tailnet, AI, config export/import, shortcuts, about) lives here unchanged, plus the
- * Appearance controls that bind the persisted theme mode and colour theme.
+ * Orderly, searchable, collapsible Settings destination matching Android's `SettingsScreen` card
+ * layout. Only Appearance starts expanded; searching auto-expands every matching card.
  */
 @Composable
 fun SettingsPane(
@@ -406,79 +444,404 @@ fun SettingsPane(
     tailnet: @Composable () -> Unit,
     ai: @Composable () -> Unit,
     terminal: @Composable () -> Unit = {},
+    notifications: @Composable () -> Unit = {},
+    codingAgents: @Composable () -> Unit = {},
     onExportConfig: () -> Unit,
     onImportConfig: () -> Unit,
     onShowShortcuts: () -> Unit,
     onShowAbout: () -> Unit,
     modifier: Modifier = Modifier,
+    tailnetSummary: String = "Userspace tsnet",
+    tailnetBadge: String? = null,
+    tailnetBadgeOk: Boolean = false,
+    terminalSummary: String = "Font, cursor, quick bar & voice",
+    notificationsSummary: String = "Alerts on · Bell: Flash",
+    notificationsBadge: String? = null,
+    notificationsBadgeOk: Boolean = false,
+    codingAgentsSummary: String = "CLI harnesses & default deck",
+    aiSummary: String = "Prompt refinement & shell commands",
+    showHeader: Boolean = true,
+    integratedHeaderBar: Boolean = true,
+    onIntegratedHeaderBarChange: ((Boolean) -> Unit)? = null,
+    uiScaleOption: String = "AUTO",
+    onUiScaleOptionChange: ((String) -> Unit)? = null,
+    vaultUseSystemKeyring: Boolean = true,
+    onVaultUseSystemKeyringChange: ((Boolean) -> Unit)? = null,
+    vaultUsingSystemKeyring: Boolean = false,
+    vaultSystemKeyringAvailable: Boolean = false,
+    vaultPromptOnStartup: Boolean = false,
+    onVaultPromptOnStartupChange: ((Boolean) -> Unit)? = null,
+    onUnlockVault: (() -> Unit)? = null,
+    defaultResilientSession: Boolean = true,
+    onDefaultResilientSessionChange: ((Boolean) -> Unit)? = null,
+    onOpenKnownHosts: (() -> Unit)? = null,
 ) {
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var expandedSectionNames by rememberSaveable {
+        mutableStateOf(listOf(DesktopSettingsSection.APPEARANCE.name))
+    }
+    val matchedSections = remember(searchQuery) { matchingDesktopSettingsSections(searchQuery) }
+    val isSearching = searchQuery.isNotBlank()
+    fun isExpanded(section: DesktopSettingsSection): Boolean =
+        isSearching || section.name in expandedSectionNames
+    fun toggleHandler(section: DesktopSettingsSection): (() -> Unit)? =
+        if (isSearching) null else {
+            {
+                expandedSectionNames = if (section.name in expandedSectionNames) {
+                    expandedSectionNames - section.name
+                } else {
+                    expandedSectionNames + section.name
+                }
+            }
+        }
+
     Column(modifier.fillMaxSize()) {
-        PaneHeader(title = { PaneTitle("Settings") })
+        if (showHeader) {
+            PaneHeader(title = { PaneTitle("Settings") })
+        }
+        Box(Modifier.padding(start = 12.dp, end = 12.dp, top = if (showHeader) 0.dp else 10.dp, bottom = 10.dp)) {
+            SearchField(searchQuery, { searchQuery = it }, placeholder = "Search settings…")
+        }
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(start = 12.dp, end = 12.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            SettingsGroup(title = "Appearance") {
-                Text("Theme", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ThemeMode.entries.forEach { mode ->
-                        ActionTrayChip(mode.chipLabel(), { onThemeMode(mode) }, selected = mode == themeMode)
-                    }
-                }
-                Text("Colour", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ColourTheme.entries.forEach { theme ->
-                        ActionTrayChip(theme.chipLabel(), { onColourTheme(theme) }, selected = theme == colourTheme)
+            if (matchedSections.isEmpty()) {
+                DesktopSettingsCard(
+                    title = "No matches",
+                    icon = Icons.Outlined.Info,
+                ) {
+                    Text(
+                        "No settings match \"$searchQuery\".",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = { searchQuery = "" }) {
+                        Text("Clear search")
                     }
                 }
             }
 
-            SettingsGroup(title = "Vault") {
-                if (vaultUnlocked) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Outlined.LockOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Unlocked", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                        ActionTrayChip("Lock vault", onLockVault, icon = Icons.Outlined.Lock)
-                    }
-                    var idleText by remember(vaultIdleMinutes) { mutableStateOf(vaultIdleMinutes.toString()) }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = idleText,
-                            onValueChange = { idleText = it.filter { c -> c.isDigit() } },
-                            label = { Text("Idle lock (min, 0 = never)") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
+            // 1. Appearance
+            if (DesktopSettingsSection.APPEARANCE in matchedSections) {
+                DesktopSettingsCard(
+                    title = DesktopSettingsSection.APPEARANCE.title,
+                    icon = Icons.Outlined.Palette,
+                    summary = "${themeMode.displayLabel()} · ${colourTheme.displayLabel()}",
+                    expanded = isExpanded(DesktopSettingsSection.APPEARANCE),
+                    onToggleExpanded = toggleHandler(DesktopSettingsSection.APPEARANCE),
+                ) {
+                    DesktopSettingsSegmentedGroup(
+                        label = "Theme mode",
+                        options = ThemeMode.entries,
+                        selected = themeMode,
+                        labelOf = { it.displayLabel() },
+                        onSelect = onThemeMode,
+                    )
+                    DesktopColourPaletteSelector(
+                        selected = colourTheme,
+                        onSelect = onColourTheme,
+                    )
+                    if (onIntegratedHeaderBarChange != null) {
+                        DesktopSettingsDivider()
+                        DesktopSettingsSwitch(
+                            title = "Integrated headerbar",
+                            description = "GNOME-style unified titlebar with tabs and window controls.",
+                            checked = integratedHeaderBar,
+                            onCheckedChange = onIntegratedHeaderBarChange,
                         )
-                        TextButton(
-                            enabled = idleText.toIntOrNull() != null,
-                            onClick = { idleText.toIntOrNull()?.let(onVaultIdleMinutesChange) },
-                        ) { Text("Apply") }
                     }
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Outlined.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Locked", style = MaterialTheme.typography.bodyMedium)
+                    if (onUiScaleOptionChange != null) {
+                        DesktopSettingsDivider()
+                        Text(
+                            "UI scale",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        androidx.compose.foundation.layout.FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(
+                                "AUTO" to "Auto",
+                                "1.0" to "100%",
+                                "1.25" to "125%",
+                                "1.5" to "150%",
+                                "1.75" to "175%",
+                                "2.0" to "200%",
+                            ).forEach { (value, label) ->
+                                ActionTrayChip(
+                                    label = label,
+                                    selected = uiScaleOption == value,
+                                    onClick = { onUiScaleOptionChange(value) },
+                                )
+                            }
+                        }
+                        Text(
+                            "Takes effect on next launch; enable xwayland-native-scaling on GNOME Wayland for sharp fractional scaling.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
 
-            SettingsGroup { tailnet() }
-
-            SettingsGroup(title = "Terminal") { terminal() }
-            SettingsGroup { ai() }
-
-            SettingsGroup(title = "Data") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActionTrayChip("Export config", onExportConfig)
-                    ActionTrayChip("Import config", onImportConfig)
+            // 2. Terminal & Input
+            if (DesktopSettingsSection.TERMINAL in matchedSections) {
+                DesktopSettingsCard(
+                    title = DesktopSettingsSection.TERMINAL.title,
+                    icon = Icons.Outlined.Terminal,
+                    summary = terminalSummary,
+                    expanded = isExpanded(DesktopSettingsSection.TERMINAL),
+                    onToggleExpanded = toggleHandler(DesktopSettingsSection.TERMINAL),
+                ) {
+                    terminal()
                 }
             }
 
-            SettingsGroup(title = "Help") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActionTrayChip("Keyboard shortcuts", onShowShortcuts)
-                    ActionTrayChip("About", onShowAbout)
+            // 3. Notifications
+            if (DesktopSettingsSection.NOTIFICATIONS in matchedSections) {
+                val expanded = isExpanded(DesktopSettingsSection.NOTIFICATIONS)
+                DesktopSettingsCard(
+                    title = DesktopSettingsSection.NOTIFICATIONS.title,
+                    icon = Icons.Outlined.Notifications,
+                    summary = notificationsSummary,
+                    badgeText = if (!expanded) notificationsBadge else null,
+                    badgeColor = if (notificationsBadgeOk) StatusColors.ok() else MaterialTheme.colorScheme.onSurfaceVariant,
+                    expanded = expanded,
+                    onToggleExpanded = toggleHandler(DesktopSettingsSection.NOTIFICATIONS),
+                ) {
+                    notifications()
+                }
+            }
+
+            // 4. Coding Agents
+            if (DesktopSettingsSection.CODING_AGENTS in matchedSections) {
+                DesktopSettingsCard(
+                    title = DesktopSettingsSection.CODING_AGENTS.title,
+                    icon = Icons.Outlined.SmartToy,
+                    summary = codingAgentsSummary,
+                    expanded = isExpanded(DesktopSettingsSection.CODING_AGENTS),
+                    onToggleExpanded = toggleHandler(DesktopSettingsSection.CODING_AGENTS),
+                ) {
+                    codingAgents()
+                }
+            }
+
+            // 5. AI Assistance
+            if (DesktopSettingsSection.AI_ASSISTANCE in matchedSections) {
+                DesktopSettingsCard(
+                    title = DesktopSettingsSection.AI_ASSISTANCE.title,
+                    icon = Icons.Outlined.AutoAwesome,
+                    summary = aiSummary,
+                    expanded = isExpanded(DesktopSettingsSection.AI_ASSISTANCE),
+                    onToggleExpanded = toggleHandler(DesktopSettingsSection.AI_ASSISTANCE),
+                ) {
+                    ai()
+                }
+            }
+
+            // 6. Tailscale
+            if (DesktopSettingsSection.TAILSCALE in matchedSections) {
+                val expanded = isExpanded(DesktopSettingsSection.TAILSCALE)
+                DesktopSettingsCard(
+                    title = DesktopSettingsSection.TAILSCALE.title,
+                    icon = Icons.Outlined.Hub,
+                    summary = tailnetSummary,
+                    badgeText = if (!expanded) tailnetBadge else null,
+                    badgeColor = if (tailnetBadgeOk) StatusColors.ok() else MaterialTheme.colorScheme.onSurfaceVariant,
+                    expanded = expanded,
+                    onToggleExpanded = toggleHandler(DesktopSettingsSection.TAILSCALE),
+                ) {
+                    tailnet()
+                }
+            }
+
+            // 7. Vault & Security
+            if (DesktopSettingsSection.VAULT in matchedSections) {
+                val expanded = isExpanded(DesktopSettingsSection.VAULT)
+                val vaultBadge = when {
+                    vaultUsingSystemKeyring -> "Keyring"
+                    vaultUnlocked -> "Unlocked"
+                    else -> "Locked"
+                }
+                val vaultSummary = when {
+                    vaultUsingSystemKeyring -> "Auto-unlocked by system keyring"
+                    vaultUnlocked -> if (vaultIdleMinutes > 0) "Auto-lock after ${vaultIdleMinutes}m" else "Auto-lock disabled"
+                    else -> "Locked (unlocks on demand)"
+                }
+                DesktopSettingsCard(
+                    title = DesktopSettingsSection.VAULT.title,
+                    icon = Icons.Outlined.Lock,
+                    summary = vaultSummary,
+                    badgeText = if (!expanded) vaultBadge else null,
+                    badgeColor = if (vaultUsingSystemKeyring || vaultUnlocked) StatusColors.ok() else MaterialTheme.colorScheme.onSurfaceVariant,
+                    expanded = expanded,
+                    onToggleExpanded = toggleHandler(DesktopSettingsSection.VAULT),
+                ) {
+                    if (onVaultUseSystemKeyringChange != null) {
+                        DesktopSettingsSwitch(
+                            title = "Auto-unlock with system keyring",
+                            description = when {
+                                vaultUsingSystemKeyring -> "Active — credentials are sealed with your desktop login keyring."
+                                vaultSystemKeyringAvailable -> "Use GNOME Keyring / Secret Portal instead of a startup passphrase."
+                                else -> "No desktop keyring / Secret Portal detected."
+                            },
+                            checked = vaultUseSystemKeyring,
+                            onCheckedChange = onVaultUseSystemKeyringChange,
+                        )
+                        DesktopSettingsDivider()
+                    }
+                    if (!vaultUsingSystemKeyring && onVaultPromptOnStartupChange != null) {
+                        DesktopSettingsSwitch(
+                            title = "Prompt to unlock on startup",
+                            description = "When off, ShellSurge only asks when saving or connecting with a sealed credential.",
+                            checked = vaultPromptOnStartup,
+                            onCheckedChange = onVaultPromptOnStartupChange,
+                        )
+                        DesktopSettingsDivider()
+                    }
+                    if (vaultUsingSystemKeyring) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                Icons.Outlined.LockOpen,
+                                contentDescription = null,
+                                tint = StatusColors.ok(),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                "Unlocked automatically via system keyring.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else if (vaultUnlocked) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                Icons.Outlined.LockOpen,
+                                contentDescription = null,
+                                tint = StatusColors.ok(),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text("Vault unlocked", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            ActionTrayChip("Lock vault", onLockVault, icon = Icons.Outlined.Lock)
+                        }
+                        DesktopSettingsDivider()
+                        var idleText by remember(vaultIdleMinutes) { mutableStateOf(vaultIdleMinutes.toString()) }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            DesktopTextField(
+                                value = idleText,
+                                onValueChange = { idleText = it.filter { c -> c.isDigit() } },
+                                label = "Idle lock (min, 0 = never)",
+                                modifier = Modifier.weight(1f),
+                            )
+                            ActionTrayChip(
+                                "Apply",
+                                { idleText.toIntOrNull()?.let(onVaultIdleMinutesChange) },
+                                enabled = idleText.toIntOrNull() != null,
+                                modifier = Modifier.padding(bottom = 2.dp),
+                            )
+                        }
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text("Locked", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            if (onUnlockVault != null) {
+                                ActionTrayChip("Unlock vault", onUnlockVault, icon = Icons.Outlined.LockOpen)
+                            }
+                        }
+                    }
+                    if (onOpenKnownHosts != null) {
+                        DesktopSettingsDivider()
+                        DesktopSettingsRow(
+                            title = "Trusted host keys",
+                            description = "Review fingerprints or remove accepted host keys.",
+                            icon = Icons.Outlined.VpnKey,
+                            chevron = true,
+                            onClick = onOpenKnownHosts,
+                        )
+                    }
+                    if (onDefaultResilientSessionChange != null) {
+                        DesktopSettingsDivider()
+                        DesktopSettingsSwitch(
+                            title = "Resilient session by default",
+                            description = "New hosts & quick-connects attach to the shared 'shellsurge' tmux session (same as Android).",
+                            checked = defaultResilientSession,
+                            onCheckedChange = onDefaultResilientSessionChange,
+                        )
+                    }
+                }
+            }
+
+            // 8. Backup & Restore
+            if (DesktopSettingsSection.DATA in matchedSections) {
+                DesktopSettingsCard(
+                    title = DesktopSettingsSection.DATA.title,
+                    icon = Icons.Outlined.FolderOpen,
+                    summary = "Export or import configuration JSON",
+                    expanded = isExpanded(DesktopSettingsSection.DATA),
+                    onToggleExpanded = toggleHandler(DesktopSettingsSection.DATA),
+                ) {
+                    DesktopSettingsRow(
+                        title = "Export config",
+                        description = "Save hosts, profiles, schemes & scripts as JSON",
+                        icon = Icons.Outlined.Upload,
+                        chevron = true,
+                        onClick = onExportConfig,
+                    )
+                    DesktopSettingsDivider()
+                    DesktopSettingsRow(
+                        title = "Import config",
+                        description = "Restore from a ShellSurge JSON export",
+                        icon = Icons.Outlined.Download,
+                        chevron = true,
+                        onClick = onImportConfig,
+                    )
+                }
+            }
+
+            // 9. Help & About
+            if (DesktopSettingsSection.HELP in matchedSections) {
+                DesktopSettingsCard(
+                    title = DesktopSettingsSection.HELP.title,
+                    icon = Icons.Outlined.Info,
+                    summary = "Keyboard shortcuts & licences",
+                    expanded = isExpanded(DesktopSettingsSection.HELP),
+                    onToggleExpanded = toggleHandler(DesktopSettingsSection.HELP),
+                ) {
+                    DesktopSettingsRow(
+                        title = "Keyboard shortcuts",
+                        description = "Terminal chords, quick bar & voice shortcuts",
+                        icon = Icons.Outlined.Keyboard,
+                        chevron = true,
+                        onClick = onShowShortcuts,
+                    )
+                    DesktopSettingsDivider()
+                    DesktopSettingsRow(
+                        title = "About ShellSurge",
+                        description = "Version info, GPLv3 & third-party notices",
+                        icon = Icons.Outlined.Info,
+                        chevron = true,
+                        onClick = onShowAbout,
+                    )
                 }
             }
         }

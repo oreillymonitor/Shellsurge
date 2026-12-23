@@ -158,4 +158,99 @@ class DesktopMasterKeyProviderTest {
         assertTrue(p.unlockWithPassphrase(CharArray(0)).isFailure)
         assertEquals(VaultLockState.UNINITIALIZED_PASSPHRASE, p.capabilities.value.lockState)
     }
+
+    @Test
+    fun disabledSystemKeyringStaysInPassphraseModeEvenWhenPortalAvailable() {
+        val secret = ByteArray(32) { (it + 1).toByte() }
+        val p = DesktopMasterKeyProvider(
+            stateDir = tmp.root,
+            portalSecretSource = PortalSecretSource { secret.copyOf() },
+            useSystemKeyringProvider = { false },
+            argonParams = fastArgon,
+        )
+        assertEquals(VaultUnlockMode.PASSPHRASE, p.capabilities.value.mode)
+        assertEquals(VaultLockState.UNINITIALIZED_PASSPHRASE, p.capabilities.value.lockState)
+    }
+
+    @Test
+    fun existingPassphraseVaultPreservesModeUntilExplicitSwitchToKeyring() = runBlocking {
+        val secret = ByteArray(32) { (it + 7).toByte() }
+        val p1 = DesktopMasterKeyProvider(
+            stateDir = tmp.root,
+            portalSecretSource = noPortal,
+            useSystemKeyringProvider = { true },
+            argonParams = fastArgon,
+        )
+        assertTrue(p1.unlockWithPassphrase("pw123".toCharArray()).isSuccess)
+        val saltFile = File(tmp.root, DesktopMasterKeyProvider.PASSPHRASE_FILE_NAME)
+        assertTrue(saltFile.exists())
+
+        // Even with a reachable keyring/portal, an existing vault_passphrase.bin must not be
+        // silently orphaned on startup.
+        val p2 = DesktopMasterKeyProvider(
+            stateDir = tmp.root,
+            portalSecretSource = PortalSecretSource { secret.copyOf() },
+            useSystemKeyringProvider = { true },
+            argonParams = fastArgon,
+        )
+        assertEquals(VaultUnlockMode.PASSPHRASE, p2.capabilities.value.mode)
+        assertEquals(VaultLockState.LOCKED_PASSPHRASE, p2.capabilities.value.lockState)
+
+        // After explicit migration removes vault_passphrase.bin, keyring mode activates cleanly.
+        assertTrue(p2.switchToSystemKeyring())
+        assertFalse(saltFile.exists())
+        assertEquals(VaultUnlockMode.PORTAL_AUTO_UNLOCK, p2.capabilities.value.mode)
+        assertEquals(VaultLockState.UNLOCKED, p2.capabilities.value.lockState)
+    }
+
+    @Test
+    fun secretToolKeyringSourceRejectsRelativePathsAndRoundTripsViaStdin() {
+        val dir = tmp.newFolder("secret-tool-test")
+        val backing = dir.toPath().resolve("stored.b64")
+        val argvLog = dir.toPath().resolve("argv.log")
+        val stub = dir.toPath().resolve("secret-tool").also { path ->
+            Files.writeString(
+                path,
+                """
+                #!/bin/sh
+                echo "$@" >> "${argvLog.toAbsolutePath()}"
+                if [ "$1" = "lookup" ]; then
+                  if [ -f "${backing.toAbsolutePath()}" ]; then
+                    cat "${backing.toAbsolutePath()}"
+                    exit 0
+                  fi
+                  exit 1
+                fi
+                if [ "$1" = "store" ]; then
+                  cat > "${backing.toAbsolutePath()}"
+                  exit 0
+                fi
+                exit 2
+                """.trimIndent(),
+            )
+            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"))
+        }
+
+        // Relative paths must fail closed (audit H4).
+        val relative = SecretToolKeyringSource(executableResolver = { java.nio.file.Paths.get("secret-tool") })
+        assertTrue(relative.retrieveSecret() == null)
+        assertTrue(
+            SecretToolKeyringSource.resolveAbsoluteExecutable(
+                preferred = listOf("relative/secret-tool"),
+                pathEnv = ".",
+                name = "secret-tool",
+            ) == null,
+        )
+
+        val source = SecretToolKeyringSource(executableResolver = { stub })
+        val minted = source.retrieveSecret()
+        assertTrue("expected 32-byte minted secret", minted != null && minted.size == 32)
+
+        val argvContents = Files.readString(argvLog)
+        val storedB64 = Files.readString(backing).trim()
+        assertFalse("secret must NEVER be passed via argv", argvContents.contains(storedB64))
+
+        val reloaded = source.retrieveSecret()
+        assertArrayEquals(minted, reloaded)
+    }
 }

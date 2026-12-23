@@ -2,6 +2,7 @@
 
 package io.github.lordofpolls.shellwave.desktop.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,16 +12,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ViewQuilt
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Router
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.VerticalSplit
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,10 +40,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.lordofpolls.shellwave.desktop.theme.DesktopDims
@@ -45,7 +58,12 @@ import io.github.lordofpolls.shellwave.ui.design.warn
 import io.github.lordofpolls.shellwave.ui.design.Wordmark
 
 /** A tab as the strip sees it. The strip observes [session] itself so status stays live. */
-class StripTab(val id: Long, val label: String, val session: DesktopSshSession)
+class StripTab(
+    val id: Long,
+    val label: String,
+    val session: DesktopSshSession,
+    val needsAttention: Boolean = false,
+)
 
 /**
  * Desktop equivalent of Android's `SessionChipRail`: one tab per session with a status square, a
@@ -62,8 +80,13 @@ fun DesktopTabStrip(
     onClose: (Long) -> Unit,
     onNewTab: () -> Unit,
     modifier: Modifier = Modifier,
+    showBottomDivider: Boolean = true,
+    transparentContainer: Boolean = false,
 ) {
-    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(
+        modifier.fillMaxWidth(),
+        color = if (transparentContainer) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
+    ) {
         Column {
             Row(
                 Modifier.fillMaxWidth().height(DesktopDims.tabHeight).padding(start = 6.dp, end = 4.dp),
@@ -89,7 +112,9 @@ fun DesktopTabStrip(
                 }
                 IconAction(Icons.Outlined.Add, "New host (Ctrl+Shift+T)", onNewTab)
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (showBottomDivider) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
         }
     }
 }
@@ -104,6 +129,8 @@ private fun SessionTab(
     onClose: () -> Unit,
 ) {
     val status by tab.session.status.collectAsState()
+    val sessionNeedsAttention by tab.session.needsAttention.collectAsState()
+    val needsAttention = tab.needsAttention || sessionNeedsAttention
     val container = if (selected) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent
     Surface(
         onClick = onSelect,
@@ -134,6 +161,15 @@ private fun SessionTab(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.widthIn(max = 180.dp),
                 )
+                if (needsAttention && !selected) {
+                    Box(
+                        Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .semantics { contentDescription = "Needs attention" },
+                    )
+                }
                 IconAction(
                     Icons.Outlined.VerticalSplit,
                     if (split) "Close split pane" else "Open in split pane",
@@ -158,6 +194,13 @@ fun TerminalToolbar(
     onEditRemoteFile: () -> Unit,
     onBrowseFiles: () -> Unit,
     bellVisible: Boolean = false,
+    agentPaneOpen: Boolean = false,
+    onToggleAgentPane: (() -> Unit)? = null,
+    onToggleSearch: (() -> Unit)? = null,
+    onOpenLinks: (() -> Unit)? = null,
+    onOpenListeningPorts: (() -> Unit)? = null,
+    onOpenTmux: (() -> Unit)? = null,
+    onOpenGitDiff: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -184,6 +227,29 @@ fun TerminalToolbar(
                 }
                 SessionStatusMarker(status)
                 Box(Modifier.weight(1f))
+                if (onToggleSearch != null) {
+                    IconAction(Icons.Outlined.Search, "Search terminal (Ctrl+Shift+F)", onToggleSearch)
+                }
+                if (onOpenLinks != null) {
+                    IconAction(Icons.Outlined.Link, "Links in session", onOpenLinks)
+                }
+                if (onOpenListeningPorts != null) {
+                    IconAction(Icons.Outlined.Router, "Listening ports", onOpenListeningPorts)
+                }
+                if (onOpenTmux != null) {
+                    IconAction(Icons.AutoMirrored.Outlined.ViewQuilt, "tmux windows & panes", onOpenTmux)
+                }
+                if (onOpenGitDiff != null) {
+                    IconAction(Icons.Outlined.Code, "Git diff", onOpenGitDiff)
+                }
+                if (onToggleAgentPane != null) {
+                    IconAction(
+                        Icons.Outlined.SmartToy,
+                        if (agentPaneOpen) "Close Agent pane (Ctrl+Shift+R)" else "Open Agent pane (Ctrl+Shift+R)",
+                        onToggleAgentPane,
+                        tint = if (agentPaneOpen) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                    )
+                }
                 IconAction(Icons.Outlined.Description, "Open remote file…", onEditRemoteFile)
                 IconAction(Icons.Outlined.Folder, "Browse files…", onBrowseFiles)
             }

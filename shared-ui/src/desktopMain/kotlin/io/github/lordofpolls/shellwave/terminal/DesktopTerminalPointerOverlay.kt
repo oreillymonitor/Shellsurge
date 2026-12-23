@@ -13,38 +13,63 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import com.termux.terminal.TerminalEmulator
+import com.termux.terminal.TextStyle
 import io.github.lordofpolls.shellwave.platform.PlatformClipboard
 import io.github.lordofpolls.shellwave.platform.PlatformLinkOpener
 import kotlinx.coroutines.launch
+import java.awt.Cursor
+import kotlin.math.max
 
 /**
- * Desktop pointer layer for terminal sessions (specs/001-linux-desktop-client, T023):
- * drag selection (with PRIMARY publication on release), double-click word / triple-click
- * line selection, middle-click PRIMARY paste, Ctrl+click link opening (OSC 8 links from
- * [osc8Links] plus detected URLs), right-click context menu (Copy / Paste / Open Link /
- * Search), and scroll routing — wheel events go to the remote as SGR/legacy mouse reports
- * while the app tracks mouse mode, otherwise they scroll the local viewport via
- * [onScrollRows].
- *
- * All emulator reads happen here on the UI (Main) thread, preserving thread confinement.
- * The overlay records its own anchor/cell state; rendering the selection highlight is the
- * only drawing it does.
+ * Resolves the target URL to open externally for [link]. Never uses `displayLabel` (which is the
+ * visible OSC 8 label text, not the URI target). Returns null for remote filesystem paths.
+ */
+internal fun resolveOpenableUrl(link: TerminalLink): String? = when (link.type) {
+    LinkType.URL -> link.text.takeIf {
+        it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+    }
+    LinkType.IP -> "http://${link.text}"
+    LinkType.PATH -> null
+}
+
+internal fun visibleLinkAt(links: List<TerminalLink>, row: Int, col: Int): TerminalLink? =
+    links.firstOrNull { link ->
+        link.spans.any { span -> span.row == row && col in span.startCol..span.endCol }
+    }
+
+internal fun shouldActivateLinkOnClick(link: TerminalLink?, ctrlOrMeta: Boolean): Boolean =
+    link != null && (ctrlOrMeta || link.type == LinkType.URL)
+
+/**
+ * Desktop pointer & visual overlay for terminal sessions:
+ * - Subtle URL underlines (brightened with hand cursor on hover)
+ * - Search match row highlights
+ * - Selection highlight using the active scheme's [selectionColor]
+ * - Drag selection (PRIMARY on release; bare click clears selection)
+ * - Double-click word / triple-click line selection
+ * - Middle-click PRIMARY paste
+ * - Plain click on URLs / OSC 8 links (and Ctrl+click on URLs, IPs, or file paths)
+ * - Right-click context menu (Copy / Paste / Smart Link Open / Path actions / Search)
+ * - Scroll wheel routing (SGR/legacy mouse reports vs local scrollback)
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -62,18 +87,43 @@ fun DesktopTerminalPointerOverlay(
     onActivate: () -> Unit = {},
     onSearchWord: ((String) -> Unit)? = null,
     topRowProvider: () -> Int = { 0 },
+    selectionColor: Int = 0x662196F3,
+    visibleLinks: List<TerminalLink> = emptyList(),
+    searchMatches: List<TerminalMatch> = emptyList(),
+    activeSearchMatchIndex: Int = -1,
+    onLinkClick: ((TerminalLink) -> Unit)? = null,
+    onLinkAction: ((TerminalLink) -> Unit)? = null,
+    isTailscaleUrl: ((String) -> Boolean)? = null,
+    onEditRemotePath: ((TerminalLink) -> Unit)? = null,
+    onAskAgentAboutPath: ((TerminalLink) -> Unit)? = null,
+    resetKey: Any? = null,
     modifier: Modifier = Modifier,
 ) {
-    var selection by remember { mutableStateOf<TerminalSelection?>(null) }
-    var menuOffset by remember { mutableStateOf<Offset?>(null) }
-    var menuLink by remember { mutableStateOf<TerminalLink?>(null) }
+    var selection by remember(resetKey) { mutableStateOf<TerminalSelection?>(null) }
+    var menuOffset by remember(resetKey) { mutableStateOf<Offset?>(null) }
+    var menuLink by remember(resetKey) { mutableStateOf<TerminalLink?>(null) }
+    var hoveredLink by remember(resetKey) { mutableStateOf<TerminalLink?>(null) }
+    val currentEmulatorProvider by rememberUpdatedState(emulatorProvider)
+    val currentTopRowProvider by rememberUpdatedState(topRowProvider)
+    val currentOsc8Links by rememberUpdatedState(osc8Links)
+    val currentMouseMode by rememberUpdatedState(mouseMode)
+    val currentVisibleLinks by rememberUpdatedState(visibleLinks)
+    val currentOnPasteText by rememberUpdatedState(onPasteText)
+    val currentOnMouseBytes by rememberUpdatedState(onMouseBytes)
+    val currentOnScrollRows by rememberUpdatedState(onScrollRows)
+    val currentOnActivate by rememberUpdatedState(onActivate)
+    val currentOnLinkClick by rememberUpdatedState(onLinkClick)
+    val currentLinkOpener by rememberUpdatedState(linkOpener)
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val primaryColor = MaterialTheme.colorScheme.primary
 
     fun cellAt(emulator: TerminalEmulator, pos: Offset): Pair<Int, Int> {
-        val col = if (fontWidthPx > 0f) (pos.x / fontWidthPx).toInt() else 0
-        val rowOnScreen = if (lineHeightPx > 0f) (pos.y / lineHeightPx).toInt() else 0
-        return col.coerceIn(0, (emulator.mColumns - 1).coerceAtLeast(0)) to
-            (topRowProvider() + rowOnScreen)
+        val col = (if (fontWidthPx > 0f) (pos.x / fontWidthPx).toInt() else 0)
+            .coerceIn(0, (emulator.mColumns - 1).coerceAtLeast(0))
+        val rowOnScreen = (if (lineHeightPx > 0f) (pos.y / lineHeightPx).toInt() else 0)
+            .coerceIn(0, (emulator.mRows - 1).coerceAtLeast(0))
+        val top = currentTopRowProvider().coerceAtLeast(-(emulator.screen?.activeTranscriptRows ?: 0))
+        return col to (top + rowOnScreen)
     }
 
     fun selectedText(emulator: TerminalEmulator, sel: TerminalSelection): String {
@@ -81,141 +131,252 @@ fun DesktopTerminalPointerOverlay(
         return emulator.getSelectedText(n.startCol, n.startRow, n.endCol, n.endRow)
     }
 
+    fun triggerLink(link: TerminalLink) {
+        val handler = currentOnLinkClick
+        if (handler != null) {
+            handler(link)
+        } else {
+            val url = resolveOpenableUrl(link)
+            if (url != null) {
+                scope.launch { currentLinkOpener.openExternalUrl(url) }
+            }
+        }
+    }
+
+    val hoverIcon = if (hoveredLink != null) {
+        PointerIcon(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR))
+    } else {
+        PointerIcon.Default
+    }
+
     Box(
-        modifier.fillMaxSize().pointerInput(emulatorProvider, fontWidthPx, lineHeightPx) {
-            var anchor: Pair<Int, Int>? = null
-            var selecting = false
-            var selectionMoved = false
-            var lastPressTimeMs = 0L
-            var lastPressCell: Pair<Int, Int>? = null
-            var clickCount = 0
+        modifier
+            .fillMaxSize()
+            .pointerHoverIcon(hoverIcon)
+            .pointerInput(resetKey, fontWidthPx, lineHeightPx) {
+                var anchor: Pair<Int, Int>? = null
+                var selecting = false
+                var selectionMoved = false
+                var lastPressTimeMs = 0L
+                var lastPressCell: Pair<Int, Int>? = null
+                var clickCount = 0
+                var lastHoverCell: Pair<Int, Int>? = null
+                var lastHoverCtrl = false
 
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Main)
-                    val change = event.changes.firstOrNull() ?: continue
-                    val emulator = emulatorProvider() ?: continue
-                    val pos = change.position
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val change = event.changes.firstOrNull() ?: continue
+                        val emulator = currentEmulatorProvider() ?: continue
+                        val pos = change.position
 
-                    when (event.type) {
-                        PointerEventType.Scroll -> {
-                            val deltaY = change.scrollDelta.y
-                            if (deltaY != 0f) {
-                                change.consume()
-                                val (col, row) = cellAt(emulator, pos)
-                                val screenRow = (row - topRowProvider() + 1).coerceAtLeast(1)
-                                val mode = mouseMode()
-                                if (mode.isMouseTrackingActive && !mode.altScrollMode) {
-                                    val button = if (deltaY < 0) 64 else 65
-                                    onMouseBytes(mouseReport(mode, button, col + 1, screenRow, pressed = true))
-                                } else {
-                                    onScrollRows(if (deltaY < 0) -3 else 3)
-                                }
+                        when (event.type) {
+                            PointerEventType.Exit -> {
+                                hoveredLink = null
+                                lastHoverCell = null
+                                lastHoverCtrl = false
                             }
-                        }
 
-                        PointerEventType.Press -> {
-                            onActivate()
-                            val cell = cellAt(emulator, pos)
-                            val (col, row) = cell
-                            when {
-                                event.buttons.isSecondaryPressed -> {
+                            PointerEventType.Scroll -> {
+                                val deltaY = change.scrollDelta.y
+                                if (deltaY != 0f) {
                                     change.consume()
-                                    val sel = selection
-                                    val inSelection = sel != null && run {
-                                        val n = sel.normalized()
-                                        row in n.startRow..n.endRow &&
-                                            (row != n.startRow || col >= n.startCol) &&
-                                            (row != n.endRow || col <= n.endCol)
-                                    }
-                                    if (!inSelection) {
-                                        selection = wordSelectionAt(emulator, col, row)
-                                    }
-                                    menuLink = linkAt(emulator, row, col, osc8Links())
-                                    menuOffset = pos
-                                }
-
-                                event.button == PointerButton.Tertiary -> {
-                                    change.consume()
-                                    clipboard.pastePrimarySelection()?.let(onPasteText)
-                                }
-
-                                event.buttons.isPrimaryPressed -> {
-                                    val ctrlClick = event.keyboardModifiers.isCtrlPressed ||
-                                        event.keyboardModifiers.isMetaPressed
-                                    if (ctrlClick) {
-                                        change.consume()
-                                        val link = linkAt(emulator, row, col, osc8Links())
-                                        val url = link?.displayLabel ?: link?.text
-                                        if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
-                                            scope.launch { linkOpener.openExternalUrl(url) }
-                                        }
-                                        continue
-                                    }
-                                    change.consume()
-                                    menuOffset = null
-                                    val now = System.currentTimeMillis()
-                                    clickCount = if (
-                                        cell == lastPressCell && now - lastPressTimeMs in 1..450
-                                    ) {
-                                        clickCount + 1
+                                    val (col, row) = cellAt(emulator, pos)
+                                    val top = currentTopRowProvider()
+                                        .coerceAtLeast(-(emulator.screen?.activeTranscriptRows ?: 0))
+                                    val screenRow = (row - top + 1).coerceAtLeast(1)
+                                    val mode = currentMouseMode()
+                                    if (mode.isMouseTrackingActive && !mode.altScrollMode) {
+                                        val button = if (deltaY < 0) 64 else 65
+                                        currentOnMouseBytes(mouseReport(mode, button, col + 1, screenRow, pressed = true))
                                     } else {
-                                        1
+                                        currentOnScrollRows(if (deltaY < 0) -3 else 3)
                                     }
-                                    lastPressTimeMs = now
-                                    lastPressCell = cell
-                                    anchor = cell
-                                    selecting = true
-                                    selectionMoved = false
-                                    selection = when (clickCount) {
-                                        2 -> wordSelectionAt(emulator, col, row).also { selecting = false }
-                                        else -> if (clickCount >= 3) {
-                                            clickCount = 0
-                                            selecting = false
-                                            TerminalSelection(0, row, emulator.mColumns - 1, row)
+                                }
+                            }
+
+                            PointerEventType.Press -> {
+                                currentOnActivate()
+                                val cell = cellAt(emulator, pos)
+                                val (col, row) = cell
+                                when {
+                                    event.buttons.isSecondaryPressed -> {
+                                        change.consume()
+                                        val sel = selection
+                                        val inSelection = sel != null && run {
+                                            val n = sel.normalized()
+                                            row in n.startRow..n.endRow &&
+                                                (row != n.startRow || col >= n.startCol) &&
+                                                (row != n.endRow || col <= n.endCol)
+                                        }
+                                        if (!inSelection) {
+                                            selection = wordSelectionAt(emulator, col, row)
+                                        }
+                                        menuLink = visibleLinkAt(currentVisibleLinks, row, col)
+                                            ?: linkAt(emulator, row, col, currentOsc8Links())
+                                        menuOffset = pos
+                                    }
+
+                                    event.button == PointerButton.Tertiary -> {
+                                        change.consume()
+                                        clipboard.pastePrimarySelection()?.let(currentOnPasteText)
+                                    }
+
+                                    event.buttons.isPrimaryPressed -> {
+                                        val ctrlClick = event.keyboardModifiers.isCtrlPressed ||
+                                            event.keyboardModifiers.isMetaPressed
+                                        if (ctrlClick) {
+                                            change.consume()
+                                            val link = visibleLinkAt(currentVisibleLinks, row, col)
+                                                ?: linkAt(emulator, row, col, currentOsc8Links())
+                                            if (shouldActivateLinkOnClick(link, ctrlOrMeta = true)) {
+                                                triggerLink(link!!)
+                                            }
+                                            continue
+                                        }
+                                        change.consume()
+                                        menuOffset = null
+                                        val now = System.currentTimeMillis()
+                                        clickCount = if (
+                                            cell == lastPressCell && now - lastPressTimeMs in 1..450
+                                        ) {
+                                            clickCount + 1
                                         } else {
-                                            TerminalSelection(col, row, col, row)
+                                            1
+                                        }
+                                        lastPressTimeMs = now
+                                        lastPressCell = cell
+                                        anchor = cell
+                                        selecting = true
+                                        selectionMoved = false
+                                        selection = when (clickCount) {
+                                            2 -> wordSelectionAt(emulator, col, row).also { selecting = false }
+                                            else -> if (clickCount >= 3) {
+                                                clickCount = 0
+                                                selecting = false
+                                                TerminalSelection(0, row, emulator.mColumns - 1, row)
+                                            } else {
+                                                null
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        PointerEventType.Move -> {
-                            if (selecting && event.buttons.isPrimaryPressed) {
-                                val a = anchor ?: continue
-                                val (col, row) = cellAt(emulator, pos)
-                                val snappedCol = validColumn(emulator, row, col)
-                                if (snappedCol != a.first || row != a.second) selectionMoved = true
-                                selection = TerminalSelection(a.first, a.second, snappedCol, row)
-                            }
-                        }
-
-                        PointerEventType.Release -> {
-                            if (selecting) {
-                                selecting = false
-                                // X11 convention: a *drag* selection becomes PRIMARY immediately.
-                                // A bare click (anchor == end, never moved) publishes nothing.
-                                if (selectionMoved) {
-                                    selection?.let { sel ->
-                                        val text = selectedText(emulator, sel)
-                                        if (text.isNotBlank()) clipboard.copyPrimarySelection(text.trimEnd())
+                            PointerEventType.Move -> {
+                                if (selecting && event.buttons.isPrimaryPressed) {
+                                    val a = anchor ?: continue
+                                    val (col, row) = cellAt(emulator, pos)
+                                    val snappedCol = validColumn(emulator, row, col)
+                                    if (snappedCol != a.first || row != a.second) selectionMoved = true
+                                    if (selectionMoved) {
+                                        selection = TerminalSelection(a.first, a.second, snappedCol, row)
                                     }
+                                } else {
+                                    val cell = cellAt(emulator, pos)
+                                    val (col, row) = cell
+                                    val ctrlDown = event.keyboardModifiers.isCtrlPressed ||
+                                        event.keyboardModifiers.isMetaPressed
+                                    val fastHit = visibleLinkAt(currentVisibleLinks, row, col)
+                                    if (fastHit != null) {
+                                        hoveredLink = fastHit
+                                    } else if (ctrlDown) {
+                                        if (cell != lastHoverCell || !lastHoverCtrl) {
+                                            hoveredLink = linkAt(emulator, row, col, currentOsc8Links())
+                                        }
+                                    } else {
+                                        hoveredLink = null
+                                    }
+                                    lastHoverCell = cell
+                                    lastHoverCtrl = ctrlDown
                                 }
-                                selectionMoved = false
+                            }
+
+                            PointerEventType.Release -> {
+                                if (selecting) {
+                                    selecting = false
+                                    if (selectionMoved) {
+                                        // X11 convention: a drag selection becomes PRIMARY immediately.
+                                        selection?.let { sel ->
+                                            val text = selectedText(emulator, sel)
+                                            if (text.isNotBlank()) clipboard.copyPrimarySelection(text.trimEnd())
+                                        }
+                                    } else {
+                                        // Bare click clears selection and opens URL / OSC 8 links directly.
+                                        selection = null
+                                        if (clickCount == 1) {
+                                            val releaseCell = cellAt(emulator, pos)
+                                            if (anchor == null || releaseCell == anchor) {
+                                                val link = visibleLinkAt(currentVisibleLinks, releaseCell.second, releaseCell.first)
+                                                    ?: linkAt(emulator, releaseCell.second, releaseCell.first, currentOsc8Links())
+                                                if (shouldActivateLinkOnClick(link, ctrlOrMeta = false)) {
+                                                    triggerLink(link!!)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    selectionMoved = false
+                                    anchor = null
+                                }
                             }
                         }
                     }
                 }
-            }
-        },
+            },
     ) {
-        // Selection highlight (read in draw phase via the snapshot state above).
         Canvas(Modifier.fillMaxSize()) {
+            val emu = currentEmulatorProvider() ?: return@Canvas
+            val transcriptRows = emu.screen?.activeTranscriptRows ?: 0
+            val top = currentTopRowProvider().coerceAtLeast(-transcriptRows)
+
+            // 1. Subtle URL underlines matching Android TerminalCanvas (brightens on hover).
+            if (visibleLinks.isNotEmpty()) {
+                val fg = emu.mColors.mCurrentColors[TextStyle.COLOR_INDEX_FOREGROUND]
+                val baseUnderline = Color(fg).copy(alpha = 0.45f)
+                val baseStroke = max(1f, lineHeightPx * 0.06f)
+                for (link in visibleLinks) {
+                    if (link.type != LinkType.URL) continue
+                    val isHovered = hoveredLink != null && hoveredLink?.text == link.text && hoveredLink?.row == link.row
+                    val color = if (isHovered) primaryColor.copy(alpha = 0.95f) else baseUnderline
+                    val stroke = if (isHovered) max(1.5f, baseStroke * 1.4f) else baseStroke
+                    for (span in link.spans) {
+                        val screenRow = span.row - top
+                        if (screenRow !in 0 until emu.mRows) continue
+                        val y = (screenRow + 1) * lineHeightPx - stroke
+                        val startX = span.startCol * fontWidthPx
+                        val endX = (span.endCol + 1) * fontWidthPx
+                        if (endX > startX) {
+                            drawLine(
+                                color = color,
+                                start = Offset(startX, y),
+                                end = Offset(endX, y),
+                                strokeWidth = stroke,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Search match row highlights.
+            if (searchMatches.isNotEmpty()) {
+                val matchFill = Color(0x44FFB300)
+                val activeFill = Color(0x88FF8F00)
+                searchMatches.forEachIndexed { idx, match ->
+                    val extRow = -transcriptRows + match.row
+                    val screenRow = extRow - top
+                    if (screenRow in 0 until emu.mRows) {
+                        drawRect(
+                            color = if (idx == activeSearchMatchIndex) activeFill else matchFill,
+                            topLeft = Offset(0f, screenRow * lineHeightPx),
+                            size = Size(emu.mColumns * fontWidthPx, lineHeightPx),
+                        )
+                    }
+                }
+            }
+
+            // 3. Selection highlight using the active scheme's selection color.
             val sel = selection?.normalized() ?: return@Canvas
-            val emu = emulatorProvider() ?: return@Canvas
-            val top = topRowProvider()
-            val highlight = Color(0x552196F3)
+            val highlight = Color(selectionColor)
             for (row in sel.startRow..sel.endRow) {
                 val screenRow = row - top
                 if (screenRow !in 0 until emu.mRows) continue
@@ -259,15 +420,69 @@ fun DesktopTerminalPointerOverlay(
                         },
                     )
                     menuLink?.let { link ->
-                        val url = link.displayLabel ?: link.text
-                        DropdownMenuItem(
-                            text = { Text("Open Link") },
-                            enabled = url.startsWith("http://") || url.startsWith("https://"),
-                            onClick = {
-                                scope.launch { linkOpener.openExternalUrl(url) }
-                                menuOffset = null
-                            },
-                        )
+                        when (link.type) {
+                            LinkType.PATH -> {
+                                if (onEditRemotePath != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Edit Remote File") },
+                                        onClick = {
+                                            onEditRemotePath(link)
+                                            menuOffset = null
+                                        },
+                                    )
+                                }
+                                if (onAskAgentAboutPath != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Ask Agent About Path") },
+                                        onClick = {
+                                            onAskAgentAboutPath(link)
+                                            menuOffset = null
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Copy Path") },
+                                    onClick = {
+                                        clipboard.copyText("path", link.text)
+                                        menuOffset = null
+                                    },
+                                )
+                            }
+                            LinkType.URL, LinkType.IP -> {
+                                val openUrl = resolveOpenableUrl(link)
+                                val label = when {
+                                    link.type == LinkType.URL && isTailscaleUrl?.invoke(link.text) == true ->
+                                        "Open via Tailscale Preview"
+                                    link.type == LinkType.URL && detectLocalhostCallback(link.text) != null ->
+                                        "Tunnel & Open"
+                                    else -> "Open Link"
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(label) },
+                                    enabled = openUrl != null,
+                                    onClick = {
+                                        triggerLink(link)
+                                        menuOffset = null
+                                    },
+                                )
+                                if (onLinkAction != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Link Actions…") },
+                                        onClick = {
+                                            onLinkAction(link)
+                                            menuOffset = null
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Copy Link") },
+                                    onClick = {
+                                        clipboard.copyText("link", link.text)
+                                        menuOffset = null
+                                    },
+                                )
+                            }
+                        }
                     }
                     if (onSearchWord != null) {
                         DropdownMenuItem(

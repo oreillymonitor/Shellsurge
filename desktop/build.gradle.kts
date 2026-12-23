@@ -33,6 +33,7 @@ kotlin {
                 implementation(libs.kotlinx.coroutines.swing)
                 implementation(libs.kotlinx.serialization.json)
                 implementation(libs.slf4j.api)
+                runtimeOnly(libs.slf4j.simple)
             }
         }
         getByName("desktopTest") {
@@ -46,7 +47,16 @@ kotlin {
 compose.desktop {
     application {
         mainClass = "io.github.lordofpolls.shellwave.desktop.MainKt"
+        jvmArgs(
+            "-Dsun.java2d.uiScale.enabled=true",
+            "-Dawt.useSystemAAFontSettings=on",
+            "-Dswing.aatext=true",
+            "-Dorg.slf4j.simpleLogger.defaultLogLevel=warn",
+            "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED",
+            "--enable-native-access=ALL-UNNAMED",
+        )
         nativeDistributions {
+            modules("java.net.http", "jdk.httpserver")
             targetFormats(
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.Deb,
             )
@@ -56,4 +66,51 @@ compose.desktop {
             vendor = "oreillymonitor"
         }
     }
+}
+
+val tsbridgeSourceDir = rootProject.file("tailscale-bridge")
+val tsbridgeOutput = layout.buildDirectory.file("tsbridge/shellsurge-tsbridge")
+
+val buildTsbridge = tasks.register<Exec>("buildTsbridge") {
+    group = "build"
+    description = "Compiles the native Linux shellsurge-tsbridge daemon for embedded Tailscale."
+    workingDir = tsbridgeSourceDir
+    inputs.files(
+        fileTree(tsbridgeSourceDir) {
+            exclude("build/**")
+        },
+    )
+    outputs.file(tsbridgeOutput)
+    environment("GOTOOLCHAIN", "auto")
+    environment("CGO_ENABLED", "1")
+    val outFile = tsbridgeOutput
+    doFirst {
+        outFile.get().asFile.parentFile.mkdirs()
+    }
+    commandLine(
+        "go",
+        "build",
+        "-tags",
+        "ts_omit_logtail",
+        "-trimpath",
+        "-o",
+        tsbridgeOutput.get().asFile.absolutePath,
+        "./cmd/tsbridge",
+    )
+}
+
+tasks.withType<JavaExec>().matching { it.name == "run" }.configureEach {
+    dependsOn(buildTsbridge)
+    val outFile = tsbridgeOutput
+    doFirst {
+        systemProperty("shellsurge.tsbridge.bin", outFile.get().asFile.absolutePath)
+        systemProperty("sun.java2d.uiScale.enabled", "true")
+        systemProperty("awt.useSystemAAFontSettings", "on")
+        systemProperty("swing.aatext", "true")
+        systemProperty("org.slf4j.simpleLogger.defaultLogLevel", "warn")
+    }
+    jvmArgs(
+        "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED",
+        "--enable-native-access=ALL-UNNAMED",
+    )
 }

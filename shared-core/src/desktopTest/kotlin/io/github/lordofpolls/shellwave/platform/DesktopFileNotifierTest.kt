@@ -71,4 +71,27 @@ class DesktopFileNotifierTest {
         assertEquals("Agent needs input", calls[0][2])
         assertEquals("Approve? $(touch /tmp/pwned)", calls[0][3])
     }
+
+    @Test
+    fun notifyDesktopRichPassesUrgencyCriticalAndCanBypassFocus() {
+        val calls = mutableListOf<List<String>>()
+        val focused = DesktopPlatformNotifier(
+            isWindowFocused = { true },
+            runCommand = { calls += it; true },
+        )
+        assertTrue(
+            focused.notifyDesktopRich(
+                title = "Approval required",
+                body = "web-01",
+                urgent = true,
+                bypassFocusCheck = true,
+                playSound = false,
+            ),
+        )
+        assertEquals(1, calls.size)
+        assertEquals(
+            listOf("notify-send", "--app-name=ShellSurge", "--urgency=critical", "Approval required", "web-01"),
+            calls[0],
+        )
+    }
 }

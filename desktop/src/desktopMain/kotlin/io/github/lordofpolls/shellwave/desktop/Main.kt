@@ -1,7 +1,15 @@
 package io.github.lordofpolls.shellwave.desktop
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -28,9 +37,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -51,7 +62,15 @@ import androidx.compose.ui.window.rememberWindowState
 import io.github.lordofpolls.shellwave.core.crypto.CredentialType
 import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
 import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
+import io.github.lordofpolls.shellwave.core.notify.DesktopNotificationPreferences
+import io.github.lordofpolls.shellwave.core.notify.DesktopNtfyClient
+import io.github.lordofpolls.shellwave.core.notify.NtfyDeliveryRule
+import io.github.lordofpolls.shellwave.core.notify.NtfyTokenStore
+import io.github.lordofpolls.shellwave.core.prefs.BellMode
 import io.github.lordofpolls.shellwave.core.prefs.BellPreferences
+import io.github.lordofpolls.shellwave.core.prefs.HostStartupConfig
+import io.github.lordofpolls.shellwave.core.prefs.HostStartupPreferences
+import io.github.lordofpolls.shellwave.core.prefs.HostTailscaleConfig
 import io.github.lordofpolls.shellwave.core.prefs.NotificationPreferences
 import io.github.lordofpolls.shellwave.core.prefs.TailscalePreferences
 import io.github.lordofpolls.shellwave.terminal.TerminalCursorStyle
@@ -60,7 +79,38 @@ import io.github.lordofpolls.shellwave.ui.design.asComposeFontFamily
 import io.github.lordofpolls.shellwave.core.crypto.DesktopCredentialResolver
 import io.github.lordofpolls.shellwave.core.crypto.DesktopMasterKeyProvider
 import io.github.lordofpolls.shellwave.core.net.DesktopTailscaleBackend
+import io.github.lordofpolls.shellwave.core.net.TailscaleBackend
 import io.github.lordofpolls.shellwave.core.net.TailscaleConfig
+import io.github.lordofpolls.shellwave.core.net.isTailscaleRoutableHost
+import io.github.lordofpolls.shellwave.core.net.parseTailscaleWebTarget
+import io.github.lordofpolls.shellwave.core.net.rewriteUrlToLoopback
+import io.github.lordofpolls.shellwave.session.REMOTE_LISTENING_PORTS_COMMAND
+import io.github.lordofpolls.shellwave.session.REMOTE_TMUX_INSPECT_COMMAND
+import io.github.lordofpolls.shellwave.session.buildRemoteGitSnapshotCommand
+import io.github.lordofpolls.shellwave.session.buildRemoteResolveWorkingDirCommand
+import io.github.lordofpolls.shellwave.session.extractRemotePromptWorkingDir
+import io.github.lordofpolls.shellwave.session.parseRemoteGitSnapshot
+import io.github.lordofpolls.shellwave.session.parseRemoteListeningPorts
+import io.github.lordofpolls.shellwave.session.parseRemoteTmuxInspectOutput
+import io.github.lordofpolls.shellwave.session.remoteTmuxAttachLine
+import io.github.lordofpolls.shellwave.session.remoteTmuxKillSessionCmd
+import io.github.lordofpolls.shellwave.session.remoteTmuxKillWindowCmd
+import io.github.lordofpolls.shellwave.session.remoteTmuxNewSessionCmd
+import io.github.lordofpolls.shellwave.session.remoteTmuxNewWindowCmd
+import io.github.lordofpolls.shellwave.session.remoteTmuxSelectPaneCmd
+import io.github.lordofpolls.shellwave.session.remoteTmuxSelectWindowCmd
+import io.github.lordofpolls.shellwave.session.remoteTmuxSwitchClientCmd
+import io.github.lordofpolls.shellwave.terminal.LinkType
+import io.github.lordofpolls.shellwave.terminal.TerminalLink
+import io.github.lordofpolls.shellwave.terminal.TerminalMatch
+import io.github.lordofpolls.shellwave.terminal.collectTerminalRows
+import io.github.lordofpolls.shellwave.terminal.detectLocalhostCallback
+import io.github.lordofpolls.shellwave.terminal.externalRowAt
+import io.github.lordofpolls.shellwave.terminal.findAllUrlsInBuffer
+import io.github.lordofpolls.shellwave.terminal.findMatches
+import io.github.lordofpolls.shellwave.terminal.findVisibleUrlLinks
+import io.github.lordofpolls.shellwave.terminal.selectionHighlightColor
+import io.github.lordofpolls.shellwave.ui.design.SchemeHarmonizer
 import io.github.lordofpolls.shellwave.core.db.DesktopDatabaseFactory
 import io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
@@ -81,16 +131,29 @@ import io.github.lordofpolls.shellwave.core.prefs.ThemeMode
 import io.github.lordofpolls.shellwave.desktop.theme.DesktopDims
 import io.github.lordofpolls.shellwave.desktop.theme.ShellSurgeDesktopTheme
 import io.github.lordofpolls.shellwave.desktop.ui.DesktopDestination
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopIntegratedHeaderBar
 import io.github.lordofpolls.shellwave.desktop.ui.DesktopShell
 import io.github.lordofpolls.shellwave.desktop.ui.DesktopTabStrip
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopUndecoratedResizeOverlay
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopWindowHeaderWrapper
 import io.github.lordofpolls.shellwave.desktop.ui.HostsPane
+import io.github.lordofpolls.shellwave.desktop.ui.IconAction
 import io.github.lordofpolls.shellwave.desktop.ui.KeysPane
+import io.github.lordofpolls.shellwave.desktop.ui.PaneTitle
 import io.github.lordofpolls.shellwave.desktop.ui.ScriptsPane
 import io.github.lordofpolls.shellwave.desktop.ui.SessionsPane
 import io.github.lordofpolls.shellwave.desktop.ui.SettingsPane
 import io.github.lordofpolls.shellwave.desktop.ui.TerminalSettingsSection
+import io.github.lordofpolls.shellwave.desktop.ui.applyGtkTitlebarTheme
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.key
 import io.github.lordofpolls.shellwave.desktop.ui.DEFAULT_QUICK_BAR_KEYS
-import io.github.lordofpolls.shellwave.desktop.ui.DesktopQuickBar
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopTerminalDock
 import io.github.lordofpolls.shellwave.desktop.ui.QuickBarKey
 import io.github.lordofpolls.shellwave.desktop.ui.decodeQuickBarKeys
 import io.github.lordofpolls.shellwave.desktop.ui.quickBarRows
@@ -99,7 +162,20 @@ import io.github.lordofpolls.shellwave.desktop.ui.quickBarSpecialOutput
 import io.github.lordofpolls.shellwave.desktop.ui.quickBarTextBytes
 import io.github.lordofpolls.shellwave.desktop.ui.StripTab
 import io.github.lordofpolls.shellwave.desktop.ui.AiSettingsPanel
+import io.github.lordofpolls.shellwave.desktop.ui.CodingAgentsSettingsSection
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopAgentSidePane
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopGitDiffDialog
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopInlinePromptComposer
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopLinkActionDialog
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopListeningPortsDialog
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopNotificationsSettingsSection
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopReadableOutputDialog
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopScrollbackJumpPill
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopSessionLinksDialog
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopTailnetPeersDialog
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopTerminalSearchBar
 import io.github.lordofpolls.shellwave.desktop.ui.DesktopTextField
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopTmuxInspectorDialog
 import io.github.lordofpolls.shellwave.desktop.ui.DestructiveTextButton
 import io.github.lordofpolls.shellwave.desktop.ui.SftpBrowserDialog
 import io.github.lordofpolls.shellwave.desktop.ui.ScriptsDialog
@@ -108,6 +184,23 @@ import io.github.lordofpolls.shellwave.desktop.ui.ShortcutRow
 import io.github.lordofpolls.shellwave.desktop.ui.TailscalePanel
 import io.github.lordofpolls.shellwave.desktop.ui.TerminalToolbar
 import io.github.lordofpolls.shellwave.desktop.ui.TunnelsDialog
+import io.github.lordofpolls.shellwave.desktop.ui.VoiceSttSettingsSection
+import io.github.lordofpolls.shellwave.core.ai.AiProviderConfig
+import io.github.lordofpolls.shellwave.core.ai.AiProviderType
+import io.github.lordofpolls.shellwave.core.ai.OpenAiCompatibleTextBackend
+import io.github.lordofpolls.shellwave.core.ai.PromptRefinerCore
+import io.github.lordofpolls.shellwave.core.ai.TextGenerationBackend
+import io.github.lordofpolls.shellwave.core.prefs.AgentCliPreferences
+import io.github.lordofpolls.shellwave.core.prefs.DefaultKeyBarDeck
+import io.github.lordofpolls.shellwave.core.prefs.SessionLayoutPreferences
+import io.github.lordofpolls.shellwave.core.voice.DesktopAudioRecorder
+import io.github.lordofpolls.shellwave.core.voice.DesktopSpeechToTextBackend
+import io.github.lordofpolls.shellwave.core.voice.SpeechToTextBackend
+import io.github.lordofpolls.shellwave.core.voice.VoiceSttApiKeyStore
+import io.github.lordofpolls.shellwave.core.voice.VoiceSttPreferences
+import io.github.lordofpolls.shellwave.terminal.AgentBarContext
+import io.github.lordofpolls.shellwave.terminal.TerminalTextSanitizer
+import io.github.lordofpolls.shellwave.terminal.detectAgentBarContext
 import io.github.lordofpolls.shellwave.ui.design.FingerprintBlock
 import io.github.lordofpolls.shellwave.ui.design.MachineText
 import io.github.lordofpolls.shellwave.ui.design.StatusColors
@@ -128,6 +221,8 @@ import java.io.File
  * US2 vault (`MasterKeyProvider`) lands - host rows persist (non-secret).
  */
 fun main(args: Array<String>) {
+    applyBootUiScale()
+    DesktopDisplayScale.applyAwtAppClassName()
     val activateUri = args.firstOrNull { it.startsWith("ssh://") }
     val guard = SingleInstanceGuard()
     when (guard.tryAcquire(activateUri)) {
@@ -175,6 +270,11 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     }
 
     val awtWindowRef = remember { mutableStateOf<java.awt.Window?>(null) }
+    val desktopNotifier = remember {
+        DesktopPlatformNotifier(
+            isWindowFocused = { awtWindowRef.value?.isFocused == true },
+        )
+    }
     val container = remember {
         AppContainer(
             databaseProvider = { DesktopDatabaseFactory.create(dataDir.resolve("shellsurge.db")) },
@@ -183,9 +283,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             platformLinkOpener = DesktopPlatformLinkOpener(),
             systemAppearance = DesktopSystemAppearanceProvider(),
             platformFileTransfer = DesktopFileTransfer(),
-            platformNotifier = DesktopPlatformNotifier(
-                isWindowFocused = { awtWindowRef.value?.isFocused == true },
-            ),
+            platformNotifier = desktopNotifier,
         )
     }
     DisposableEffect(container) {
@@ -194,11 +292,14 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
 
     val scope = rememberCoroutineScope()
     val gate = remember { HostVerificationGate() }
-    // Desktop vault (T034): Secret Portal auto-unlock where available, Argon2id passphrase
-    // otherwise. Secrets are sealed into credential rows; nothing secret reaches prefs.json.
+    // Desktop vault (T034): GNOME Keyring / Secret Portal auto-unlock by default (when enabled
+    // and no legacy passphrase vault file exists), Argon2id passphrase otherwise.
     val masterKey = remember(container) {
         DesktopMasterKeyProvider(
             stateDir = dataDir,
+            useSystemKeyringProvider = {
+                container.keyValueStore.getBoolean("vault.useSystemKeyring", true)
+            },
             idleLockMinutesProvider = {
                 container.keyValueStore.getInt("vaultIdleLockMinutes", DesktopMasterKeyProvider.DEFAULT_IDLE_LOCK_MINUTES)
             },
@@ -238,6 +339,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         )
     }
     val hosts by container.hostDao.observeAll().collectAsState(initial = emptyList())
+    val tailscaleStatus by tailscaleBackend.status.collectAsState()
     val passwords = remember { mutableStateMapOf<Long, String>() }
     val keyPassphrases = remember { mutableStateMapOf<Long, String>() }
 
@@ -247,6 +349,22 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     var sidebarCollapsed by remember { mutableStateOf(false) }
     var editingHost by remember { mutableStateOf<HostEntity?>(null) }
     var showHostEditor by remember { mutableStateOf(false) }
+    var showTailnetPeers by remember { mutableStateOf(false) }
+    var showKnownHosts by remember { mutableStateOf(false) }
+    var defaultResilientSession by remember {
+        mutableStateOf(container.keyValueStore.getBoolean("host.defaultResilientSession", true))
+    }
+    LaunchedEffect(Unit) {
+        if (!container.keyValueStore.getBoolean("migration.resilientSessionDefaultApplied", false)) {
+            withContext(Dispatchers.IO) {
+                val existingHosts = container.hostDao.observeAll().first()
+                existingHosts.filter { !it.resilientSession }.forEach { host ->
+                    container.hostDao.update(host.copy(resilientSession = true))
+                }
+            }
+            container.keyValueStore.putBoolean("migration.resilientSessionDefaultApplied", true)
+        }
+    }
     var hostToDelete by remember { mutableStateOf<HostEntity?>(null) }
     var hostSearch by remember { mutableStateOf("") }
     val groups by container.groupDao.observeAll().collectAsState(initial = emptyList())
@@ -275,6 +393,12 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     var colorScheme by remember {
         mutableStateOf(io.github.lordofpolls.shellwave.terminal.DEFAULT_COLOR_SCHEME)
     }
+    var exactSchemeColours by remember {
+        mutableStateOf(AppearancePreferences.getExactSchemeColours(container.keyValueStore))
+    }
+    var themeAccentArgb by remember { mutableStateOf(0xFFA3E635.toInt()) }
+    fun resolvedColorScheme(): ColorSchemeEntity =
+        SchemeHarmonizer.resolve(colorScheme, themeAccentArgb, exactSchemeColours)
     LaunchedEffect(Unit) {
         container.terminalProfileDao.getDefault()?.let { terminalProfile = it }
         container.colorSchemeDao.getDefault()?.let { colorScheme = it }
@@ -292,11 +416,16 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     }
     var quickBarKeys by remember { mutableStateOf(DEFAULT_QUICK_BAR_KEYS) }
     var quickBarRowCount by remember { mutableStateOf(1) }
+    var hasCustomKeyBarLayout by remember { mutableStateOf(false) }
+    var defaultKeyBarDeck by remember {
+        mutableStateOf(SessionLayoutPreferences.getDefaultKeyBarDeck(container.keyValueStore))
+    }
     LaunchedEffect(Unit) {
         val layout = container.keyBarLayoutDao.getAll().firstOrNull()
         if (layout != null) {
             quickBarKeys = decodeQuickBarKeys(layout.keysJson)
             quickBarRowCount = quickBarRows(layout.rows)
+            hasCustomKeyBarLayout = true
         }
     }
 
@@ -325,19 +454,35 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     // default for emulators constructed from here on, and any already-open session is recoloured
     // in place, index by index through the engine's own parser.
     fun applyTerminalAppearance() {
-        io.github.lordofpolls.shellwave.terminal.applyColorSchemeAsDefault(colorScheme)
+        val effective = resolvedColorScheme()
+        io.github.lordofpolls.shellwave.terminal.applyColorSchemeAsDefault(effective)
         tabs.forEach { tab ->
             tab.session.emulator?.let { emu ->
-                io.github.lordofpolls.shellwave.terminal.applyColorSchemeLive(colorScheme, emu.mColors)
+                io.github.lordofpolls.shellwave.terminal.applyColorSchemeLive(effective, emu.mColors)
                 tab.session.requestRedraw()
             }
         }
+    }
+    LaunchedEffect(exactSchemeColours, themeAccentArgb) {
+        applyTerminalAppearance()
     }
 
     // Shell + theme state. Read once: SharedPreferences-style reads re-parse prefs.json.
     var destination by remember { mutableStateOf(DesktopDestination.HOSTS) }
     var themeMode by remember { mutableStateOf(AppearancePreferences.getThemeMode(container.keyValueStore)) }
     var colourTheme by remember { mutableStateOf(AppearancePreferences.getColourTheme(container.keyValueStore)) }
+    var integratedHeaderBar by remember {
+        mutableStateOf(container.keyValueStore.getBoolean("window.integratedHeaderBar", true))
+    }
+    var uiScaleOption by remember {
+        mutableStateOf(container.keyValueStore.getString("window.uiScale", "AUTO") ?: "AUTO")
+    }
+    var vaultUseSystemKeyring by remember {
+        mutableStateOf(container.keyValueStore.getBoolean("vault.useSystemKeyring", true))
+    }
+    var vaultPromptOnStartup by remember {
+        mutableStateOf(container.keyValueStore.getBoolean("vault.promptOnStartup", false))
+    }
     val systemDark by container.systemAppearance.isSystemDark.collectAsState()
     val darkTheme = when (themeMode) {
         ThemeMode.SYSTEM -> systemDark
@@ -345,7 +490,19 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         ThemeMode.DARK -> true
     }
     val initialSidebarWidthDp = remember {
-        container.keyValueStore.getInt("sidebar.widthDp", DesktopDims.sidebarDefault.value.toInt())
+        val stored = container.keyValueStore.getInt("sidebar.widthDp", -1)
+        if (stored <= 0 || stored == 300) DesktopDims.sidebarDefault.value.toInt() else stored
+    }
+    var notificationsVersion by remember { mutableStateOf(0) }
+    var voiceConfigVersion by remember { mutableStateOf(0) }
+    var aiSettingsVersion by remember { mutableStateOf(0) }
+    val lastUserActivityAtMs = remember { java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis()) }
+    fun recordUserActivity() {
+        lastUserActivityAtMs.set(System.currentTimeMillis())
+        masterKey.recordUserActivity()
+    }
+    LaunchedEffect(selectedTabId) {
+        tabs.firstOrNull { it.id == selectedTabId }?.session?.clearAttention()
     }
     val credentials by container.credentialDao.observeAll().collectAsState(initial = emptyList())
 
@@ -365,6 +522,52 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             sealedFile = dataDir.resolve("ai_api_key.sealed"),
         )
     }
+    val textBackend = remember(container, aiKeyStore) {
+        OpenAiCompatibleTextBackend(
+            configProvider = {
+                val store = container.keyValueStore
+                AiProviderConfig(
+                    providerType = runCatching {
+                        AiProviderType.valueOf(store.getString("ai.providerType", "DISABLED") ?: "DISABLED")
+                    }.getOrDefault(AiProviderType.DISABLED),
+                    baseUrl = store.getString("ai.baseUrl", "") ?: "",
+                    modelId = store.getString("ai.modelId", "") ?: "",
+                    promptRefinementEnabled = store.getBoolean("ai.promptRefinementEnabled", false),
+                    autoSessionDigestEnabled = store.getBoolean("ai.autoSessionDigestEnabled", false),
+                    remoteDigestConfirmed = store.getBoolean("ai.remoteDigestConfirmed", false),
+                )
+            },
+            apiKeyProvider = { aiKeyStore.load() },
+        )
+    }
+    val voiceKeyStore = remember(masterKey) {
+        VoiceSttApiKeyStore(
+            masterKey = masterKey,
+            sealedFile = dataDir.resolve(VoiceSttApiKeyStore.SEALED_FILE_NAME),
+        )
+    }
+    val ntfyTokenStore = remember(masterKey) {
+        NtfyTokenStore(
+            masterKey = masterKey,
+            sealedFile = dataDir.resolve(NtfyTokenStore.SEALED_FILE_NAME),
+        )
+    }
+    val ntfyClient = remember(container, ntfyTokenStore) {
+        DesktopNtfyClient(
+            configProvider = { DesktopNotificationPreferences.loadNtfyConfig(container.keyValueStore) },
+            tokenProvider = { ntfyTokenStore.load() },
+        )
+    }
+    val audioRecorder = remember { DesktopAudioRecorder() }
+    val sttBackend = remember(container, voiceKeyStore, aiKeyStore) {
+        DesktopSpeechToTextBackend(
+            configProvider = { VoiceSttPreferences.load(container.keyValueStore) },
+            apiKeyProvider = { voiceKeyStore.load() ?: aiKeyStore.load() },
+        )
+    }
+    DisposableEffect(audioRecorder) {
+        onDispose { audioRecorder.cancel() }
+    }
     suspend fun resolveAuthForHost(host: HostEntity): AuthMethod? {
         val credential = withContext(Dispatchers.IO) { container.credentialDao.getById(host.credentialId) }
             ?: return null
@@ -383,8 +586,111 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         }
     }
     val vaultCapabilities by masterKey.capabilities.collectAsState()
-    var unlockDismissedForState by remember { mutableStateOf("") }
+    val vaultLocked = vaultCapabilities.requiresSetup ||
+        (vaultCapabilities.mode == io.github.lordofpolls.shellwave.core.crypto.VaultUnlockMode.PASSPHRASE &&
+            !vaultCapabilities.isUnlocked)
+    var showVaultUnlockDialog by remember { mutableStateOf(false) }
+    var pendingVaultAction by remember { mutableStateOf<PendingVaultAction?>(null) }
+    var keyringAvailable by remember { mutableStateOf(false) }
     var unlockError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(vaultCapabilities.mode) {
+        keyringAvailable = withContext(Dispatchers.IO) { masterKey.isSystemKeyringAvailable() }
+    }
+    LaunchedEffect(Unit) {
+        val needsUnlock = vaultCapabilities.requiresSetup ||
+            (vaultCapabilities.mode == io.github.lordofpolls.shellwave.core.crypto.VaultUnlockMode.PASSPHRASE &&
+                !vaultCapabilities.isUnlocked)
+        if (vaultPromptOnStartup && needsUnlock) {
+            showVaultUnlockDialog = true
+        }
+    }
+    suspend fun migrateVaultToSystemKeyring() {
+        val existingCreds = withContext(Dispatchers.IO) {
+            container.credentialDao.observeAll().first().filter { credentialResolver.hasSealedSecret(it) }
+        }
+        val unsealedCreds = mutableListOf<Triple<CredentialEntity, ByteArray, ByteArray?>>()
+        val plainAiKey = withContext(Dispatchers.IO) { aiKeyStore.load() }
+        val plainVoiceKey = withContext(Dispatchers.IO) { voiceKeyStore.load() }
+        val plainNtfyToken = withContext(Dispatchers.IO) { ntfyTokenStore.load() }
+        try {
+            withContext(Dispatchers.IO) {
+                for (cred in existingCreds) {
+                    if (cred.type != CredentialType.PASSWORD.name && cred.type != CredentialType.PRIVATE_KEY.name) continue
+                    val secret = masterKey.unseal(
+                        cred.keystoreAlias ?: continue,
+                        io.github.lordofpolls.shellwave.core.crypto.SealedBox(cred.secretIv ?: continue, cred.secretCiphertext ?: continue),
+                    )
+                    val pass = if (cred.passphraseIv != null && cred.passphraseCiphertext != null) {
+                        masterKey.unseal(
+                            cred.keystoreAlias!!,
+                            io.github.lordofpolls.shellwave.core.crypto.SealedBox(cred.passphraseIv!!, cred.passphraseCiphertext!!),
+                        )
+                    } else {
+                        null
+                    }
+                    unsealedCreds += Triple(cred, secret, pass)
+                }
+            }
+            val switched = withContext(Dispatchers.IO) { masterKey.switchToSystemKeyring() }
+            if (switched) {
+                withContext(Dispatchers.IO) {
+                    for ((cred, secret, pass) in unsealedCreds) {
+                        credentialResolver.sealIntoExisting(cred, secret, pass)
+                    }
+                }
+                if (!plainAiKey.isNullOrBlank()) aiKeyStore.save(plainAiKey)
+                if (!plainVoiceKey.isNullOrBlank()) voiceKeyStore.save(plainVoiceKey)
+                if (!plainNtfyToken.isNullOrBlank()) ntfyTokenStore.save(plainNtfyToken)
+            }
+        } finally {
+            unsealedCreds.forEach { (_, secret, pass) ->
+                secret.fill(0)
+                pass?.fill(0)
+            }
+        }
+    }
+    fun handleToggleSystemKeyring(enabled: Boolean) {
+        vaultUseSystemKeyring = enabled
+        container.keyValueStore.putBoolean("vault.useSystemKeyring", enabled)
+        if (!enabled) {
+            if (pendingVaultAction is PendingVaultAction.MigrateKeyring) {
+                pendingVaultAction = null
+            }
+            masterKey.reevaluateUnlockMode()
+            return
+        }
+        scope.launch {
+            val available = withContext(Dispatchers.IO) { masterKey.isSystemKeyringAvailable() }
+            keyringAvailable = available
+            if (!available) return@launch
+            if (masterKey.capabilities.value.mode == io.github.lordofpolls.shellwave.core.crypto.VaultUnlockMode.PORTAL_AUTO_UNLOCK) {
+                return@launch
+            }
+            if (masterKey.capabilities.value.isUnlocked) {
+                runCatching { migrateVaultToSystemKeyring() }
+                    .onFailure {
+                        unlockError = "Migration failed: ${it.message}"
+                        showVaultUnlockDialog = true
+                    }
+                return@launch
+            }
+            val sealedCount = withContext(Dispatchers.IO) {
+                container.credentialDao.observeAll().first().count {
+                    (it.type == CredentialType.PASSWORD.name || it.type == CredentialType.PRIVATE_KEY.name) &&
+                        credentialResolver.hasSealedSecret(it)
+                }
+            }
+            val hasSealedFiles = dataDir.resolve("ai_api_key.sealed").exists() ||
+                dataDir.resolve(VoiceSttApiKeyStore.SEALED_FILE_NAME).exists()
+            if (sealedCount == 0 && !hasSealedFiles) {
+                withContext(Dispatchers.IO) { masterKey.switchToSystemKeyring() }
+            } else {
+                pendingVaultAction = PendingVaultAction.MigrateKeyring
+                unlockError = null
+                showVaultUnlockDialog = true
+            }
+        }
+    }
     suspend fun resolveGroupId(name: String): Long? {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return null
@@ -401,50 +707,83 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         }
     }
 
+    fun hostTailscaleConfig(hostId: Long): HostTailscaleConfig {
+        val store = container.keyValueStore
+        val stored = TailscalePreferences.getHostConfig(store, hostId)
+        if (stored.useTailscale || stored.useTailscaleSsh) return stored
+        return if (store.getBoolean("host.$hostId.useTailscale", false)) {
+            HostTailscaleConfig(useTailscale = true, useTailscaleSsh = false)
+        } else {
+            stored
+        }
+    }
+
     /** Shared add/edit save path (T024): seals changed secrets, keeps unchanged ones. */
     suspend fun saveHostDraft(
         draft: io.github.lordofpolls.shellwave.feature.host.SharedHostDraft,
         existing: HostEntity?,
     ) {
+        val keylessTailscale = draft.useTailscale && draft.useTailscaleSsh
         val groupId = resolveGroupId(draft.groupName)
         val credentialId: Long = withContext(Dispatchers.IO) {
-            when (draft.authType) {
-                CredentialType.PASSWORD -> {
-                    if (existing != null && draft.password.isBlank()) existing.credentialId
-                    else credentialResolver.sealNewCredential(
-                        CredentialType.PASSWORD, draft.hostname,
-                        draft.password.toByteArray(Charsets.UTF_8),
-                    )
-                }
-                CredentialType.PRIVATE_KEY -> {
-                    val storedKeyPath = existing?.let {
-                        container.keyValueStore.getString("host.${it.id}.keyPath", null)
+            if (keylessTailscale) {
+                val reusable = existing?.let { container.credentialDao.getById(it.credentialId) }
+                    ?.takeIf {
+                        it.type == CredentialType.KEYBOARD_INTERACTIVE.name &&
+                            !credentialResolver.hasSealedSecret(it)
                     }
-                    val pem = DesktopCredentialResolver.readKeyFile(draft.keyPath)
-                    val changed = existing == null || pem != null &&
-                        (draft.keyPath != storedKeyPath || draft.passphrase.isNotBlank())
-                    if (!changed) {
-                        existing.credentialId
-                    } else {
-                        credentialResolver.sealNewCredential(
-                            type = CredentialType.PRIVATE_KEY,
-                            label = draft.hostname,
-                            secret = pem?.toByteArray(Charsets.UTF_8),
-                            passphrase = draft.passphrase.takeIf { it.isNotEmpty() }?.toByteArray(Charsets.UTF_8),
-                            publicKeyText = pem?.let {
-                                DesktopCredentialResolver.publicKeyLineOf(it, draft.passphrase, draft.label)
-                            },
+                reusable?.id ?: container.credentialDao.insert(
+                    CredentialEntity(
+                        type = CredentialType.KEYBOARD_INTERACTIVE.name,
+                        label = draft.hostname,
+                        keystoreAlias = null,
+                        secretIv = null,
+                        secretCiphertext = null,
+                        passphraseIv = null,
+                        passphraseCiphertext = null,
+                        publicKeyText = null,
+                        createdAt = System.currentTimeMillis(),
+                    ),
+                )
+            } else {
+                when (draft.authType) {
+                    CredentialType.PASSWORD -> {
+                        if (existing != null && draft.password.isBlank()) existing.credentialId
+                        else credentialResolver.sealNewCredential(
+                            CredentialType.PASSWORD, draft.hostname,
+                            draft.password.toByteArray(Charsets.UTF_8),
                         )
                     }
-                }
-                else -> existing?.credentialId ?: container.credentialDao.insert(
-                    io.github.lordofpolls.shellwave.core.db.entities.CredentialEntity(
-                        type = draft.authType.name, label = draft.hostname,
-                        keystoreAlias = null, secretIv = null, secretCiphertext = null,
-                        passphraseIv = null, passphraseCiphertext = null,
-                        publicKeyText = null, createdAt = System.currentTimeMillis(),
+                    CredentialType.PRIVATE_KEY -> {
+                        val storedKeyPath = existing?.let {
+                            container.keyValueStore.getString("host.${it.id}.keyPath", null)
+                        }
+                        val pem = DesktopCredentialResolver.readKeyFile(draft.keyPath)
+                        val changed = existing == null || pem != null &&
+                            (draft.keyPath != storedKeyPath || draft.passphrase.isNotBlank())
+                        if (!changed) {
+                            existing.credentialId
+                        } else {
+                            credentialResolver.sealNewCredential(
+                                type = CredentialType.PRIVATE_KEY,
+                                label = draft.hostname,
+                                secret = pem?.toByteArray(Charsets.UTF_8),
+                                passphrase = draft.passphrase.takeIf { it.isNotEmpty() }?.toByteArray(Charsets.UTF_8),
+                                publicKeyText = pem?.let {
+                                    DesktopCredentialResolver.publicKeyLineOf(it, draft.passphrase, draft.label)
+                                },
+                            )
+                        }
+                    }
+                    else -> existing?.credentialId ?: container.credentialDao.insert(
+                        CredentialEntity(
+                            type = draft.authType.name, label = draft.hostname,
+                            keystoreAlias = null, secretIv = null, secretCiphertext = null,
+                            passphraseIv = null, passphraseCiphertext = null,
+                            publicKeyText = null, createdAt = System.currentTimeMillis(),
+                        ),
                     )
-                )
+                }
             }
         }
         val hostId = withContext(Dispatchers.IO) {
@@ -459,6 +798,9 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                         lastConnectedAt = null,
                         createdAt = System.currentTimeMillis(),
                         groupId = groupId,
+                        resilientSession = draft.resilientSession,
+                        color = draft.color,
+                        macAddress = draft.macAddress.trim().ifBlank { null },
                     )
                 )
             } else {
@@ -470,15 +812,35 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                         username = draft.username,
                         credentialId = credentialId,
                         groupId = groupId,
+                        resilientSession = draft.resilientSession,
+                        color = draft.color,
+                        macAddress = draft.macAddress.trim().ifBlank { null },
                     )
                 )
                 existing.id
             }
         }
-        if (draft.authType == CredentialType.PRIVATE_KEY && draft.keyPath.isNotBlank()) {
+        HostStartupPreferences.save(
+            container.keyValueStore,
+            hostId,
+            HostStartupConfig(
+                startupDirectory = draft.startupDirectory.trim().ifBlank { null },
+                autoLaunchPreset = draft.autoLaunchPreset,
+                customCommand = draft.customAutoLaunchCommand.trim().ifBlank { null },
+            ),
+        )
+        if (!keylessTailscale && draft.authType == CredentialType.PRIVATE_KEY && draft.keyPath.isNotBlank()) {
             container.keyValueStore.putString("host.$hostId.keyPath", draft.keyPath)
         }
-        container.keyValueStore.putBoolean("host.$hostId.useTailscale", draft.useTailscale)
+        TailscalePreferences.saveHostConfig(
+            container.keyValueStore,
+            hostId,
+            HostTailscaleConfig(
+                useTailscale = draft.useTailscale,
+                useTailscaleSsh = keylessTailscale,
+            ),
+        )
+        container.keyValueStore.remove("host.$hostId.useTailscale")
         // Drop the superseded credential row when nothing else references it.
         if (existing != null && existing.credentialId != credentialId) {
             withContext(Dispatchers.IO) {
@@ -536,15 +898,25 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                         credentialId = credentialId,
                         lastConnectedAt = null,
                         createdAt = System.currentTimeMillis(),
+                        resilientSession = defaultResilientSession,
                     )
                 )
             }
         }
     }
 
-    fun connect(host: HostEntity, auth: AuthMethod) {
-        val label = host.label ?: "${host.hostname}:${host.port}"
-        val useTailscale = container.keyValueStore.getBoolean("host.${host.id}.useTailscale", false)
+    fun openSession(
+        label: String,
+        hostname: String,
+        port: Int,
+        username: String,
+        auth: AuthMethod,
+        useTailscale: Boolean,
+        hostId: Long = 0L,
+        resilientSession: Boolean = defaultResilientSession,
+        startupDirectory: String? = null,
+        autoLaunchCommand: String? = null,
+    ) {
         val tabId = System.nanoTime()
         val session = DesktopSshSession(
             label = label,
@@ -555,14 +927,54 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             },
             notifier = container.platformNotifier,
             notificationSessionId = tabId,
-            notificationHostId = host.id,
-            colorScheme = colorScheme,
+            notificationHostId = hostId.takeIf { it > 0L },
+            colorScheme = resolvedColorScheme(),
             cursorStyle = TerminalCursorStyle.fromStored(terminalProfile.cursorStyle),
             cursorBlink = terminalProfile.cursorBlink,
             transcriptRows = terminalProfile.scrollbackLines,
             bellMode = BellPreferences.get(container.keyValueStore),
+            bellModeProvider = { BellPreferences.get(container.keyValueStore) },
             commandNotificationsEnabled = {
                 NotificationPreferences.isCommandNotifyEnabled(container.keyValueStore)
+            },
+            notificationFilterProvider = {
+                NotificationPreferences.getNotificationFilter(container.keyValueStore)
+            },
+            idleDelayProvider = {
+                NotificationPreferences.getIdleDelay(container.keyValueStore)
+            },
+            onRichNotification = { title, body, isResponseNeeded, isError ->
+                val store = container.keyValueStore
+                val windowFocused = awtWindowRef.value?.isFocused == true
+                val notifyWhenFocused = NotificationPreferences.isNotifyOnActiveTab(store)
+                val criticalUrgency = DesktopNotificationPreferences.isCriticalUrgencyEnabled(store)
+                val playSound = DesktopNotificationPreferences.isDesktopSoundEnabled(store)
+                desktopNotifier.notifyDesktopRich(
+                    title = title,
+                    body = body,
+                    urgent = (isResponseNeeded || isError) && criticalUrgency,
+                    bypassFocusCheck = notifyWhenFocused,
+                    playSound = playSound,
+                )
+                val ntfyCfg = DesktopNotificationPreferences.loadNtfyConfig(store)
+                if (ntfyCfg.enabled && ntfyCfg.validationError() == null) {
+                    val idleMs = System.currentTimeMillis() - lastUserActivityAtMs.get()
+                    val shouldPush = when (ntfyCfg.deliveryRule) {
+                        NtfyDeliveryRule.ALWAYS -> true
+                        NtfyDeliveryRule.WHEN_UNFOCUSED -> !windowFocused
+                        NtfyDeliveryRule.WHEN_IDLE -> !windowFocused || idleMs >= ntfyCfg.idleThresholdMinutes * 60_000L
+                    }
+                    if (shouldPush) {
+                        scope.launch {
+                            ntfyClient.send(
+                                title = title,
+                                body = body,
+                                isUrgent = isResponseNeeded,
+                                isError = isError,
+                            )
+                        }
+                    }
+                }
             },
         )
         val forwardManager = io.github.lordofpolls.shellwave.ssh.PortForwardManager(
@@ -583,30 +995,66 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         }
         val tab = DesktopTab(
             id = tabId, label = label, session = session,
-            hostId = host.id, forwardManager = forwardManager,
+            hostId = hostId, forwardManager = forwardManager,
         )
         tabs = tabs + tab
         selectedTabId = tab.id
-        session.connect(host.hostname, host.port, host.username, auth)
-        scope.launch {
-            withContext(Dispatchers.IO) { container.hostDao.touchLastConnected(host.id, System.currentTimeMillis()) }
-        }
-        // Auto-start this host's flagged forwards once connected (T044).
-        scope.launch {
-            var autoStarted = false
-            session.status.collect { st ->
-                if (!autoStarted && st is DesktopSshSession.Status.Connected) {
-                    autoStarted = true
-                    val forwards = withContext(Dispatchers.IO) {
-                        container.portForwardDao.getForHost(host.id)
+        session.connect(
+            hostname = hostname,
+            port = port,
+            username = username,
+            auth = auth,
+            resilientSession = resilientSession,
+            startupDirectory = startupDirectory,
+            autoLaunchCommand = autoLaunchCommand,
+        )
+        if (hostId > 0L) {
+            scope.launch {
+                withContext(Dispatchers.IO) { container.hostDao.touchLastConnected(hostId, System.currentTimeMillis()) }
+            }
+            // Auto-start this host's flagged forwards once connected (T044).
+            scope.launch {
+                var autoStarted = false
+                session.status.collect { st ->
+                    if (!autoStarted && st is DesktopSshSession.Status.Connected) {
+                        autoStarted = true
+                        val forwards = withContext(Dispatchers.IO) {
+                            container.portForwardDao.getForHost(hostId)
+                        }
+                        forwards.filter { it.autoStart }.forEach { forwardManager.start(it) }
                     }
-                    forwards.filter { it.autoStart }.forEach { forwardManager.start(it) }
                 }
             }
         }
     }
 
+    fun connect(host: HostEntity, auth: AuthMethod) {
+        val label = host.label ?: "${host.hostname}:${host.port}"
+        val hostTs = hostTailscaleConfig(host.id)
+        val startup = HostStartupPreferences.get(container.keyValueStore, host.id)
+        val useTailscale = hostTs.useTailscale ||
+            auth is AuthMethod.TailscaleSsh ||
+            (tailscaleStatus.isRunning && TailscalePreferences.looksLikeTailscaleHost(host.hostname))
+        openSession(
+            label = label,
+            hostname = host.hostname,
+            port = host.port,
+            username = host.username,
+            auth = auth,
+            useTailscale = useTailscale,
+            hostId = host.id,
+            resilientSession = host.resilientSession,
+            startupDirectory = startup.startupDirectory,
+            autoLaunchCommand = startup.resolvedLaunchCommand,
+        )
+    }
+
     fun connectHost(host: HostEntity) {
+        val hostTs = hostTailscaleConfig(host.id)
+        if (hostTs.useTailscale && hostTs.useTailscaleSsh) {
+            connect(host, AuthMethod.TailscaleSsh)
+            return
+        }
         scope.launch {
             val credential = withContext(Dispatchers.IO) { container.credentialDao.getById(host.credentialId) }
             if (credential == null) return@launch
@@ -617,7 +1065,11 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                 val auth = runCatching {
                     withContext(Dispatchers.IO) { credentialResolver.resolveAuthMethod(credential) }
                 }.getOrElse {
-                    unlockDismissedForState = "" // re-show the unlock dialog
+                    unlockError = null
+                    if (!masterKey.capabilities.value.isUnlocked) {
+                        pendingVaultAction = PendingVaultAction.ConnectHost(host)
+                    }
+                    showVaultUnlockDialog = true
                     return@launch
                 }
                 if (auth != null) {
@@ -742,7 +1194,10 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     // feature flag itself is on, and failures surface only through the status panel.
     LaunchedEffect(Unit) {
         val store = container.keyValueStore
-        if (TailscalePreferences.isEnabled(store) && TailscalePreferences.isAutoStartEnabled(store)) {
+        if (TailscalePreferences.isEnabled(store) &&
+            TailscalePreferences.isAutoStartEnabled(store) &&
+            !tailscaleBackend.status.value.isActive
+        ) {
             tailscaleBackend.start(
                 TailscaleConfig(
                     enabled = true,
@@ -786,18 +1241,25 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         connectHost(match)
     }
 
-    Window(
-        onCloseRequest = {
-            if (tabs.any { it.session.status.value is DesktopSshSession.Status.Connected }) {
-                confirmClose = true
-            } else {
-                exitApplication()
+    key(integratedHeaderBar) {
+        Window(
+            onCloseRequest = {
+                if (tabs.any { it.session.status.value is DesktopSshSession.Status.Connected }) {
+                    confirmClose = true
+                } else {
+                    exitApplication()
+                }
+            },
+            title = "ShellSurge",
+            state = windowState,
+            undecorated = integratedHeaderBar,
+        ) {
+            LaunchedEffect(darkTheme, integratedHeaderBar, awtWindowRef.value) {
+                if (!integratedHeaderBar && awtWindowRef.value != null) {
+                    applyGtkTitlebarTheme(darkTheme)
+                }
             }
-        },
-        title = "ShellSurge",
-        state = windowState,
-    ) {
-        SideEffect {
+            SideEffect {
             awtWindowRef.value = window
             window.minimumSize = java.awt.Dimension(DesktopDims.MIN_WINDOW_WIDTH_PX, DesktopDims.MIN_WINDOW_HEIGHT_PX)
             // Drag-and-drop file upload onto the window (T043): AWT DropTarget because
@@ -854,7 +1316,38 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         val stripTabs = tabs.map { StripTab(it.id, it.label, it.session) }
         val sessionsByHost = tabs.groupBy { it.hostId }.mapValues { (_, hostTabs) -> hostTabs.first().session }
 
+        val isMaximized = windowState.placement == WindowPlacement.Maximized
+        val toggleMaximize: () -> Unit = {
+            windowState.placement = if (windowState.placement == WindowPlacement.Maximized) {
+                WindowPlacement.Floating
+            } else {
+                WindowPlacement.Maximized
+            }
+        }
+        val requestClose: () -> Unit = {
+            if (tabs.any { it.session.status.value is DesktopSshSession.Status.Connected }) {
+                confirmClose = true
+            } else {
+                exitApplication()
+            }
+        }
+
         ShellSurgeDesktopTheme(darkTheme = darkTheme, colourTheme = colourTheme) {
+            val activeAccentArgb = MaterialTheme.colorScheme.primary.toArgb()
+            SideEffect {
+                if (themeAccentArgb != activeAccentArgb) {
+                    themeAccentArgb = activeAccentArgb
+                }
+            }
+            androidx.compose.foundation.layout.Box(
+                Modifier.fillMaxSize().then(
+                    if (integratedHeaderBar && !isMaximized) {
+                        Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    } else {
+                        Modifier
+                    },
+                ),
+            ) {
             DesktopShell(
                 selected = destination,
                 onSelect = { chosen ->
@@ -866,6 +1359,71 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                 onToggleSidebar = { sidebarCollapsed = !sidebarCollapsed },
                 initialSidebarWidthDp = initialSidebarWidthDp,
                 onSidebarWidthCommitted = { container.keyValueStore.putInt("sidebar.widthDp", it) },
+                showRailDrawerToggle = !integratedHeaderBar,
+                topHeaderBar = if (integratedHeaderBar) {
+                    { headerSidebarWidth, headerCollapsed ->
+                        DesktopWindowHeaderWrapper(onToggleMaximize = toggleMaximize) {
+                            DesktopIntegratedHeaderBar(
+                                sidebarWidth = headerSidebarWidth,
+                                sidebarCollapsed = headerCollapsed,
+                                onToggleSidebar = { sidebarCollapsed = !sidebarCollapsed },
+                                sidebarHeader = {
+                                    when (destination) {
+                                        DesktopDestination.HOSTS -> {
+                                            androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
+                                                Wordmark()
+                                            }
+                                            IconAction(
+                                                Icons.Outlined.Hub,
+                                                if (tailscaleStatus.isRunning) "Tailnet Devices (connected)" else "Tailnet Devices",
+                                                { showTailnetPeers = true },
+                                                tint = if (tailscaleStatus.isRunning) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                                                size = 30.dp,
+                                            )
+                                            IconAction(
+                                                Icons.Outlined.FileOpen,
+                                                "Import from ~/.ssh/config",
+                                                { scope.launch { runCatching { importSshConfig() } } },
+                                                size = 30.dp,
+                                            )
+                                            IconAction(
+                                                Icons.Outlined.Add,
+                                                "Add host (Ctrl+Shift+T)",
+                                                { editingHost = null; showHostEditor = true },
+                                                size = 30.dp,
+                                            )
+                                        }
+                                        DesktopDestination.SESSIONS -> PaneTitle("Sessions")
+                                        DesktopDestination.SCRIPTS -> PaneTitle("Scripts")
+                                        DesktopDestination.KEYS -> PaneTitle("Keys")
+                                        DesktopDestination.SETTINGS -> PaneTitle("Settings")
+                                    }
+                                },
+                                contentHeader = {
+                                    if (tabs.isNotEmpty()) {
+                                        DesktopTabStrip(
+                                            tabs = stripTabs,
+                                            selectedId = selectedTabId,
+                                            splitId = splitTabId,
+                                            onSelect = { selectedTabId = it },
+                                            onToggleSplit = { id -> splitTabId = if (splitTabId == id) null else id },
+                                            onClose = ::closeTab,
+                                            onNewTab = { editingHost = null; showHostEditor = true },
+                                            showBottomDivider = false,
+                                            transparentContainer = true,
+                                        )
+                                    }
+                                },
+                                isMaximized = isMaximized,
+                                onMinimize = { windowState.isMinimized = true },
+                                onToggleMaximize = toggleMaximize,
+                                onClose = requestClose,
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
                 sidebar = {
                     when (destination) {
                         DesktopDestination.HOSTS -> HostsPane(
@@ -884,73 +1442,245 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                             onTunnels = { tunnelsHost = it },
                             onAddHost = { editingHost = null; showHostEditor = true },
                             onImportSshConfig = { scope.launch { runCatching { importSshConfig() } } },
+                            tailscaleConnected = tailscaleStatus.isRunning,
+                            onOpenTailnetPeers = { showTailnetPeers = true },
+                            showHeader = !integratedHeaderBar,
                         )
                         DesktopDestination.SESSIONS -> SessionsPane(
                             tabs = stripTabs,
                             selectedId = selectedTabId,
                             onSelect = { selectedTabId = it },
                             onClose = ::closeTab,
+                            showHeader = !integratedHeaderBar,
                         )
                         DesktopDestination.SCRIPTS -> ScriptsPane(
                             scripts = allScripts,
                             hosts = hosts,
                             onOpenForHost = { scriptsHost = it },
+                            showHeader = !integratedHeaderBar,
                         )
-                        DesktopDestination.KEYS -> KeysPane(credentials = credentials)
-                        DesktopDestination.SETTINGS -> SettingsPane(
-                            themeMode = themeMode,
-                            onThemeMode = { mode ->
-                                themeMode = mode
-                                AppearancePreferences.setThemeMode(container.keyValueStore, mode)
-                            },
-                            colourTheme = colourTheme,
-                            onColourTheme = { theme ->
-                                colourTheme = theme
-                                AppearancePreferences.setColourTheme(container.keyValueStore, theme)
-                            },
-                            vaultUnlocked = vaultCapabilities.isUnlocked,
-                            vaultIdleMinutes = container.keyValueStore.getInt(
-                                "vaultIdleLockMinutes", DesktopMasterKeyProvider.DEFAULT_IDLE_LOCK_MINUTES,
-                            ),
-                            onLockVault = { masterKey.lock() },
-                            onVaultIdleMinutesChange = { minutes ->
-                                container.keyValueStore.putInt("vaultIdleLockMinutes", minutes)
-                            },
-                            tailnet = {
-                                TailscalePanel(
-                                    backend = tailscaleBackend,
-                                    linkOpener = container.platformLinkOpener,
-                                    prefs = container.keyValueStore,
-                                )
-                            },
-                            terminal = {
-                                TerminalSettingsSection(
-                                    profile = terminalProfile,
-                                    scheme = colorScheme,
-                                    onSaveProfile = ::saveTerminalProfile,
-                                    onSaveScheme = ::saveColorScheme,
-                                    onApply = ::applyTerminalAppearance,
-                                    prefs = container.keyValueStore,
-                                    quickBarVisible = quickBarVisible,
-                                    onToggleQuickBar = ::toggleQuickBar,
-                                )
-                            },
-                            ai = {
-                                AiSettingsPanel(
-                                    prefs = container.keyValueStore,
-                                    onSaveApiKey = { key -> aiKeyStore.save(key) },
-                                )
-                            },
-                            onExportConfig = { scope.launch { runCatching { exportConfig() } } },
-                            onImportConfig = { scope.launch { runCatching { importConfig() } } },
-                            onShowShortcuts = { showShortcuts = true },
-                            onShowAbout = { showAbout = true },
+                        DesktopDestination.KEYS -> KeysPane(
+                            credentials = credentials,
+                            showHeader = !integratedHeaderBar,
                         )
+                        DesktopDestination.SETTINGS -> {
+                            @Suppress("UNUSED_EXPRESSION")
+                            notificationsVersion
+                            @Suppress("UNUSED_EXPRESSION")
+                            voiceConfigVersion
+                            @Suppress("UNUSED_EXPRESSION")
+                            aiSettingsVersion
+                            val enabledAgentCount = AgentCliPreferences.getEnabledAgents(container.keyValueStore).size
+                            val savedAiModel = container.keyValueStore.getString("ai.modelId", "").orEmpty().trim()
+                            val aiSummaryText = when (container.keyValueStore.getString("ai.providerType", "DISABLED")) {
+                                AiProviderType.OPENROUTER.name -> when {
+                                    !aiKeyStore.exists() -> "OpenRouter · needs key"
+                                    savedAiModel.isNotEmpty() -> "OpenRouter · $savedAiModel"
+                                    else -> "OpenRouter"
+                                }
+                                AiProviderType.CUSTOM_OPENAI_COMPATIBLE.name ->
+                                    if (savedAiModel.isNotEmpty()) "Custom / local · $savedAiModel" else "Custom / local"
+                                else -> "Disabled"
+                            }
+                            val voiceMode = VoiceSttPreferences.load(container.keyValueStore).mode
+                            val voiceTag = when (voiceMode) {
+                                io.github.lordofpolls.shellwave.core.voice.VoiceSttMode.LOCAL_WHISPER_CLI -> "Whisper"
+                                io.github.lordofpolls.shellwave.core.voice.VoiceSttMode.OPENAI_COMPATIBLE -> "STT"
+                                io.github.lordofpolls.shellwave.core.voice.VoiceSttMode.DISABLED -> null
+                            }
+                            val terminalSummaryText = listOfNotNull(
+                                colorScheme.name,
+                                "%.0f sp".format(terminalProfile.fontSizeSp),
+                                voiceTag,
+                            ).joinToString(" · ")
+                            val notifyAlertsOn = NotificationPreferences.isCommandNotifyEnabled(container.keyValueStore)
+                            val bellLabel = when (BellPreferences.get(container.keyValueStore)) {
+                                BellMode.SILENT -> "Silent"
+                                BellMode.VIBRATE -> "Flash"
+                                BellMode.NOTIFY -> "Notify"
+                            }
+                            val ntfyCfg = DesktopNotificationPreferences.loadNtfyConfig(container.keyValueStore)
+                            val notificationsSummaryText = buildString {
+                                append(if (notifyAlertsOn) "Alerts on" else "Alerts off")
+                                append(" · Bell: ")
+                                append(bellLabel)
+                                if (ntfyCfg.enabled && ntfyCfg.topic.isNotBlank()) {
+                                    append(" · ntfy")
+                                }
+                            }
+                            val notificationsBadgeText = if (ntfyCfg.enabled && ntfyCfg.validationError() == null) "ntfy" else null
+                            val tailnetBadgeText = when {
+                                tailscaleStatus.isRunning -> "Connected"
+                                tailscaleStatus.needsLogin -> "Sign in"
+                                tailscaleStatus.isActive -> tailscaleStatus.state
+                                else -> "Stopped"
+                            }
+                            val tailnetSummaryText = if (tailscaleStatus.isRunning) {
+                                listOfNotNull(
+                                    tailscaleStatus.selfIp?.takeIf { it.isNotBlank() },
+                                    tailscaleStatus.tailnetName?.takeIf { it.isNotBlank() },
+                                ).joinToString(" · ").ifBlank { "Userspace tsnet" }
+                            } else {
+                                "Userspace tsnet"
+                            }
+                            SettingsPane(
+                                themeMode = themeMode,
+                                onThemeMode = { mode ->
+                                    themeMode = mode
+                                    AppearancePreferences.setThemeMode(container.keyValueStore, mode)
+                                },
+                                colourTheme = colourTheme,
+                                onColourTheme = { theme ->
+                                    colourTheme = theme
+                                    AppearancePreferences.setColourTheme(container.keyValueStore, theme)
+                                },
+                                vaultUnlocked = vaultCapabilities.isUnlocked,
+                                vaultIdleMinutes = container.keyValueStore.getInt(
+                                    "vaultIdleLockMinutes", DesktopMasterKeyProvider.DEFAULT_IDLE_LOCK_MINUTES,
+                                ),
+                                onLockVault = { masterKey.lock() },
+                                onVaultIdleMinutesChange = { minutes ->
+                                    container.keyValueStore.putInt("vaultIdleLockMinutes", minutes)
+                                },
+                                tailnetSummary = tailnetSummaryText,
+                                tailnetBadge = tailnetBadgeText,
+                                tailnetBadgeOk = tailscaleStatus.isRunning,
+                                terminalSummary = terminalSummaryText,
+                                notificationsSummary = notificationsSummaryText,
+                                notificationsBadge = notificationsBadgeText,
+                                notificationsBadgeOk = notificationsBadgeText != null,
+                                codingAgentsSummary = "$enabledAgentCount enabled · ${defaultKeyBarDeck.label} deck",
+                                aiSummary = aiSummaryText,
+                                tailnet = {
+                                    TailscalePanel(
+                                        backend = tailscaleBackend,
+                                        linkOpener = container.platformLinkOpener,
+                                        prefs = container.keyValueStore,
+                                        onBrowsePeers = { showTailnetPeers = true },
+                                        showHeader = false,
+                                    )
+                                },
+                                terminal = {
+                                    TerminalSettingsSection(
+                                        profile = terminalProfile,
+                                        scheme = colorScheme,
+                                        onSaveProfile = ::saveTerminalProfile,
+                                        onSaveScheme = ::saveColorScheme,
+                                        onApply = ::applyTerminalAppearance,
+                                        prefs = container.keyValueStore,
+                                        quickBarVisible = quickBarVisible,
+                                        onToggleQuickBar = ::toggleQuickBar,
+                                        exactSchemeColours = exactSchemeColours,
+                                        onExactSchemeColoursChange = { enabled ->
+                                            exactSchemeColours = enabled
+                                            AppearancePreferences.setExactSchemeColours(container.keyValueStore, enabled)
+                                            applyTerminalAppearance()
+                                        },
+                                        voiceSection = {
+                                            VoiceSttSettingsSection(
+                                                prefs = container.keyValueStore,
+                                                onSaveApiKey = { key -> voiceKeyStore.save(key) },
+                                                showHeader = true,
+                                                modelsDir = dataDir.resolve("whisper"),
+                                                installBinDir = File(System.getProperty("user.home", "."), ".local/bin"),
+                                                clipboard = container.platformClipboard,
+                                                audioRecorder = audioRecorder,
+                                                sttBackend = sttBackend,
+                                                onConfigSaved = { voiceConfigVersion++ },
+                                            )
+                                        },
+                                    )
+                                },
+                                notifications = {
+                                    DesktopNotificationsSettingsSection(
+                                        prefs = container.keyValueStore,
+                                        notifier = desktopNotifier,
+                                        ntfyClient = ntfyClient,
+                                        onSaveNtfyToken = { token -> ntfyTokenStore.save(token) },
+                                        onClearNtfyToken = { ntfyTokenStore.clear() },
+                                        hasStoredNtfyToken = ntfyTokenStore.exists(),
+                                        onChanged = { notificationsVersion++ },
+                                    )
+                                },
+                                codingAgents = {
+                                    CodingAgentsSettingsSection(
+                                        prefs = container.keyValueStore,
+                                        defaultDeck = defaultKeyBarDeck,
+                                        onDefaultDeckChange = { deck ->
+                                            defaultKeyBarDeck = deck
+                                            SessionLayoutPreferences.setDefaultKeyBarDeck(container.keyValueStore, deck)
+                                        },
+                                        showHeader = false,
+                                    )
+                                },
+                                ai = {
+                                    AiSettingsPanel(
+                                        prefs = container.keyValueStore,
+                                        onSaveApiKey = { key -> aiKeyStore.save(key) },
+                                        showHeader = false,
+                                        hasStoredApiKey = aiKeyStore.exists(),
+                                        onClearApiKey = { aiKeyStore.clear() },
+                                        onOpenUrl = { url -> scope.launch { container.platformLinkOpener.openExternalUrl(url) } },
+                                        onConnectOpenRouter = {
+                                            io.github.lordofpolls.shellwave.core.ai.OpenRouterOAuthFlow.authenticate(
+                                                openBrowser = { url -> container.platformLinkOpener.openExternalUrl(url) },
+                                            )
+                                        },
+                                        onTestConnection = { cfg, candidateKey ->
+                                            val key = candidateKey ?: withContext(Dispatchers.IO) { aiKeyStore.load() }
+                                            io.github.lordofpolls.shellwave.core.ai.AiConnectionTester.testConnection(cfg, key)
+                                        },
+                                        vaultLocked = vaultLocked,
+                                        onUnlockVault = {
+                                            pendingVaultAction = null
+                                            unlockError = null
+                                            showVaultUnlockDialog = true
+                                        },
+                                        onChanged = { aiSettingsVersion++ },
+                                    )
+                                },
+                                onExportConfig = { scope.launch { runCatching { exportConfig() } } },
+                                onImportConfig = { scope.launch { runCatching { importConfig() } } },
+                                onShowShortcuts = { showShortcuts = true },
+                                onShowAbout = { showAbout = true },
+                                showHeader = !integratedHeaderBar,
+                                integratedHeaderBar = integratedHeaderBar,
+                                onIntegratedHeaderBarChange = { enabled ->
+                                    integratedHeaderBar = enabled
+                                    container.keyValueStore.putBoolean("window.integratedHeaderBar", enabled)
+                                },
+                                uiScaleOption = uiScaleOption,
+                                onUiScaleOptionChange = { option ->
+                                    uiScaleOption = option
+                                    container.keyValueStore.putString("window.uiScale", option)
+                                },
+                                vaultUseSystemKeyring = vaultUseSystemKeyring,
+                                onVaultUseSystemKeyringChange = ::handleToggleSystemKeyring,
+                                vaultUsingSystemKeyring = vaultCapabilities.mode == io.github.lordofpolls.shellwave.core.crypto.VaultUnlockMode.PORTAL_AUTO_UNLOCK,
+                                vaultSystemKeyringAvailable = keyringAvailable,
+                                vaultPromptOnStartup = vaultPromptOnStartup,
+                                onVaultPromptOnStartupChange = { enabled ->
+                                    vaultPromptOnStartup = enabled
+                                    container.keyValueStore.putBoolean("vault.promptOnStartup", enabled)
+                                },
+                                onUnlockVault = {
+                                    pendingVaultAction = null
+                                    unlockError = null
+                                    showVaultUnlockDialog = true
+                                },
+                                defaultResilientSession = defaultResilientSession,
+                                onDefaultResilientSessionChange = { enabled ->
+                                    defaultResilientSession = enabled
+                                    container.keyValueStore.putBoolean("host.defaultResilientSession", enabled)
+                                },
+                                onOpenKnownHosts = { showKnownHosts = true },
+                            )
+                        }
                     }
                 },
                 content = {
                     Column(Modifier.fillMaxSize()) {
-                        if (tabs.isNotEmpty()) {
+                        if (!integratedHeaderBar && tabs.isNotEmpty()) {
                             DesktopTabStrip(
                                 tabs = stripTabs,
                                 selectedId = selectedTabId,
@@ -975,6 +1705,13 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                         quickBarVisible = quickBarVisible,
                                         quickBarKeys = quickBarKeys,
                                         quickBarRows = quickBarRowCount,
+                                        hasCustomKeyBarLayout = hasCustomKeyBarLayout,
+                                        defaultDeck = defaultKeyBarDeck,
+                                        prefs = container.keyValueStore,
+                                        textBackend = textBackend,
+                                        audioRecorder = audioRecorder,
+                                        sttBackend = sttBackend,
+                                        fileTransfer = container.platformFileTransfer,
                                         onToggleQuickBar = ::toggleQuickBar,
                                         clipboard = container.platformClipboard,
                                         linkOpener = container.platformLinkOpener,
@@ -991,12 +1728,33 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                                 selectedTabId = tabs[(idx + dir).mod(tabs.size)].id
                                             }
                                         },
-                                        onUserActivity = { masterKey.recordUserActivity() },
+                                        onUserActivity = ::recordUserActivity,
                                         onEditRemoteFile = {
                                             editTabId = selected.id
                                             showEditPathPrompt = true
                                         },
                                         onBrowseFiles = { browseTabId = selected.id },
+                                        tailscaleBackend = tailscaleBackend,
+                                        selectionColor = colorScheme.selectionHighlightColor(),
+                                        onOpenRemotePath = { path ->
+                                            editTabId = selected.id
+                                            scope.launch {
+                                                val buffer = java.io.ByteArrayOutputStream()
+                                                selected.session.downloadFile(
+                                                    path,
+                                                    io.github.lordofpolls.shellwave.platform.LocalSaveRef(
+                                                        displayName = path.substringAfterLast('/').ifBlank { "file" },
+                                                        opener = { buffer },
+                                                    ),
+                                                ).fold(
+                                                    onSuccess = {
+                                                        editRemotePath = path
+                                                        editRemoteText = buffer.toString(Charsets.UTF_8.name())
+                                                    },
+                                                    onFailure = { editorError = "Download failed: ${it.message}" },
+                                                )
+                                            }
+                                        },
                                     )
                                 }
                                 androidx.compose.foundation.layout.Box(
@@ -1011,6 +1769,13 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                         quickBarVisible = quickBarVisible,
                                         quickBarKeys = quickBarKeys,
                                         quickBarRows = quickBarRowCount,
+                                        hasCustomKeyBarLayout = hasCustomKeyBarLayout,
+                                        defaultDeck = defaultKeyBarDeck,
+                                        prefs = container.keyValueStore,
+                                        textBackend = textBackend,
+                                        audioRecorder = audioRecorder,
+                                        sttBackend = sttBackend,
+                                        fileTransfer = container.platformFileTransfer,
                                         onToggleQuickBar = ::toggleQuickBar,
                                         clipboard = container.platformClipboard,
                                         linkOpener = container.platformLinkOpener,
@@ -1027,12 +1792,33 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                                 selectedTabId = tabs[(idx + dir).mod(tabs.size)].id
                                             }
                                         },
-                                        onUserActivity = { masterKey.recordUserActivity() },
+                                        onUserActivity = ::recordUserActivity,
                                         onEditRemoteFile = {
                                             editTabId = splitTab.id
                                             showEditPathPrompt = true
                                         },
                                         onBrowseFiles = { browseTabId = splitTab.id },
+                                        tailscaleBackend = tailscaleBackend,
+                                        selectionColor = colorScheme.selectionHighlightColor(),
+                                        onOpenRemotePath = { path ->
+                                            editTabId = splitTab.id
+                                            scope.launch {
+                                                val buffer = java.io.ByteArrayOutputStream()
+                                                splitTab.session.downloadFile(
+                                                    path,
+                                                    io.github.lordofpolls.shellwave.platform.LocalSaveRef(
+                                                        displayName = path.substringAfterLast('/').ifBlank { "file" },
+                                                        opener = { buffer },
+                                                    ),
+                                                ).fold(
+                                                    onSuccess = {
+                                                        editRemotePath = path
+                                                        editRemoteText = buffer.toString(Charsets.UTF_8.name())
+                                                    },
+                                                    onFailure = { editorError = "Download failed: ${it.message}" },
+                                                )
+                                            }
+                                        },
                                     )
                                 }
                             }
@@ -1044,6 +1830,13 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                 quickBarVisible = quickBarVisible,
                                 quickBarKeys = quickBarKeys,
                                 quickBarRows = quickBarRowCount,
+                                hasCustomKeyBarLayout = hasCustomKeyBarLayout,
+                                defaultDeck = defaultKeyBarDeck,
+                                prefs = container.keyValueStore,
+                                textBackend = textBackend,
+                                audioRecorder = audioRecorder,
+                                sttBackend = sttBackend,
+                                fileTransfer = container.platformFileTransfer,
                                 onToggleQuickBar = ::toggleQuickBar,
                                 clipboard = container.platformClipboard,
                                 linkOpener = container.platformLinkOpener,
@@ -1060,12 +1853,33 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                         selectedTabId = tabs[(idx + dir).mod(tabs.size)].id
                                     }
                                 },
-                                onUserActivity = { masterKey.recordUserActivity() },
+                                onUserActivity = ::recordUserActivity,
                                 onEditRemoteFile = {
                                     editTabId = selected.id
                                     showEditPathPrompt = true
                                 },
                                 onBrowseFiles = { browseTabId = selected.id },
+                                tailscaleBackend = tailscaleBackend,
+                                selectionColor = colorScheme.selectionHighlightColor(),
+                                onOpenRemotePath = { path ->
+                                    editTabId = selected.id
+                                    scope.launch {
+                                        val buffer = java.io.ByteArrayOutputStream()
+                                        selected.session.downloadFile(
+                                            path,
+                                            io.github.lordofpolls.shellwave.platform.LocalSaveRef(
+                                                displayName = path.substringAfterLast('/').ifBlank { "file" },
+                                                opener = { buffer },
+                                            ),
+                                        ).fold(
+                                            onSuccess = {
+                                                editRemotePath = path
+                                                editRemoteText = buffer.toString(Charsets.UTF_8.name())
+                                            },
+                                            onFailure = { editorError = "Download failed: ${it.message}" },
+                                        )
+                                    }
+                                },
                             )
                         }
                     }
@@ -1074,14 +1888,21 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
 
 
             if (showHostEditor) {
+                val editingTs = editingHost?.let { hostTailscaleConfig(it.id) } ?: HostTailscaleConfig()
+                val editingStartup = editingHost?.let {
+                    HostStartupPreferences.get(container.keyValueStore, it.id)
+                } ?: HostStartupConfig()
                 io.github.lordofpolls.shellwave.feature.host.HostEditorDialog(
                     initial = editingHost,
                     initialGroupName = editingHost?.groupId?.let { gid ->
                         groups.firstOrNull { it.id == gid }?.name ?: ""
                     } ?: "",
-                    initialUseTailscale = editingHost?.let {
-                        container.keyValueStore.getBoolean("host.${it.id}.useTailscale", false)
-                    } ?: false,
+                    initialUseTailscale = editingTs.useTailscale,
+                    initialUseTailscaleSsh = editingTs.useTailscaleSsh,
+                    initialResilientSession = editingHost?.resilientSession ?: defaultResilientSession,
+                    initialStartupConfig = editingStartup,
+                    initialColor = editingHost?.color,
+                    initialMacAddress = editingHost?.macAddress.orEmpty(),
                     onDismiss = {
                         showHostEditor = false
                         editingHost = null
@@ -1092,11 +1913,77 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                         editingHost = null
                         scope.launch {
                             runCatching { saveHostDraft(draft, existing) }.onFailure {
-                                unlockDismissedForState = ""
+                                pendingVaultAction = if (!masterKey.capabilities.value.isUnlocked) {
+                                    PendingVaultAction.SaveHostDraft(draft, existing)
+                                } else {
+                                    null
+                                }
                                 unlockError = "Vault is locked — unlock it to save this host."
+                                showVaultUnlockDialog = true
                             }
                         }
                     },
+                )
+            }
+
+            if (showTailnetPeers) {
+                var pendingPeerResilient by remember { mutableStateOf(defaultResilientSession) }
+                DesktopTailnetPeersDialog(
+                    backend = tailscaleBackend,
+                    prefs = container.keyValueStore,
+                    clipboard = container.platformClipboard,
+                    linkOpener = container.platformLinkOpener,
+                    defaultResilientSession = defaultResilientSession,
+                    onResilientSelectionChanged = { pendingPeerResilient = it },
+                    onConnectPeer = { hostname, port, username, useTailscaleSsh, password ->
+                        val auth = if (useTailscaleSsh) {
+                            AuthMethod.TailscaleSsh
+                        } else {
+                            AuthMethod.Password(password)
+                        }
+                        openSession(
+                            label = hostname,
+                            hostname = hostname,
+                            port = port,
+                            username = username,
+                            auth = auth,
+                            useTailscale = true,
+                            resilientSession = pendingPeerResilient,
+                        )
+                    },
+                    onSavePeer = { label, hostname, port, username, useTailscaleSsh, password ->
+                        runCatching {
+                            saveHostDraft(
+                                io.github.lordofpolls.shellwave.feature.host.SharedHostDraft(
+                                    label = label,
+                                    hostname = hostname,
+                                    port = port,
+                                    username = username,
+                                    authType = if (useTailscaleSsh) {
+                                        CredentialType.KEYBOARD_INTERACTIVE
+                                    } else {
+                                        CredentialType.PASSWORD
+                                    },
+                                    password = password,
+                                    keyPath = "",
+                                    passphrase = "",
+                                    groupName = "",
+                                    useTailscale = true,
+                                    useTailscaleSsh = useTailscaleSsh,
+                                    resilientSession = pendingPeerResilient,
+                                ),
+                                existing = null,
+                            )
+                        }
+                    },
+                    onDismiss = { showTailnetPeers = false },
+                )
+            }
+
+            if (showKnownHosts) {
+                io.github.lordofpolls.shellwave.desktop.ui.DesktopKnownHostsDialog(
+                    knownHostsFile = dataDir.resolve("known_hosts"),
+                    onDismiss = { showKnownHosts = false },
                 )
             }
 
@@ -1125,6 +2012,8 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                             scope.launch {
                                 withContext(Dispatchers.IO) {
                                     container.hostDao.delete(victim)
+                                    TailscalePreferences.clearHostConfig(container.keyValueStore, victim.id)
+                                    container.keyValueStore.remove("host.${victim.id}.useTailscale")
                                     if (container.hostDao.countHostsUsingCredential(victim.credentialId) == 0) {
                                         container.credentialDao.getById(victim.credentialId)?.let {
                                             container.credentialDao.delete(it)
@@ -1142,6 +2031,31 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
 
             if (showEditPathPrompt) {
                 var pathText by remember { mutableStateOf("") }
+                fun submitRemotePath() {
+                    if (pathText.isBlank()) return
+                    val tab = tabs.firstOrNull { it.id == editTabId }
+                    val path = pathText.trim()
+                    showEditPathPrompt = false
+                    if (tab != null) {
+                        scope.launch {
+                            val buffer = java.io.ByteArrayOutputStream()
+                            val result = tab.session.downloadFile(
+                                path,
+                                io.github.lordofpolls.shellwave.platform.LocalSaveRef(
+                                    displayName = path.substringAfterLast('/').ifBlank { "file" },
+                                    opener = { buffer },
+                                ),
+                            )
+                            result.fold(
+                                onSuccess = {
+                                    editRemotePath = path
+                                    editRemoteText = buffer.toString(Charsets.UTF_8.name())
+                                },
+                                onFailure = { editorError = "Download failed: ${it.message}" },
+                            )
+                        }
+                    }
+                }
                 AlertDialog(
                     onDismissRequest = { showEditPathPrompt = false },
                     title = { Text("Open remote file") },
@@ -1151,35 +2065,14 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                             onValueChange = { pathText = it },
                             label = "Remote path",
                             placeholder = "/etc/hosts or ~/notes.txt",
+                            autoFocus = true,
+                            onSubmit = ::submitRemotePath,
                         )
                     },
                     confirmButton = {
                         TextButton(
                             enabled = pathText.isNotBlank(),
-                            onClick = {
-                                val tab = tabs.firstOrNull { it.id == editTabId }
-                                val path = pathText.trim()
-                                showEditPathPrompt = false
-                                if (tab != null) {
-                                    scope.launch {
-                                        val buffer = java.io.ByteArrayOutputStream()
-                                        val result = tab.session.downloadFile(
-                                            path,
-                                            io.github.lordofpolls.shellwave.platform.LocalSaveRef(
-                                                displayName = path.substringAfterLast('/').ifBlank { "file" },
-                                                opener = { buffer },
-                                            ),
-                                        )
-                                        result.fold(
-                                            onSuccess = {
-                                                editRemotePath = path
-                                                editRemoteText = buffer.toString(Charsets.UTF_8.name())
-                                            },
-                                            onFailure = { editorError = "Download failed: ${it.message}" },
-                                        )
-                                    }
-                                }
-                            },
+                            onClick = ::submitRemotePath,
                         ) { Text("Open") }
                     },
                     dismissButton = {
@@ -1250,6 +2143,10 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                 ShortcutRow("Close tab", "Ctrl+Shift+W")
                                 ShortcutRow("Cycle tabs", "Ctrl+Tab / Ctrl+Shift+Tab")
                                 ShortcutRow("Toggle quick bar", "Ctrl+Shift+K")
+                                ShortcutRow("Search terminal", "Ctrl+Shift+F")
+                                ShortcutRow("Agent side pane", "Ctrl+Shift+R")
+                                ShortcutRow("Focus prompt composer", "Ctrl+Shift+P")
+                                ShortcutRow("Microphone voice input", "Ctrl+Shift+M")
                                 ShortcutRow("Font zoom / reset", "Ctrl+= / Ctrl+- / Ctrl+0")
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1262,7 +2159,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                 SectionLabel("Mouse")
                                 Text(
                                     "Drag to select (copies to PRIMARY), double-click word, triple-click line, " +
-                                        "middle-click pastes PRIMARY, Ctrl+click opens links, right-click menu.",
+                                        "middle-click pastes PRIMARY, Ctrl+click opens links (with automatic Tailscale preview / OAuth localhost tunneling), right-click menu.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1353,16 +2250,72 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                 )
             }
 
-            // Master-key unlock/setup (T034): shown while the passphrase vault is locked or
-            // uninitialized, until dismissed for this exact state (a later lock re-shows it).
+            // Master-key unlock/setup (T034): lazy by default (opens on demand when saving or
+            // connecting with a sealed credential, or when migrating to system keyring).
             val vaultStateKey = "${vaultCapabilities.mode}-${vaultCapabilities.lockState}"
-            val vaultLocked = vaultCapabilities.requiresSetup ||
-                (vaultCapabilities.mode == io.github.lordofpolls.shellwave.core.crypto.VaultUnlockMode.PASSPHRASE &&
-                    !vaultCapabilities.isUnlocked)
-            if (vaultLocked && unlockDismissedForState != vaultStateKey) {
+            if (showVaultUnlockDialog && vaultLocked) {
                 var vaultPassword by remember(vaultStateKey) { mutableStateOf("") }
+                var unlocking by remember(vaultStateKey) { mutableStateOf(false) }
+                fun submitVaultUnlock() {
+                    if (vaultPassword.isEmpty() || unlocking) return
+                    val pw = vaultPassword.toCharArray()
+                    val action = pendingVaultAction
+                    vaultPassword = ""
+                    unlocking = true
+                    scope.launch {
+                        try {
+                            masterKey.unlockWithPassphrase(pw).fold(
+                                onSuccess = {
+                                    unlockError = null
+                                    when (action) {
+                                        is PendingVaultAction.MigrateKeyring -> {
+                                            runCatching { migrateVaultToSystemKeyring() }
+                                                .onSuccess {
+                                                    pendingVaultAction = null
+                                                    showVaultUnlockDialog = false
+                                                }
+                                                .onFailure { err ->
+                                                    unlockError = "Migration failed: ${err.message}"
+                                                }
+                                        }
+                                        is PendingVaultAction.ConnectHost -> {
+                                            pendingVaultAction = null
+                                            showVaultUnlockDialog = false
+                                            connectHost(action.host)
+                                        }
+                                        is PendingVaultAction.SaveHostDraft -> {
+                                            pendingVaultAction = null
+                                            showVaultUnlockDialog = false
+                                            runCatching { saveHostDraft(action.draft, action.existing) }.onFailure {
+                                                pendingVaultAction = if (!masterKey.capabilities.value.isUnlocked) {
+                                                    action
+                                                } else {
+                                                    null
+                                                }
+                                                unlockError = "Could not save host: ${it.message}"
+                                                showVaultUnlockDialog = true
+                                            }
+                                        }
+                                        null -> {
+                                            showVaultUnlockDialog = false
+                                        }
+                                    }
+                                },
+                                onFailure = {
+                                    unlockError = "Could not unlock: ${it.message}"
+                                },
+                            )
+                        } finally {
+                            pw.fill('\u0000')
+                            unlocking = false
+                        }
+                    }
+                }
                 AlertDialog(
-                    onDismissRequest = { unlockDismissedForState = vaultStateKey },
+                    onDismissRequest = {
+                        showVaultUnlockDialog = false
+                        pendingVaultAction = null
+                    },
                     title = {
                         Text(
                             if (vaultCapabilities.requiresSetup) "Create master passphrase"
@@ -1372,12 +2325,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
-                                if (vaultCapabilities.requiresSetup) {
-                                    "No Secret Portal was found, so credentials are sealed with " +
-                                        "a master passphrase (Argon2id). Choose one — it is not stored."
-                                } else {
-                                    "Enter your master passphrase to unlock saved credentials."
-                                },
+                                vaultUnlockDescription(pendingVaultAction, vaultCapabilities.requiresSetup),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             DesktopTextField(
@@ -1387,38 +2335,49 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                 password = true,
                                 isError = unlockError != null,
                                 supportingText = unlockError,
+                                autoFocus = true,
+                                onSubmit = ::submitVaultUnlock,
                             )
                         }
                     },
                     confirmButton = {
                         TextButton(
-                            enabled = vaultPassword.isNotEmpty(),
-                            onClick = {
-                                val pw = vaultPassword.toCharArray()
-                                vaultPassword = ""
-                                scope.launch {
-                                    masterKey.unlockWithPassphrase(pw).fold(
-                                        onSuccess = {
-                                            unlockError = null
-                                            unlockDismissedForState = vaultStateKey
-                                        },
-                                        onFailure = {
-                                            unlockError = "Could not unlock: ${it.message}"
-                                        },
-                                    )
-                                    pw.fill('\u0000')
-                                }
-                            },
-                        ) { Text(if (vaultCapabilities.requiresSetup) "Create & unlock" else "Unlock") }
+                            enabled = vaultPassword.isNotEmpty() && !unlocking,
+                            onClick = ::submitVaultUnlock,
+                        ) { Text(vaultUnlockConfirmLabel(pendingVaultAction, vaultCapabilities.requiresSetup)) }
                     },
                     dismissButton = {
-                        TextButton(onClick = { unlockDismissedForState = vaultStateKey }) { Text("Not now") }
+                        TextButton(onClick = {
+                            showVaultUnlockDialog = false
+                            pendingVaultAction = null
+                        }) { Text("Not now") }
                     },
                 )
             }
 
             passwordPromptFor?.let { host ->
                 var password by remember { mutableStateOf("") }
+                fun submitHostPassword() {
+                    passwords[host.id] = password
+                    passwordPromptFor = null
+                    // Upgrade the legacy row in place so the next connect needs no prompt.
+                    scope.launch {
+                        runCatching {
+                            val credential = withContext(Dispatchers.IO) {
+                                container.credentialDao.getById(host.credentialId)
+                            }
+                            if (credential != null) {
+                                withContext(Dispatchers.IO) {
+                                    credentialResolver.sealIntoExisting(
+                                        credential,
+                                        password.toByteArray(Charsets.UTF_8),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    connect(host, AuthMethod.Password(password))
+                }
                 AlertDialog(
                     onDismissRequest = { passwordPromptFor = null },
                     title = { Text("Password for ${host.username}@${host.hostname}") },
@@ -1429,30 +2388,12 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                             label = "Password",
                             password = true,
                             supportingText = "Sealed into the vault on connect.",
+                            autoFocus = true,
+                            onSubmit = ::submitHostPassword,
                         )
                     },
                     confirmButton = {
-                        TextButton(onClick = {
-                            passwords[host.id] = password
-                            passwordPromptFor = null
-                            // Upgrade the legacy row in place so the next connect needs no prompt.
-                            scope.launch {
-                                runCatching {
-                                    val credential = withContext(Dispatchers.IO) {
-                                        container.credentialDao.getById(host.credentialId)
-                                    }
-                                    if (credential != null) {
-                                        withContext(Dispatchers.IO) {
-                                            credentialResolver.sealIntoExisting(
-                                                credential,
-                                                password.toByteArray(Charsets.UTF_8),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            connect(host, AuthMethod.Password(password))
-                        }) { Text("Connect") }
+                        TextButton(onClick = ::submitHostPassword) { Text("Connect") }
                     },
                     dismissButton = {
                         TextButton(onClick = { passwordPromptFor = null }) { Text("Cancel") }
@@ -1515,7 +2456,13 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     },
                 )
             }
+            DesktopUndecoratedResizeOverlay(
+                window = awtWindowRef.value,
+                enabled = integratedHeaderBar && !isMaximized,
+            )
+            }
         }
+    }
     }
 }
 
@@ -1537,6 +2484,13 @@ private fun TerminalPaneForTab(
     quickBarVisible: Boolean,
     quickBarKeys: List<QuickBarKey>,
     quickBarRows: Int,
+    hasCustomKeyBarLayout: Boolean,
+    defaultDeck: DefaultKeyBarDeck,
+    prefs: io.github.lordofpolls.shellwave.platform.KeyValueStore,
+    textBackend: TextGenerationBackend,
+    audioRecorder: DesktopAudioRecorder,
+    sttBackend: SpeechToTextBackend,
+    fileTransfer: io.github.lordofpolls.shellwave.platform.PlatformFileTransfer,
     onToggleQuickBar: () -> Unit,
     clipboard: PlatformClipboard,
     linkOpener: io.github.lordofpolls.shellwave.platform.PlatformLinkOpener,
@@ -1547,6 +2501,9 @@ private fun TerminalPaneForTab(
     onUserActivity: () -> Unit = {},
     onEditRemoteFile: () -> Unit = {},
     onBrowseFiles: () -> Unit = {},
+    tailscaleBackend: TailscaleBackend? = null,
+    selectionColor: Int = 0x662196F3,
+    onOpenRemotePath: ((String) -> Unit)? = null,
 ) {
     DesktopTerminalView(
         session = tab.session,
@@ -1555,6 +2512,13 @@ private fun TerminalPaneForTab(
         quickBarVisible = quickBarVisible,
         quickBarKeys = quickBarKeys,
         quickBarRows = quickBarRows,
+        hasCustomKeyBarLayout = hasCustomKeyBarLayout,
+        defaultDeck = defaultDeck,
+        prefs = prefs,
+        textBackend = textBackend,
+        audioRecorder = audioRecorder,
+        sttBackend = sttBackend,
+        fileTransfer = fileTransfer,
         onToggleQuickBar = onToggleQuickBar,
         clipboard = clipboard,
         linkOpener = linkOpener,
@@ -1565,6 +2529,9 @@ private fun TerminalPaneForTab(
         onUserActivity = onUserActivity,
         onEditRemoteFile = onEditRemoteFile,
         onBrowseFiles = onBrowseFiles,
+        tailscaleBackend = tailscaleBackend,
+        selectionColor = selectionColor,
+        onOpenRemotePath = onOpenRemotePath,
     )
 }
 
@@ -1576,6 +2543,13 @@ private fun DesktopTerminalView(
     quickBarVisible: Boolean,
     quickBarKeys: List<QuickBarKey>,
     quickBarRows: Int,
+    hasCustomKeyBarLayout: Boolean,
+    defaultDeck: DefaultKeyBarDeck,
+    prefs: io.github.lordofpolls.shellwave.platform.KeyValueStore,
+    textBackend: TextGenerationBackend,
+    audioRecorder: DesktopAudioRecorder,
+    sttBackend: SpeechToTextBackend,
+    fileTransfer: io.github.lordofpolls.shellwave.platform.PlatformFileTransfer,
     onToggleQuickBar: () -> Unit,
     clipboard: PlatformClipboard,
     linkOpener: io.github.lordofpolls.shellwave.platform.PlatformLinkOpener,
@@ -1586,6 +2560,9 @@ private fun DesktopTerminalView(
     onUserActivity: () -> Unit = {},
     onEditRemoteFile: () -> Unit = {},
     onBrowseFiles: () -> Unit = {},
+    tailscaleBackend: TailscaleBackend? = null,
+    selectionColor: Int = 0x662196F3,
+    onOpenRemotePath: ((String) -> Unit)? = null,
 ) {
     DisposableEffect(session) {
         onDispose { /* session lifecycle owned by tab close / window exit */ }
@@ -1603,15 +2580,17 @@ private fun DesktopTerminalView(
             bellVisible = false
         }
     }
-    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer(cacheSize = 256)
     val fontFamily = TerminalFontFamily.fromStored(profile.fontFamily).asComposeFontFamily()
     val renderer = remember(profile.lineHeightMultiplier) {
         io.github.lordofpolls.shellwave.terminal.DrawScopeTerminalRenderer(profile.lineHeightMultiplier)
     }
-    val textStyle = androidx.compose.ui.text.TextStyle(
-        fontSize = fontSizeSp.sp,
-        fontFamily = fontFamily,
-    )
+    val textStyle = remember(fontSizeSp, fontFamily) {
+        androidx.compose.ui.text.TextStyle(
+            fontSize = fontSizeSp.sp,
+            fontFamily = fontFamily,
+        )
+    }
     // Quick-bar latches: one-shot modifiers for the next key from the bar OR the physical
     // keyboard (Android's latch rule, SessionsScreen:917-940). Hidden bar or dead session
     // clears them, Android's keyBarHidden LaunchedEffect.
@@ -1628,8 +2607,285 @@ private fun DesktopTerminalView(
 
     val focusRequester = remember(session) { FocusRequester() }
     var topRow by remember(session) { mutableStateOf(0) }
-    var lastGrid by remember(session) { mutableStateOf(80 to 24) }
+    var pendingGrid by remember(session) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var appliedGrid by remember(session) { mutableStateOf<Pair<Int, Int>?>(null) }
+    LaunchedEffect(session, pendingGrid) {
+        val target = pendingGrid ?: return@LaunchedEffect
+        if (target == appliedGrid) return@LaunchedEffect
+        kotlinx.coroutines.delay(160L)
+        appliedGrid = target
+        session.resize(target.first, target.second)
+    }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var sidePaneWidth by remember { mutableStateOf(340.dp) }
     val scope = rememberCoroutineScope()
+
+    val osc8Links by session.osc8Links.collectAsState()
+    val activeEphemeralPorts by session.activeEphemeralPorts.collectAsState()
+    val tsStatus by (tailscaleBackend?.status ?: remember { kotlinx.coroutines.flow.MutableStateFlow(io.github.lordofpolls.shellwave.core.net.BackendTailscaleStatus()) }).collectAsState()
+    val tsPeers by (tailscaleBackend?.peers ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList()) }).collectAsState()
+    val tsForwards by (tailscaleBackend?.forwards ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList()) }).collectAsState()
+
+    var visibleLinks by remember(session) { mutableStateOf<List<TerminalLink>>(emptyList()) }
+    var searchOpen by remember(session) { mutableStateOf(false) }
+    var searchQuery by remember(session) { mutableStateOf("") }
+    var searchMatches by remember(session) { mutableStateOf<List<TerminalMatch>>(emptyList()) }
+    var activeSearchMatchIndex by remember(session) { mutableStateOf(0) }
+    var linksDialogOpen by remember(session) { mutableStateOf(false) }
+    var portsDialogOpen by remember(session) { mutableStateOf(false) }
+    var tmuxDialogOpen by remember(session) { mutableStateOf(false) }
+    var gitDiffDialogOpen by remember(session) { mutableStateOf(false) }
+    var linkActionTarget by remember(session) { mutableStateOf<TerminalLink?>(null) }
+    var statusToast by remember(session) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(statusToast) {
+        val current = statusToast ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(4_000L)
+        if (statusToast == current) statusToast = null
+    }
+    LaunchedEffect(frame, topRow, osc8Links, session) {
+        val emu = session.emulator ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(80L)
+        visibleLinks = runCatching { findVisibleUrlLinks(emu, topRow, osc8Links) }.getOrDefault(emptyList())
+    }
+    LaunchedEffect(searchOpen, searchQuery, frame, session) {
+        if (!searchOpen || searchQuery.isEmpty()) {
+            searchMatches = emptyList()
+            return@LaunchedEffect
+        }
+        val emu = session.emulator ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(60L)
+        val matches = runCatching { findMatches(collectTerminalRows(emu), searchQuery) }.getOrDefault(emptyList())
+        searchMatches = matches
+        if (activeSearchMatchIndex >= matches.size) activeSearchMatchIndex = 0
+    }
+
+    fun jumpToMatch(index: Int) {
+        val emu = session.emulator ?: return
+        val match = searchMatches.getOrNull(index) ?: return
+        val extRow = externalRowAt(emu, match.row)
+        val maxScrollback = emu.screen?.activeTranscriptRows ?: 0
+        topRow = (extRow - emu.mRows / 2).coerceIn(-maxScrollback, 0)
+    }
+
+    fun isTailscaleUrl(url: String): Boolean {
+        if (!tsStatus.isRunning) return false
+        return parseTailscaleWebTarget(url) { host ->
+            isTailscaleRoutableHost(host, tsPeers, tsStatus.tailnetName)
+        } != null
+    }
+
+    fun openTailscalePreview(target: io.github.lordofpolls.shellwave.core.net.TailscaleWebTarget) {
+        val backend = tailscaleBackend ?: return
+        scope.launch {
+            backend.startTcpForward(target.host, target.port).fold(
+                onSuccess = { localPort ->
+                    val rewritten = rewriteUrlToLoopback(target.originalUrl, localPort)
+                    linkOpener.openExternalUrl(rewritten)
+                    statusToast = "Tailscale preview: ${target.host}:${target.port} → 127.0.0.1:$localPort"
+                },
+                onFailure = { err ->
+                    statusToast = "Tailscale preview failed: ${err.message ?: "dial error"}"
+                },
+            )
+        }
+    }
+
+    fun tunnelAndOpen(url: String, port: Int) {
+        scope.launch {
+            session.startEphemeralLocalForward(port).fold(
+                onSuccess = {
+                    linkOpener.openExternalUrl(url)
+                    statusToast = "Tunneling localhost:$port over SSH"
+                },
+                onFailure = { err ->
+                    statusToast = "Could not forward localhost:$port: ${err.message ?: "bind failed"}"
+                },
+            )
+        }
+    }
+
+    fun handleSmartLinkClick(link: TerminalLink) {
+        if (link.type == LinkType.PATH) {
+            linkActionTarget = link
+            return
+        }
+        val url = if (link.type == LinkType.IP) "http://${link.text}" else link.text
+        if (link.type == LinkType.URL && tsStatus.isRunning) {
+            val tsTarget = parseTailscaleWebTarget(url) { host ->
+                isTailscaleRoutableHost(host, tsPeers, tsStatus.tailnetName)
+            }
+            if (tsTarget != null) {
+                openTailscalePreview(tsTarget)
+                return
+            }
+        }
+        if (link.type == LinkType.URL && status is DesktopSshSession.Status.Connected) {
+            val cb = detectLocalhostCallback(url)
+            if (cb != null) {
+                tunnelAndOpen(url, cb.port)
+                return
+            }
+        }
+        scope.launch {
+            if (!linkOpener.openExternalUrl(url)) {
+                statusToast = "Could not open link: $url"
+            }
+        }
+    }
+
+    fun resolveAndEditPath(rawPath: String) {
+        val openFn = onOpenRemotePath ?: return
+        if (rawPath.startsWith("/") || rawPath.startsWith("~")) {
+            openFn(rawPath)
+            return
+        }
+        scope.launch {
+            val emu = session.emulator
+            val tail = if (emu != null) withContext(Dispatchers.Main) {
+                TerminalTextSanitizer.extractCleanTail(emu, maxLines = 12)
+            } else ""
+            val hint = extractRemotePromptWorkingDir(tail)
+            val resolved = session.execCapture(buildRemoteResolveWorkingDirCommand(hint))
+            val cwd = resolved.stdout.trim().trimEnd('/')
+            openFn(if (cwd.isNotEmpty() && cwd != ".") "$cwd/$rawPath" else rawPath)
+        }
+    }
+
+    // Two-tier keybar, Robot menu, Prompt Composer, and Linux microphone voice state.
+    var agentDeckActive by remember(session, defaultDeck) {
+        mutableStateOf(defaultDeck == DefaultKeyBarDeck.AGENT)
+    }
+    var agentBarContext by remember(session) { mutableStateOf<AgentBarContext>(AgentBarContext.Default) }
+    var composerFocused by remember(session) { mutableStateOf(false) }
+    var composerDraft by remember(session) { mutableStateOf("") }
+    var composerExpanded by remember(session) { mutableStateOf(false) }
+    var composerFocusTrigger by remember(session) { mutableStateOf(0) }
+    var robotMenuOpen by remember(session) { mutableStateOf(false) }
+    var readableOutputOpen by remember(session) { mutableStateOf(false) }
+    var voiceListening by remember(session) { mutableStateOf(false) }
+    var voiceTranscribing by remember(session) { mutableStateOf(false) }
+    var voiceStatus by remember(session) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(frame, agentDeckActive, session) {
+        if (!agentDeckActive) return@LaunchedEffect
+        val emu = session.emulator ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(200L)
+        agentBarContext = detectAgentBarContext(
+            TerminalTextSanitizer.extractCleanTail(emu, maxLines = 18),
+        )
+    }
+    LaunchedEffect(voiceStatus) {
+        val current = voiceStatus ?: return@LaunchedEffect
+        if (!voiceListening && !voiceTranscribing && !current.startsWith("Listening")) {
+            kotlinx.coroutines.delay(4_000L)
+            if (voiceStatus == current) voiceStatus = null
+        }
+    }
+
+    fun sendQuickAction(text: String, sendEnter: Boolean) {
+        topRow = 0
+        val payload = if (sendEnter) "$text\r" else text
+        if (payload.isNotEmpty()) {
+            session.writeInput(payload.replace('\n', '\r').toByteArray(Charsets.UTF_8))
+        }
+        ctrlLatched = false
+        altLatched = false
+    }
+
+    fun sendRawControl(control: String) {
+        topRow = 0
+        if (control.isNotEmpty()) {
+            session.writeInput(control.toByteArray(Charsets.UTF_8))
+        }
+        ctrlLatched = false
+        altLatched = false
+    }
+
+    fun openComposerWith(initialText: String) {
+        if (initialText.isNotEmpty()) {
+            composerDraft = if (composerDraft.isBlank()) initialText else "$composerDraft $initialText"
+        }
+        composerFocusTrigger++
+    }
+
+    fun finishAndTranscribeVoice() {
+        if (!audioRecorder.isRecording) {
+            voiceListening = false
+            return
+        }
+        voiceListening = false
+        voiceTranscribing = true
+        voiceStatus = "Transcribing…"
+        scope.launch {
+            try {
+                val wavResult = withContext(Dispatchers.IO) { audioRecorder.stopRecording() }
+                val wavBytes = wavResult.getOrElse { err ->
+                    voiceStatus = "Mic error: ${err.message ?: "recording failed"}"
+                    return@launch
+                }
+                val transcriptResult = sttBackend.transcribe(wavBytes)
+                val spoken = transcriptResult.getOrElse { err ->
+                    voiceStatus = "STT error: ${err.message ?: "transcription failed"}"
+                    return@launch
+                }.trim()
+                if (spoken.isEmpty()) {
+                    voiceStatus = "No speech recognized"
+                    return@launch
+                }
+                val activeAgent = AgentCliPreferences.getSelectedAgent(prefs)
+                if (composerFocused || composerDraft.isNotBlank()) {
+                    val combined = if (composerDraft.isBlank()) spoken else "$composerDraft $spoken"
+                    composerDraft = PromptRefinerCore.applyVoiceMacros(combined, activeAgent)
+                    voiceStatus = null
+                } else {
+                    val quickReply = PromptRefinerCore.resolveVoiceQuickReply(spoken)
+                    if (quickReply != null) {
+                        sendQuickAction(quickReply, sendEnter = true)
+                        voiceStatus = "Sent voice reply: ${quickReply.ifEmpty { "Enter" }}"
+                    } else {
+                        composerDraft = PromptRefinerCore.applyVoiceMacros(spoken, activeAgent)
+                        composerFocusTrigger++
+                        voiceStatus = "Drafted from voice"
+                    }
+                }
+            } finally {
+                voiceTranscribing = false
+            }
+        }
+    }
+
+    fun toggleVoiceInput() {
+        if (voiceTranscribing) return
+        if (voiceListening || audioRecorder.isRecording) {
+            finishAndTranscribeVoice()
+        } else {
+            val started = audioRecorder.startRecording(
+                onAutoStop = {
+                    scope.launch(Dispatchers.Main) {
+                        if (voiceListening) finishAndTranscribeVoice()
+                    }
+                },
+            )
+            started.fold(
+                onSuccess = {
+                    voiceListening = true
+                    voiceStatus = "Listening… (click Mic or Ctrl+Shift+M to stop)"
+                },
+                onFailure = { err ->
+                    voiceListening = false
+                    voiceStatus = "Mic unavailable: ${err.message ?: "check PipeWire/PulseAudio"}"
+                },
+            )
+        }
+    }
+
+    fun pasteFromClipboard() {
+        clipboard.pasteText()?.let {
+            topRow = 0
+            session.writeInput(it.toByteArray(Charsets.UTF_8))
+        }
+    }
 
     // Android SessionsScreen.sendText/sendSpecialKey, verbatim semantics, as view-local helpers
     // so the quick bar and the physical-key path share them.
@@ -1669,140 +2925,508 @@ private fun DesktopTerminalView(
 
     LaunchedEffect(session) { runCatching { focusRequester.requestFocus() } }
 
-    Column(Modifier.fillMaxSize()) {
-        TerminalToolbar(
-            label = session.label,
-            status = status,
-            bellVisible = bellVisible,
-            onEditRemoteFile = onEditRemoteFile,
-            onBrowseFiles = onBrowseFiles,
-        )
-        BoxWithStatus(status, session.label)
-        androidx.compose.foundation.layout.Box(
-            Modifier
-                .weight(1f)
-                // Black, as on Android (`SessionsScreen`); the renderer paints the palette over it.
-                .background(Color.Black)
-                .focusRequester(focusRequester)
-                .focusable()
-                .onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    onUserActivity()
-                    val ctrl = event.isCtrlPressed
-                    val shift = event.isShiftPressed
-                    val alt = event.isAltPressed
-                    val key = event.key
-
-                    // App shortcuts: Ctrl+Shift+* and Ctrl+Tab only - never a bare PTY chord.
-                    if (ctrl && shift) {
-                        when (key) {
-                            Key.C -> {
-                                val emu = session.emulator
-                                if (emu != null) {
-                                    val text = emu.screen.getSelectedText(0, 0, emu.mColumns, emu.mRows).trimEnd()
-                                    clipboard.copyText(session.label, text)
-                                }
-                                return@onPreviewKeyEvent true
+    Row(
+        Modifier
+            .fillMaxSize()
+            .onSizeChanged { size ->
+                if (size.width == 0) return@onSizeChanged
+                val next = minOf(340.dp, with(density) { size.width.toDp() } * 0.45f).coerceAtLeast(240.dp)
+                if (next != sidePaneWidth) sidePaneWidth = next
+            },
+    ) {
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+                TerminalToolbar(
+                    label = session.label,
+                    status = status,
+                    bellVisible = bellVisible,
+                    agentPaneOpen = robotMenuOpen,
+                    onToggleAgentPane = { robotMenuOpen = !robotMenuOpen },
+                    onToggleSearch = { searchOpen = !searchOpen },
+                    onOpenLinks = { linksDialogOpen = true },
+                    onOpenListeningPorts = if (status is DesktopSshSession.Status.Connected) ({ portsDialogOpen = true }) else null,
+                    onOpenTmux = if (status is DesktopSshSession.Status.Connected) ({ tmuxDialogOpen = true }) else null,
+                    onOpenGitDiff = if (status is DesktopSshSession.Status.Connected) ({ gitDiffDialogOpen = true }) else null,
+                    onEditRemoteFile = onEditRemoteFile,
+                    onBrowseFiles = onBrowseFiles,
+                )
+                BoxWithStatus(status, session.label)
+                if (searchOpen) {
+                    DesktopTerminalSearchBar(
+                        query = searchQuery,
+                        onQueryChange = {
+                            searchQuery = it
+                            activeSearchMatchIndex = 0
+                        },
+                        matchCount = searchMatches.size,
+                        activeIndex = activeSearchMatchIndex.coerceIn(0, (searchMatches.size - 1).coerceAtLeast(0)),
+                        onPrevious = {
+                            if (searchMatches.isNotEmpty()) {
+                                activeSearchMatchIndex = (activeSearchMatchIndex - 1).mod(searchMatches.size)
+                                jumpToMatch(activeSearchMatchIndex)
                             }
-                            Key.V -> {
-                                clipboard.pasteText()?.let { session.writeInput(it.toByteArray(Charsets.UTF_8)) }
-                                return@onPreviewKeyEvent true
+                        },
+                        onNext = {
+                            if (searchMatches.isNotEmpty()) {
+                                activeSearchMatchIndex = (activeSearchMatchIndex + 1).mod(searchMatches.size)
+                                jumpToMatch(activeSearchMatchIndex)
                             }
-                            Key.T -> { onNewTab(); return@onPreviewKeyEvent true }
-                            Key.W -> { onCloseTab(); return@onPreviewKeyEvent true }
-                            Key.K -> { onToggleQuickBar(); return@onPreviewKeyEvent true }
-                            Key.Tab -> { onCycleTab(-1); return@onPreviewKeyEvent true }
-                            else -> Unit
-                        }
-                    }
-                    if (ctrl && !shift) {
-                        when (key) {
-                            Key.Tab -> { onCycleTab(1); return@onPreviewKeyEvent true }
-                            Key.Equals -> { onFontZoom(1f); return@onPreviewKeyEvent true }
-                            Key.Minus -> { onFontZoom(-1f); return@onPreviewKeyEvent true }
-                            Key.Zero -> { onFontZoom(profile.fontSizeSp - fontSizeSp); return@onPreviewKeyEvent true }
-                            else -> Unit
-                        }
-                    }
-
-                    // A latched quick-bar modifier applies to the next physical key too, and both
-                    // latches are spent by whichever key arrives first (mouse or keyboard).
-                    val effectiveCtrl = ctrl || ctrlLatched
-                    val effectiveAlt = alt || altLatched
-                    val emu = session.emulator ?: return@onPreviewKeyEvent false
-                    val bytes = DesktopKeyCapture.ptyBytes(
-                        key = key,
-                        ctrl = effectiveCtrl,
-                        alt = effectiveAlt,
-                        shift = shift,
-                        nativeCodePoint = event.utf16CodePoint,
-                        cursorApp = emu.isCursorKeysApplicationMode,
-                        keypadApp = emu.isKeypadApplicationMode,
-                    ) ?: return@onPreviewKeyEvent false
-                    topRow = 0 // typing always returns to the live bottom, like every terminal
-                    ctrlLatched = false
-                    altLatched = false
-                    session.writeInput(bytes)
-                    true
+                        },
+                        onClose = {
+                            searchOpen = false
+                            searchQuery = ""
+                            searchMatches = emptyList()
+                            runCatching { focusRequester.requestFocus() }
+                        },
+                    )
                 }
-                .onSizeChanged { size ->
-                    if (size.width == 0 || size.height == 0) return@onSizeChanged
-                    val metrics = renderer.metrics(measurer, textStyle)
-                    val grid = renderer.gridSize(metrics, size.width.toFloat(), size.height.toFloat())
-                    if (grid != lastGrid) {
-                        lastGrid = grid
-                        session.resize(grid.first, grid.second)
-                    }
-                },
-        ) {
-            Canvas(Modifier.fillMaxSize()) {
-                @Suppress("UNUSED_EXPRESSION")
-                frame // read in draw phase: redraws without recomposing on new output
-                val emu = session.emulator ?: return@Canvas
-                with(renderer) { render(emu, measurer, textStyle, topRow = topRow) }
-            }
-            io.github.lordofpolls.shellwave.terminal.DesktopTerminalPointerOverlay(
-                emulatorProvider = { session.emulator },
-                fontWidthPx = renderer.metrics(measurer, textStyle).fontWidth,
-                lineHeightPx = renderer.metrics(measurer, textStyle).lineHeight,
-                clipboard = clipboard,
-                linkOpener = linkOpener,
-                osc8Links = { session.osc8Links.value },
-                mouseMode = { session.mouseMode.value },
-                onPasteText = { text ->
-                    topRow = 0
-                    session.writeInput(text.toByteArray(Charsets.UTF_8))
-                },
-                onMouseBytes = { session.writeInput(it) },
-                onScrollRows = { delta ->
-                    val emu = session.emulator
-                    val minTop = -(emu?.screen?.activeTranscriptRows ?: 0)
-                    topRow = (topRow + delta).coerceIn(minTop, 0)
-                },
-                onActivate = {
-                    onUserActivity()
-                    runCatching { focusRequester.requestFocus() }
-                },
-                topRowProvider = { topRow },
-            )
-        }
+                androidx.compose.foundation.layout.Box(
+                    Modifier
+                        .weight(1f)
+                        // Black, as on Android (`SessionsScreen`); the renderer paints the palette over it.
+                        .background(Color.Black)
+                        .focusRequester(focusRequester)
+                        .focusable()
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            onUserActivity()
+                            val ctrl = event.isCtrlPressed
+                            val shift = event.isShiftPressed
+                            val alt = event.isAltPressed
+                            val key = event.key
 
-        if (quickBarVisible) {
-            androidx.compose.material3.HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                            // App shortcuts: Ctrl+Shift+* and Ctrl+Tab only - never a bare PTY chord.
+                            if (ctrl && shift) {
+                                when (key) {
+                                    Key.C -> {
+                                        val emu = session.emulator
+                                        if (emu != null) {
+                                            val text = emu.screen.getSelectedText(0, 0, emu.mColumns, emu.mRows).trimEnd()
+                                            clipboard.copyText(session.label, text)
+                                        }
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    Key.V -> {
+                                        clipboard.pasteText()?.let { session.writeInput(it.toByteArray(Charsets.UTF_8)) }
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    Key.T -> { onNewTab(); return@onPreviewKeyEvent true }
+                                    Key.W -> { onCloseTab(); return@onPreviewKeyEvent true }
+                                    Key.K -> { onToggleQuickBar(); return@onPreviewKeyEvent true }
+                                    Key.F -> {
+                                        searchOpen = !searchOpen
+                                        if (!searchOpen) {
+                                            searchQuery = ""
+                                            searchMatches = emptyList()
+                                        }
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    Key.R -> { robotMenuOpen = !robotMenuOpen; return@onPreviewKeyEvent true }
+                                    Key.P -> {
+                                        composerFocusTrigger++
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    Key.M -> { toggleVoiceInput(); return@onPreviewKeyEvent true }
+                                    Key.Tab -> { onCycleTab(-1); return@onPreviewKeyEvent true }
+                                    else -> Unit
+                                }
+                            }
+                            if (ctrl && !shift) {
+                                when (key) {
+                                    Key.Tab -> { onCycleTab(1); return@onPreviewKeyEvent true }
+                                    Key.Equals -> { onFontZoom(1f); return@onPreviewKeyEvent true }
+                                    Key.Minus -> { onFontZoom(-1f); return@onPreviewKeyEvent true }
+                                    Key.Zero -> { onFontZoom(profile.fontSizeSp - fontSizeSp); return@onPreviewKeyEvent true }
+                                    else -> Unit
+                                }
+                            }
+
+                            // A latched quick-bar modifier applies to the next physical key too, and both
+                            // latches are spent by whichever key arrives first (mouse or keyboard).
+                            val effectiveCtrl = ctrl || ctrlLatched
+                            val effectiveAlt = alt || altLatched
+                            val emu = session.emulator ?: return@onPreviewKeyEvent false
+                            val bytes = DesktopKeyCapture.ptyBytes(
+                                key = key,
+                                ctrl = effectiveCtrl,
+                                alt = effectiveAlt,
+                                shift = shift,
+                                nativeCodePoint = event.utf16CodePoint,
+                                cursorApp = emu.isCursorKeysApplicationMode,
+                                keypadApp = emu.isKeypadApplicationMode,
+                            ) ?: return@onPreviewKeyEvent false
+                            topRow = 0 // typing always returns to the live bottom, like every terminal
+                            ctrlLatched = false
+                            altLatched = false
+                            session.writeInput(bytes)
+                            true
+                        }
+                        .onSizeChanged { size ->
+                            if (size.width == 0 || size.height == 0) return@onSizeChanged
+                            val metrics = renderer.metrics(measurer, textStyle)
+                            val grid = renderer.gridSize(metrics, size.width.toFloat(), size.height.toFloat())
+                            if (appliedGrid == null) {
+                                appliedGrid = grid
+                                pendingGrid = grid
+                                session.resize(grid.first, grid.second)
+                            } else if (grid != pendingGrid) {
+                                pendingGrid = grid
+                            }
+                        },
+                ) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        @Suppress("UNUSED_EXPRESSION")
+                        frame // read in draw phase: redraws without recomposing on new output
+                        val emu = session.emulator ?: return@Canvas
+                        with(renderer) { render(emu, measurer, textStyle, topRow = topRow) }
+                    }
+                    io.github.lordofpolls.shellwave.terminal.DesktopTerminalPointerOverlay(
+                        emulatorProvider = { session.emulator },
+                        fontWidthPx = renderer.metrics(measurer, textStyle).fontWidth,
+                        lineHeightPx = renderer.metrics(measurer, textStyle).lineHeight,
+                        clipboard = clipboard,
+                        linkOpener = linkOpener,
+                        osc8Links = { session.osc8Links.value },
+                        mouseMode = { session.mouseMode.value },
+                        onPasteText = { text ->
+                            topRow = 0
+                            session.writeInput(text.toByteArray(Charsets.UTF_8))
+                        },
+                        onMouseBytes = { session.writeInput(it) },
+                        onScrollRows = { delta ->
+                            val emu = session.emulator
+                            val minTop = -(emu?.screen?.activeTranscriptRows ?: 0)
+                            topRow = (topRow + delta).coerceIn(minTop, 0)
+                        },
+                        onActivate = {
+                            onUserActivity()
+                            runCatching { focusRequester.requestFocus() }
+                        },
+                        onSearchWord = { word ->
+                            searchOpen = true
+                            searchQuery = word
+                            activeSearchMatchIndex = 0
+                        },
+                        topRowProvider = { topRow },
+                        selectionColor = selectionColor,
+                        visibleLinks = visibleLinks,
+                        searchMatches = searchMatches,
+                        activeSearchMatchIndex = activeSearchMatchIndex,
+                        onLinkClick = { handleSmartLinkClick(it) },
+                        onLinkAction = { linkActionTarget = it },
+                        isTailscaleUrl = { isTailscaleUrl(it) },
+                        resetKey = session,
+                        onEditRemotePath = { link -> resolveAndEditPath(link.text) },
+                        onAskAgentAboutPath = { link ->
+                            val loc = link.lineNumber?.let { "${link.text}:$it" } ?: link.text
+                            val ctx = link.sourceLine?.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
+                            openComposerWith("Look at $loc and fix this issue:$ctx")
+                        },
+                    )
+                    if (topRow < 0) {
+                        DesktopScrollbackJumpPill(
+                            linesBack = -topRow,
+                            onJumpToBottom = { topRow = 0 },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 14.dp, bottom = 10.dp),
+                        )
+                    }
+                    statusToast?.let { toast ->
+                        androidx.compose.material3.Surface(
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.inverseSurface,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 8.dp, start = 16.dp, end = 16.dp),
+                        ) {
+                            Text(
+                                toast,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.inverseOnSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+
+                androidx.compose.material3.HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                )
+                DesktopTerminalDock(
+                    keys = quickBarKeys,
+                    rows = quickBarRows,
+                    ctrlLatched = ctrlLatched,
+                    altLatched = altLatched,
+                    onCtrlToggle = { ctrlLatched = !ctrlLatched },
+                    onAltToggle = { altLatched = !altLatched },
+                    onSpecialKey = ::sendQuickSpecial,
+                    onMacro = ::sendQuickText,
+                    quickBarVisible = quickBarVisible,
+                    agentDeckActive = agentDeckActive,
+                    agentContext = agentBarContext,
+                    hasCustomLayout = hasCustomKeyBarLayout,
+                    onToggleDeck = { agentDeckActive = !agentDeckActive },
+                    onQuickAction = ::sendQuickAction,
+                    onSendRaw = ::sendRawControl,
+                    robotMenuOpen = robotMenuOpen,
+                    onOpenRobotMenu = { robotMenuOpen = !robotMenuOpen },
+                    onFocusTerminal = { runCatching { focusRequester.requestFocus() } },
+                    composerContent = { composerModifier ->
+                        DesktopInlinePromptComposer(
+                            text = composerDraft,
+                            onTextChange = { composerDraft = it },
+                            expanded = composerExpanded,
+                            onToggleExpanded = { composerExpanded = !composerExpanded },
+                            onSend = { prompt, sendEnter ->
+                                sendQuickAction(prompt, sendEnter)
+                                composerDraft = ""
+                                runCatching { focusRequester.requestFocus() }
+                            },
+                            onClose = { runCatching { focusRequester.requestFocus() } },
+                            activeAgent = AgentCliPreferences.getSelectedAgent(prefs),
+                            textBackend = textBackend,
+                            externalStatus = voiceStatus,
+                            onUploadFile = {
+                                val ref = fileTransfer.pickFilesToUpload().firstOrNull()
+                                    ?: return@DesktopInlinePromptComposer null
+                                session.uploadFile(ref.displayName, ref).map { ref.displayName }
+                            },
+                            focusTrigger = composerFocusTrigger,
+                            showCloseButton = false,
+                            onFocusChanged = { composerFocused = it },
+                            isVoiceListening = voiceListening,
+                            isVoiceTranscribing = voiceTranscribing,
+                            onVoiceClick = ::toggleVoiceInput,
+                            modifier = composerModifier,
+                        )
+                    },
+                )
+            }
+
+            val paneSizeAnim = tween<androidx.compose.ui.unit.IntSize>(
+                durationMillis = 130,
+                easing = FastOutSlowInEasing,
             )
-            DesktopQuickBar(
-                keys = quickBarKeys,
-                rows = quickBarRows,
-                ctrlLatched = ctrlLatched,
-                altLatched = altLatched,
-                onCtrlToggle = { ctrlLatched = !ctrlLatched },
-                onAltToggle = { altLatched = !altLatched },
-                onSpecialKey = ::sendQuickSpecial,
-                onMacro = ::sendQuickText,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            val paneOffsetAnim = tween<androidx.compose.ui.unit.IntOffset>(
+                durationMillis = 130,
+                easing = FastOutSlowInEasing,
             )
+            AnimatedVisibility(
+                visible = robotMenuOpen,
+                enter = slideInHorizontally(animationSpec = paneOffsetAnim, initialOffsetX = { it }) +
+                    expandHorizontally(animationSpec = paneSizeAnim, expandFrom = Alignment.End),
+                exit = slideOutHorizontally(animationSpec = paneOffsetAnim, targetOffsetX = { it }) +
+                    shrinkHorizontally(animationSpec = paneSizeAnim, shrinkTowards = Alignment.End),
+            ) {
+                Row(Modifier.fillMaxHeight().clipToBounds()) {
+                    androidx.compose.foundation.layout.Box(
+                        Modifier.width(1.dp).fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.outlineVariant),
+                    )
+                    DesktopAgentSidePane(
+                        prefs = prefs,
+                        agentDeckActive = agentDeckActive,
+                        onToggleDeck = { agentDeckActive = !agentDeckActive },
+                        onSendText = ::sendQuickAction,
+                        onSendRaw = ::sendRawControl,
+                        onOpenComposerWithText = ::openComposerWith,
+                        onOpenReadableOutput = if (session.emulator != null) ({ readableOutputOpen = true }) else null,
+                        onClose = { robotMenuOpen = false },
+                        modifier = Modifier.requiredWidth(sidePaneWidth).fillMaxHeight(),
+                    )
+                }
+            }
+    }
+
+    if (readableOutputOpen) {
+        DesktopReadableOutputDialog(
+            title = session.label,
+            extractText = { latestOnly ->
+                val emu = session.emulator ?: return@DesktopReadableOutputDialog ""
+                TerminalTextSanitizer.extractReadableOutput(emu, latestTurnOnly = latestOnly)
+            },
+            onCopyText = { text -> clipboard.copyText(session.label, text) },
+            onDismiss = { readableOutputOpen = false },
+        )
+    }
+
+    linkActionTarget?.let { target ->
+        val cb = if (target.type == LinkType.URL) detectLocalhostCallback(target.text) else null
+        val tsTarget = if (target.type == LinkType.URL && tsStatus.isRunning) {
+            parseTailscaleWebTarget(target.text) { host ->
+                isTailscaleRoutableHost(host, tsPeers, tsStatus.tailnetName)
+            }
+        } else null
+        DesktopLinkActionDialog(
+            link = target,
+            callbackInfo = cb,
+            isPortAlreadyTunneled = cb != null && cb.port in activeEphemeralPorts,
+            tailscaleTarget = tsTarget,
+            canTunnel = status is DesktopSshSession.Status.Connected,
+            onOpenBrowser = {
+                linkActionTarget = null
+                val url = if (target.type == LinkType.IP) "http://${target.text}" else target.text
+                scope.launch { linkOpener.openExternalUrl(url) }
+            },
+            onTunnelAndOpen = cb?.let { info ->
+                {
+                    linkActionTarget = null
+                    tunnelAndOpen(target.text, info.port)
+                }
+            },
+            onTailscalePreviewAndOpen = tsTarget?.let { t ->
+                {
+                    linkActionTarget = null
+                    openTailscalePreview(t)
+                }
+            },
+            onEditRemotePath = if (target.type == LinkType.PATH && onOpenRemotePath != null) ({
+                linkActionTarget = null
+                resolveAndEditPath(target.text)
+            }) else null,
+            onAskAgent = if (target.type == LinkType.PATH) ({
+                val loc = target.lineNumber?.let { "${target.text}:$it" } ?: target.text
+                val ctx = target.sourceLine?.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
+                linkActionTarget = null
+                openComposerWith("Look at $loc and fix this issue:$ctx")
+            }) else null,
+            onCopy = {
+                clipboard.copyText("link", target.text)
+                linkActionTarget = null
+            },
+            onDismiss = { linkActionTarget = null },
+        )
+    }
+
+    if (linksDialogOpen) {
+        val allLinks = remember(frame, osc8Links) {
+            val emu = session.emulator
+            if (emu != null) runCatching { findAllUrlsInBuffer(emu, osc8Links = osc8Links) }.getOrDefault(emptyList())
+            else emptyList()
         }
+        DesktopSessionLinksDialog(
+            links = allLinks,
+            activeEphemeralPorts = activeEphemeralPorts,
+            tailscaleForwards = tsForwards,
+            canTunnel = status is DesktopSshSession.Status.Connected,
+            resolveTailscaleTarget = if (tsStatus.isRunning) {
+                { url ->
+                    parseTailscaleWebTarget(url) { host ->
+                        isTailscaleRoutableHost(host, tsPeers, tsStatus.tailnetName)
+                    }
+                }
+            } else null,
+            onOpen = { link ->
+                linksDialogOpen = false
+                handleSmartLinkClick(link)
+            },
+            onTunnelAndOpen = { link, port ->
+                linksDialogOpen = false
+                tunnelAndOpen(link.text, port)
+            },
+            onStopTunnel = { port -> scope.launch { session.stopEphemeralLocalForward(port) } },
+            onTailscalePreviewAndOpen = { _, target ->
+                linksDialogOpen = false
+                openTailscalePreview(target)
+            },
+            onStopTailscaleForward = tailscaleBackend?.let { backend ->
+                { localPort -> scope.launch { backend.stopTcpForward(localPort) } }
+            },
+            onEditRemoteFile = onOpenRemotePath?.let {
+                { path ->
+                    linksDialogOpen = false
+                    resolveAndEditPath(path)
+                }
+            },
+            onCopy = { text ->
+                clipboard.copyText("link", text)
+                statusToast = "Copied to clipboard"
+            },
+            onDismiss = { linksDialogOpen = false },
+        )
+    }
+
+    if (portsDialogOpen) {
+        DesktopListeningPortsDialog(
+            activeEphemeralPorts = activeEphemeralPorts,
+            onRefreshPorts = {
+                val res = session.execCapture(REMOTE_LISTENING_PORTS_COMMAND)
+                if (res.error != null) Result.failure(IllegalStateException(res.error))
+                else Result.success(parseRemoteListeningPorts(res.stdout))
+            },
+            onForwardAndOpen = { port ->
+                tunnelAndOpen("http://127.0.0.1:$port", port)
+            },
+            onForwardOnly = { port ->
+                scope.launch {
+                    session.startEphemeralLocalForward(port).onSuccess {
+                        statusToast = "Forwarding localhost:$port over SSH"
+                    }.onFailure { err ->
+                        statusToast = "Could not forward localhost:$port: ${err.message}"
+                    }
+                }
+            },
+            onOpenForwarded = { port ->
+                scope.launch { linkOpener.openExternalUrl("http://127.0.0.1:$port") }
+            },
+            onStopForward = { port -> scope.launch { session.stopEphemeralLocalForward(port) } },
+            onDismiss = { portsDialogOpen = false },
+        )
+    }
+
+    if (tmuxDialogOpen) {
+        DesktopTmuxInspectorDialog(
+            onRefresh = {
+                val res = session.execCapture(REMOTE_TMUX_INSPECT_COMMAND)
+                val err = res.error
+                if (err != null) {
+                    io.github.lordofpolls.shellwave.session.RemoteTmuxInspectResult.Error(err)
+                } else {
+                    parseRemoteTmuxInspectOutput(res.stdout, res.stderr, res.exitCode ?: 0)
+                }
+            },
+            onSelectWindow = { sName, wIdx -> session.execCapture(remoteTmuxSelectWindowCmd(sName, wIdx)) },
+            onSelectPane = { sName, wIdx, pIdx -> session.execCapture(remoteTmuxSelectPaneCmd(sName, wIdx, pIdx)) },
+            onNewWindow = { sName -> session.execCapture(remoteTmuxNewWindowCmd(sName)) },
+            onKillWindow = { sName, wIdx -> session.execCapture(remoteTmuxKillWindowCmd(sName, wIdx)) },
+            onSwitchOrAttachSession = { sName ->
+                val res = session.execCapture(remoteTmuxSwitchClientCmd(sName))
+                if (res.exitCode == 42) {
+                    sendQuickAction(remoteTmuxAttachLine(sName), sendEnter = true)
+                }
+            },
+            onNewSession = { sName -> session.execCapture(remoteTmuxNewSessionCmd(sName)) },
+            onKillSession = { sName -> session.execCapture(remoteTmuxKillSessionCmd(sName)) },
+            onDismiss = { tmuxDialogOpen = false },
+        )
+    }
+
+    if (gitDiffDialogOpen) {
+        DesktopGitDiffDialog(
+            onRefresh = { dirOverride ->
+                val emu = session.emulator
+                val tail = if (emu != null) withContext(Dispatchers.Main) {
+                    TerminalTextSanitizer.extractCleanTail(emu, maxLines = 12)
+                } else ""
+                val hint = extractRemotePromptWorkingDir(tail)
+                val res = session.execCapture(buildRemoteGitSnapshotCommand(dirOverride, hint))
+                if (res.error != null) {
+                    io.github.lordofpolls.shellwave.session.RemoteGitRepoSnapshot("", "", emptyList(), error = res.error)
+                } else {
+                    parseRemoteGitSnapshot(res.stdout)
+                }
+            },
+            onEditFile = { absPath ->
+                gitDiffDialogOpen = false
+                resolveAndEditPath(absPath)
+            },
+            onAskAgent = { prompt ->
+                gitDiffDialogOpen = false
+                openComposerWith(prompt)
+            },
+            onDismiss = { gitDiffDialogOpen = false },
+        )
     }
 }
 
@@ -1827,9 +3451,65 @@ private fun BoxWithStatus(status: DesktopSshSession.Status, label: String) {
     }
 }
 
+private fun applyBootUiScale() {
+    val prefsFile = xdgDir("XDG_CONFIG_HOME", ".config").resolve("shellsurge").resolve("prefs.json")
+    val fromPrefs = runCatching {
+        if (!prefsFile.exists()) return@runCatching null
+        val json = kotlinx.serialization.json.Json.parseToJsonElement(prefsFile.readText())
+        val obj = json as? kotlinx.serialization.json.JsonObject ?: return@runCatching null
+        (obj["window.uiScale"] as? kotlinx.serialization.json.JsonPrimitive)
+            ?.takeUnless { it is kotlinx.serialization.json.JsonNull }
+            ?.content
+    }.getOrNull()
+    val resolved = DesktopDisplayScale.resolveBootUiScale(
+        explicitSystemProp = System.getProperty("sun.java2d.uiScale"),
+        prefsScale = fromPrefs,
+        envScale = System.getenv("SHELLSURGE_UI_SCALE"),
+        gdkScale = System.getenv("GDK_SCALE"),
+        xftDpiProvider = DesktopDisplayScale::queryXftDpi,
+    )
+    if (resolved != null) {
+        System.setProperty("sun.java2d.uiScale", resolved)
+    }
+}
+
 private fun xdgDir(env: String, fallbackSuffix: String): File {
     // XDG Base Directory: a relative value is invalid and must be ignored, not resolved against
     // whatever the CWD happens to be (inside Flatpak that is read-only /app).
     val fromEnv = System.getenv(env)?.takeIf { it.isNotBlank() }?.takeIf { File(it).isAbsolute }
     return if (fromEnv != null) File(fromEnv) else File(System.getProperty("user.home"), fallbackSuffix)
+}
+
+internal sealed interface PendingVaultAction {
+    data object MigrateKeyring : PendingVaultAction
+    data class ConnectHost(val host: HostEntity) : PendingVaultAction
+    data class SaveHostDraft(
+        val draft: io.github.lordofpolls.shellwave.feature.host.SharedHostDraft,
+        val existing: HostEntity?,
+    ) : PendingVaultAction
+}
+
+internal fun vaultUnlockDescription(action: PendingVaultAction?, requiresSetup: Boolean): String = when (action) {
+    PendingVaultAction.MigrateKeyring ->
+        "Unlock once to migrate saved credentials to your system keyring."
+    is PendingVaultAction.ConnectHost -> {
+        val display = action.host.label?.takeIf { it.isNotBlank() } ?: action.host.hostname
+        "Enter your master passphrase to unlock saved credentials and connect to $display."
+    }
+    is PendingVaultAction.SaveHostDraft -> {
+        val display = action.draft.label.ifBlank { action.draft.hostname }
+        "Enter your master passphrase to unlock the vault and save $display."
+    }
+    null -> if (requiresSetup) {
+        "No desktop keyring / Secret Portal was found, so credentials are sealed with " +
+            "a master passphrase (Argon2id). Choose one — it is not stored."
+    } else {
+        "Enter your master passphrase to unlock saved credentials."
+    }
+}
+
+internal fun vaultUnlockConfirmLabel(action: PendingVaultAction?, requiresSetup: Boolean): String = when (action) {
+    is PendingVaultAction.ConnectHost -> if (requiresSetup) "Create & connect" else "Unlock & connect"
+    is PendingVaultAction.SaveHostDraft -> if (requiresSetup) "Create & save" else "Unlock & save"
+    PendingVaultAction.MigrateKeyring, null -> if (requiresSetup) "Create & unlock" else "Unlock"
 }

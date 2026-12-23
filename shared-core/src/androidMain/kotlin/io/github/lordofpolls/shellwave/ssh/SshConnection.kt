@@ -20,7 +20,6 @@ import org.slf4j.LoggerFactory
 import io.github.lordofpolls.shellwave.shared.core.R
 import io.github.lordofpolls.shellwave.core.prefs.BellMode
 import io.github.lordofpolls.shellwave.core.prefs.BellPreferences
-import io.github.lordofpolls.shellwave.core.util.posixQuote
 import io.github.lordofpolls.shellwave.terminal.Osc8Hyperlink
 import io.github.lordofpolls.shellwave.terminal.Osc8LinkTracker
 import io.github.lordofpolls.shellwave.terminal.TerminalMouseModeState
@@ -72,91 +71,6 @@ private const val POSIX_DIR_OWNER_ONLY_PERMISSIONS = 0b111_000_000
 private const val BELL_CHANNEL_ID = "bell"
 private const val BELL_NOTIFICATION_ID = 2
 private const val BELL_VIBRATION_MS = 150L
-
-/**
- * The line sent as a resilient session's first input.
- *
- * It tests `command -v tmux` first so a missing binary explains itself and leaves the login shell
- * running, instead of showing an empty terminal or a "tmux: not found" that reads as a broken
- * connection. `new -A` is the only invocation correct both times: plain `new` fails once the
- * session exists, which is the reattach-after-reconnect case, and plain `attach` fails on the first
- * connection. `exec` replaces the login shell instead of leaving it as a parent, so exiting tmux
- * does not strand an orphan behind it.
- *
- * The session name is fixed, not per-host, so it is one well-known name the user can attach to by
- * hand from any other terminal.
- */
-const val RESILIENT_SESSION_BOOTSTRAP =
-    "command -v tmux >/dev/null 2>&1 && exec tmux new -A -s shellsurge || " +
-            "echo '[shellsurge] tmux not found on this host - staying in a plain shell.'"
-
-/**
- * POSIX-quotes a per-host startup directory while expanding leading `~` via `"$HOME"`.
- */
-fun quoteStartupDirectory(dir: String): String? {
-    val clean = dir.replace("\r", "").replace("\n", "").trim()
-    if (clean.isEmpty()) return null
-    return when {
-        clean == "~" -> "\"\$HOME\""
-        clean.startsWith("~/") -> "\"\$HOME\"/" + posixQuote(clean.removePrefix("~/"))
-        else -> posixQuote(clean)
-    }
-}
-
-/**
- * Builds the first-line shell command combining optional resilient tmux attachment, startup
- * directory change, and auto-launch command. Returns null when nothing needs to run on connect.
- */
-fun buildStartupBootstrap(
-    resilientSession: Boolean,
-    startupDirectory: String?,
-    autoLaunchCommand: String?,
-): String? {
-    val quotedDir = startupDirectory?.let(::quoteStartupDirectory)
-    val launchCmd = autoLaunchCommand
-        ?.replace("\r", "")
-        ?.replace("\n", "")
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
-
-    if (!resilientSession) {
-        return when {
-            quotedDir != null && launchCmd != null -> "cd $quotedDir && $launchCmd"
-            quotedDir != null -> "cd $quotedDir"
-            launchCmd != null -> launchCmd
-            else -> null
-        }
-    }
-
-    if (quotedDir == null && launchCmd == null) {
-        return RESILIENT_SESSION_BOOTSTRAP
-    }
-
-    val fallbackBody = when {
-        quotedDir != null && launchCmd != null -> "cd $quotedDir && $launchCmd"
-        quotedDir != null -> "cd $quotedDir"
-        else -> launchCmd!!
-    }
-    val fallbackClause =
-        "{ echo '[shellsurge] tmux not found on this host - staying in a plain shell.'; $fallbackBody; }"
-
-    val tmuxNewClause = buildString {
-        if (quotedDir != null) append("cd $quotedDir && ")
-        if (launchCmd != null) {
-            append("tmux new -d -s shellsurge && ")
-            append("tmux send-keys -t shellsurge -l ${posixQuote(launchCmd)} && ")
-            append("tmux send-keys -t shellsurge C-m && ")
-            append("exec tmux attach -t shellsurge")
-        } else {
-            append("exec tmux new -s shellsurge")
-        }
-    }
-
-    return "if command -v tmux >/dev/null 2>&1; then " +
-        "if tmux has-session -t shellsurge 2>/dev/null; then exec tmux attach -t shellsurge; " +
-        "else $tmuxNewClause; fi; " +
-        "else $fallbackClause; fi"
-}
 
 /**
  * One SSH connection driving one [TerminalEmulator]. Owns the sshj session and shell plus the

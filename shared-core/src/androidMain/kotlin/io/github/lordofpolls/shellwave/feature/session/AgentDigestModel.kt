@@ -5,6 +5,7 @@ import io.github.lordofpolls.shellwave.core.ai.TextGenerationBackend
 import io.github.lordofpolls.shellwave.core.ai.TextGenerationRequest
 import io.github.lordofpolls.shellwave.ssh.NotificationQuickAction
 import io.github.lordofpolls.shellwave.terminal.TerminalTextSanitizer
+import io.github.lordofpolls.shellwave.terminal.extractNumberedChoices
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -154,36 +155,8 @@ object AgentDigestModel {
             .replace("`", "")
             .trim()
 
-    fun reflowWrappedLines(lines: List<String>): List<String> {
-        val result = mutableListOf<String>()
-        for (raw in lines) {
-            val line = raw.trim()
-            if (line.isEmpty()) continue
-            val prev = result.lastOrNull()
-            if (prev == null) {
-                result += line
-                continue
-            }
-            val prevEndsSentence = prev.endsWith('.') ||
-                prev.endsWith('!') ||
-                prev.endsWith('?') ||
-                prev.endsWith(':') ||
-                prev.endsWith(';')
-            val prevIsStructural = STRUCTURAL_LINE_START_REGEX.matches(prev) ||
-                TOOL_ACTIVITY_SUMMARY_REGEX.containsMatchIn(prev) ||
-                PROMPT_LINE_REGEX.matches(prev)
-            val nextIsStructural = STRUCTURAL_LINE_START_REGEX.matches(line) ||
-                TOOL_ACTIVITY_SUMMARY_REGEX.containsMatchIn(line) ||
-                PROMPT_LINE_REGEX.matches(line)
-
-            if (!prevEndsSentence && !prevIsStructural && !nextIsStructural) {
-                result[result.lastIndex] = "$prev $line"
-            } else {
-                result += line
-            }
-        }
-        return result
-    }
+    fun reflowWrappedLines(lines: List<String>): List<String> =
+        TerminalTextSanitizer.reflowWrappedLines(lines)
 
     private val TWO_CHOICE_QUESTION_REGEX = Regex(
         "(?i)(?:would you like(?: me)? to|do you want(?: me)? to|should i|want me to)\\s+(.+?)(?:,\\s*or\\s+|\\s+or\\s+)(?:(?:should i|would you like(?: me)? to|do you want(?: me)? to)\\s+)?(.+?)\\??$",
@@ -566,100 +539,8 @@ object AgentDigestModel {
         )
     }
 
-    fun extractNumberedOptions(text: String): List<DigestQuickAction> {
-        val recent = text.lines()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .takeLast(14)
-        if (recent.size < 2) return emptyList()
-
-        val lineRegex = Regex("^\\s*([❯›>*•-])?\\s*(\\d)([.)\\]])\\s+(.+)$")
-        val bracketRegex = Regex("^\\s*([❯›>*•-])?\\s*\\[(\\d)]\\s+(.+)$")
-        val navFooterRegex = Regex("(?i)(esc|enter|↑|↓|arrow|cancel|select|choose|confirm)")
-        val headerCueRegex = Regex(
-            "(?i)(?:\\?\\s*$|\\b(?:allow|approve|permission|select|choose|pick|option|confirm|proceed|edit|delete|action)\\b|^(?:bash|edit|write)\\()"
-        )
-
-        data class MenuCandidate(
-            val num: Int,
-            val desc: String,
-            val lineIdx: Int,
-            val hasCursor: Boolean,
-            val hasDotSyntax: Boolean,
-        )
-
-        val candidates = mutableListOf<MenuCandidate>()
-        var latestBlock = emptyList<MenuCandidate>()
-        for (idx in recent.indices) {
-            val line = recent[idx]
-            val lineMatch = lineRegex.matchEntire(line)
-            val bracketMatch = if (lineMatch == null) bracketRegex.matchEntire(line) else null
-            if (lineMatch == null && bracketMatch == null) {
-                if (candidates.size >= 2) {
-                    latestBlock = candidates.toList()
-                }
-                candidates.clear()
-                continue
-            }
-
-            val cursorToken = (lineMatch?.groupValues?.get(1) ?: bracketMatch?.groupValues?.get(1)).orEmpty()
-            val hasCursor = cursorToken in setOf("❯", "›", ">")
-            val numStr = if (lineMatch != null) lineMatch.groupValues[2] else bracketMatch!!.groupValues[2]
-            val hasDotSyntax = lineMatch != null && lineMatch.groupValues[3] == "."
-            val desc = (if (lineMatch != null) lineMatch.groupValues[4] else bracketMatch!!.groupValues[3]).trim()
-
-            val num = numStr.toIntOrNull() ?: continue
-            if (desc.isEmpty()) continue
-            if (candidates.isEmpty()) {
-                if (num == 1) candidates += MenuCandidate(num, desc, idx, hasCursor, hasDotSyntax)
-            } else if (num == candidates.last().num + 1 && candidates.size < 4) {
-                candidates += MenuCandidate(num, desc, idx, hasCursor, hasDotSyntax)
-            } else if (num == 1) {
-                if (candidates.size >= 2) {
-                    latestBlock = candidates.toList()
-                }
-                candidates.clear()
-                candidates += MenuCandidate(num, desc, idx, hasCursor, hasDotSyntax)
-            }
-        }
-        if (candidates.size >= 2) {
-            latestBlock = candidates.toList()
-        }
-
-        if (latestBlock.size < 2) return emptyList()
-
-        // Reject prose markdown lists whose items are long explanations or multi-sentence paragraphs.
-        if (latestBlock.any { c ->
-                c.desc.length > 80 || c.desc.contains(" — ") || c.desc.contains(". ")
-            }
-        ) {
-            return emptyList()
-        }
-
-        // Reject if conversational prose trails below the menu (allow at most 1 short navigation hint).
-        val trailingLines = recent.drop(latestBlock.last().lineIdx + 1)
-        if (trailingLines.size > 1 ||
-            trailingLines.any { line -> line.length > 50 || !navFooterRegex.containsMatchIn(line) }
-        ) {
-            return emptyList()
-        }
-
-        // Plain `1. / 2.` markdown lists without a selector cursor must sit beneath an interactive header.
-        val anyCursor = latestBlock.any { it.hasCursor }
-        val allPlainDot = latestBlock.all { it.hasDotSyntax }
-        if (allPlainDot && !anyCursor) {
-            val firstIdx = latestBlock.first().lineIdx
-            val headerWindow = recent.subList((firstIdx - 3).coerceAtLeast(0), firstIdx)
-            if (headerWindow.none { headerCueRegex.containsMatchIn(it) }) {
-                return emptyList()
-            }
-        }
-
-        return latestBlock.map { c ->
-            val shortDesc = if (c.desc.length <= 22) c.desc else c.desc.take(21).trimEnd() + "…"
-            DigestQuickAction(label = "${c.num}: $shortDesc", sendText = c.num.toString())
-        }
-    }
+    fun extractNumberedOptions(text: String): List<DigestQuickAction> =
+        extractNumberedChoices(text).map { DigestQuickAction(label = it.label, sendText = it.sendText) }
 
     fun fallbackAnalyze(output: String): AgentDigestResult =
         fallbackAnalyzeWithFacts(output, extractTerminalFacts(output))

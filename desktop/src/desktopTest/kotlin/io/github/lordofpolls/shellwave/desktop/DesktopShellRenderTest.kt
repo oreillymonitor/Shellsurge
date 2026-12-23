@@ -204,7 +204,7 @@ class DesktopShellRenderTest {
         assertTrue("$label: drew too little (distinct=$distinct)", distinct > 100)
         // Selected tab (id 1) carries a 2dp primary underline along its bottom edge. A scrolling
         // strip measures tabs with unbounded width, which once collapsed this indicator to nothing.
-        val underline = (430 until 530 step 10).count { x ->
+        val underline = (390 until 490 step 10).count { x ->
             pixel(image, x, 35) == expectedPrimary
         }
         assertTrue("$label: selected tab has no primary underline", underline >= 8)
@@ -272,5 +272,254 @@ class DesktopShellRenderTest {
             assertTrue("sidebar looks blank under $theme (distinct=$distinct)", distinct > 100)
             assertTrue("host label missing under $theme: ${rendered.texts}", rendered.texts.any { it.contains("web-01") })
         }
+    }
+
+    @Test
+    fun settingsSearchAndOrderlyCardsRenderCleanly() {
+        assertEquals(
+            io.github.lordofpolls.shellwave.desktop.ui.DesktopSettingsSection.entries.toSet(),
+            io.github.lordofpolls.shellwave.desktop.ui.matchingDesktopSettingsSections("   "),
+        )
+        assertEquals(
+            setOf(io.github.lordofpolls.shellwave.desktop.ui.DesktopSettingsSection.AI_ASSISTANCE),
+            io.github.lordofpolls.shellwave.desktop.ui.matchingDesktopSettingsSections("custom ollama"),
+        )
+        assertEquals(
+            setOf(io.github.lordofpolls.shellwave.desktop.ui.DesktopSettingsSection.TERMINAL),
+            io.github.lordofpolls.shellwave.desktop.ui.matchingDesktopSettingsSections("whisper mic"),
+        )
+        assertEquals(
+            setOf(io.github.lordofpolls.shellwave.desktop.ui.DesktopSettingsSection.NOTIFICATIONS),
+            io.github.lordofpolls.shellwave.desktop.ui.matchingDesktopSettingsSections("ntfy bell"),
+        )
+        assertEquals(
+            setOf(io.github.lordofpolls.shellwave.desktop.ui.DesktopSettingsSection.VAULT),
+            io.github.lordofpolls.shellwave.desktop.ui.matchingDesktopSettingsSections("trusted host keys"),
+        )
+        assertEquals(
+            setOf(io.github.lordofpolls.shellwave.desktop.ui.DesktopSettingsSection.VAULT),
+            io.github.lordofpolls.shellwave.desktop.ui.matchingDesktopSettingsSections("tmux"),
+        )
+        assertTrue(
+            io.github.lordofpolls.shellwave.desktop.ui.matchingDesktopSettingsSections("xyznonexistent").isEmpty(),
+        )
+
+        val scene = ImageComposeScene(width = 380, height = 860, density = Density(1f)) {
+            ShellSurgeDesktopTheme(darkTheme = true, colourTheme = ColourTheme.SCHEMATIC) {
+                io.github.lordofpolls.shellwave.desktop.ui.SettingsPane(
+                    themeMode = io.github.lordofpolls.shellwave.core.prefs.ThemeMode.DARK,
+                    onThemeMode = {},
+                    colourTheme = ColourTheme.SCHEMATIC,
+                    onColourTheme = {},
+                    vaultUnlocked = true,
+                    vaultIdleMinutes = 15,
+                    onLockVault = {},
+                    onVaultIdleMinutesChange = {},
+                    tailnet = { androidx.compose.material3.Text("Tailnet body") },
+                    ai = { androidx.compose.material3.Text("AI body") },
+                    notifications = { androidx.compose.material3.Text("Notifications body") },
+                    tailnetSummary = "100.64.0.1 · tail-scale.ts.net",
+                    tailnetBadge = "Connected",
+                    tailnetBadgeOk = true,
+                    onExportConfig = {},
+                    onImportConfig = {},
+                    onShowShortcuts = {},
+                    onShowAbout = {},
+                    integratedHeaderBar = true,
+                    onIntegratedHeaderBarChange = {},
+                    uiScaleOption = "AUTO",
+                    onUiScaleOptionChange = {},
+                    vaultUseSystemKeyring = true,
+                    onVaultUseSystemKeyringChange = {},
+                    defaultResilientSession = true,
+                    onDefaultResilientSessionChange = {},
+                    onOpenKnownHosts = {},
+                )
+            }
+        }
+        try {
+            var image = scene.render(0L)
+            for (frame in 1..8) image = scene.render(frame * 16_000_000L)
+            save("pane-settings-cards-dark", image)
+            val texts = collectSemanticTexts(scene)
+            assertTrue("Missing Appearance card: $texts", texts.any { it == "Appearance" })
+            assertTrue("Missing Colour palette selector: $texts", texts.any { it == "Lime accent" })
+            assertTrue("Missing Integrated headerbar toggle: $texts", texts.any { it == "Integrated headerbar" })
+            assertTrue("Missing UI scale section: $texts", texts.any { it == "UI scale" })
+            assertTrue("Missing Notifications card: $texts", texts.any { it == "Notifications" })
+            assertTrue("Missing AI Assistance card: $texts", texts.any { it == "AI Assistance" })
+            assertTrue("Missing Tailscale card: $texts", texts.any { it == "Tailscale" })
+            assertTrue("Missing Tailscale badge: $texts", texts.any { it == "Connected" })
+            assertTrue("Missing Backup & Restore card: $texts", texts.any { it == "Backup & Restore" })
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun tabStripShowsAttentionDotOnlyForUnselectedTab() {
+        val session = io.github.lordofpolls.shellwave.ssh.DesktopSshSession(
+            label = "web-01",
+            knownHostsFile = File.createTempFile("known-hosts-att", "").apply { deleteOnExit() },
+        )
+        val tabs = listOf(
+            io.github.lordofpolls.shellwave.desktop.ui.StripTab(1, "active", session, needsAttention = true),
+            io.github.lordofpolls.shellwave.desktop.ui.StripTab(2, "bg-alert", session, needsAttention = true),
+        )
+        val scene = ImageComposeScene(width = 640, height = 80, density = Density(1f)) {
+            ShellSurgeDesktopTheme(darkTheme = true, colourTheme = ColourTheme.SCHEMATIC) {
+                io.github.lordofpolls.shellwave.desktop.ui.DesktopTabStrip(
+                    tabs = tabs,
+                    selectedId = 1,
+                    splitId = null,
+                    onSelect = {},
+                    onToggleSplit = {},
+                    onClose = {},
+                    onNewTab = {},
+                )
+            }
+        }
+        try {
+            scene.render(0L)
+            scene.render(16_000_000L)
+            val texts = collectSemanticTexts(scene)
+            assertEquals("Only the unselected background tab should expose 'Needs attention'", 1, texts.count { it == "Needs attention" })
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun integratedHeaderBarRendersNautilusStyleSplitChrome() {
+        val session = io.github.lordofpolls.shellwave.ssh.DesktopSshSession(
+            label = "web-01",
+            knownHostsFile = File.createTempFile("known-hosts-hdr", "").apply { deleteOnExit() },
+        )
+        val strip = listOf(
+            io.github.lordofpolls.shellwave.desktop.ui.StripTab(1, "web-01", session),
+        )
+        val scene = ImageComposeScene(width = 1100, height = 700, density = Density(1f)) {
+            ShellSurgeDesktopTheme(darkTheme = true, colourTheme = ColourTheme.SCHEMATIC) {
+                DesktopShell(
+                    selected = DesktopDestination.HOSTS,
+                    onSelect = {},
+                    sessionCount = 1,
+                    sidebarCollapsed = false,
+                    onToggleSidebar = {},
+                    initialSidebarWidthDp = 300,
+                    onSidebarWidthCommitted = {},
+                    showRailDrawerToggle = false,
+                    topHeaderBar = { sidebarWidth, collapsed ->
+                        io.github.lordofpolls.shellwave.desktop.ui.DesktopIntegratedHeaderBar(
+                            sidebarWidth = sidebarWidth,
+                            sidebarCollapsed = collapsed,
+                            onToggleSidebar = {},
+                            sidebarHeader = {
+                                androidx.compose.foundation.layout.Box(
+                                    androidx.compose.ui.Modifier.weight(1f),
+                                ) {
+                                    io.github.lordofpolls.shellwave.ui.design.Wordmark()
+                                }
+                            },
+                            contentHeader = {
+                                io.github.lordofpolls.shellwave.desktop.ui.DesktopTabStrip(
+                                    tabs = strip,
+                                    selectedId = 1,
+                                    splitId = null,
+                                    onSelect = {},
+                                    onToggleSplit = {},
+                                    onClose = {},
+                                    onNewTab = {},
+                                    showBottomDivider = false,
+                                    transparentContainer = true,
+                                )
+                            },
+                            isMaximized = false,
+                            onMinimize = {},
+                            onToggleMaximize = {},
+                            onClose = {},
+                        )
+                    },
+                    sidebar = {
+                        HostsPane(
+                            hosts = hosts,
+                            groups = groups,
+                            sessionsByHost = emptyMap(),
+                            searchQuery = "",
+                            onSearchChange = {},
+                            onConnect = {},
+                            onEdit = {},
+                            onDeleteRequest = {},
+                            onScripts = {},
+                            onTunnels = {},
+                            onAddHost = {},
+                            onImportSshConfig = {},
+                            showHeader = false,
+                        )
+                    },
+                    content = { WelcomePane() },
+                )
+            }
+        }
+        try {
+            var image = scene.render(0L)
+            for (frame in 1..8) image = scene.render(frame * 16_000_000L)
+            save("shell-integrated-header-dark", image)
+            val texts = collectSemanticTexts(scene)
+            assertTrue("Missing drawer close icon: $texts", texts.contains("Close drawer"))
+            assertTrue("Missing sidebar wordmark: $texts", texts.any { it.contains("ShellSurge", ignoreCase = true) })
+            assertTrue("Missing inline tab label: $texts", texts.any { it.contains("web-01") })
+            assertTrue("Missing minimize button: $texts", texts.contains("Minimize window"))
+            assertTrue("Missing maximize button: $texts", texts.contains("Maximize window"))
+            assertTrue("Missing close button: $texts", texts.contains("Close window"))
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun slimRailAndCollapsibleDrawerRenderCleanly() {
+        val collapsedScene = ImageComposeScene(width = 960, height = 720, density = Density(1f)) {
+            ShellSurgeDesktopTheme(darkTheme = true, colourTheme = ColourTheme.SCHEMATIC) {
+                DesktopShell(
+                    selected = DesktopDestination.HOSTS,
+                    onSelect = {},
+                    sessionCount = 1,
+                    sidebarCollapsed = true,
+                    onToggleSidebar = {},
+                    initialSidebarWidthDp = 300,
+                    onSidebarWidthCommitted = {},
+                    sidebar = {
+                        HostsPane(
+                            hosts = hosts, groups = groups, sessionsByHost = emptyMap(),
+                            searchQuery = "", onSearchChange = {}, onConnect = {}, onEdit = {},
+                            onDeleteRequest = {}, onScripts = {}, onTunnels = {}, onAddHost = {},
+                            onImportSshConfig = {},
+                        )
+                    },
+                    content = { WelcomePane() },
+                )
+            }
+        }
+        try {
+            var image = collapsedScene.render(0L)
+            for (frame in 1..8) image = collapsedScene.render(frame * 16_000_000L)
+            save("shell-collapsed-dark", image)
+            val texts = collectSemanticTexts(collapsedScene)
+            assertTrue("Collapsed rail must offer 'Open drawer': $texts", texts.contains("Open drawer"))
+            assertTrue("Collapsed rail must show Hosts icon description: $texts", texts.contains("Hosts"))
+            assertTrue("Collapsed drawer must hide host list", texts.none { it.contains("web-01") })
+            assertEquals(
+                "Content background should occupy x=120 when drawer is collapsed to 48dp rail",
+                darkColorScheme().background.toArgb(),
+                pixel(image, 120, 700),
+            )
+        } finally {
+            collapsedScene.close()
+        }
+
+        val expanded = renderScene(1280, 800, dark = true)
+        assertTrue("Expanded rail must offer 'Close drawer': ${expanded.texts}", expanded.texts.contains("Close drawer"))
+        assertTrue("Expanded drawer must show host list", expanded.texts.any { it.contains("web-01") })
     }
 }

@@ -6,6 +6,7 @@ composeIconsMp = "1.7.3"
 kotlinxCoroutinesSwing = "1.11.0"
 sqliteBundled = "2.7.1"
 slf4j = "1.7.36"
+slf4jSimple = "2.0.17"
 kotlin = "2.4.21"
 ksp = "2.3.12"
 composeBom = "2026.09.00"
@@ -71,6 +72,7 @@ sora-editor = { group = "io.github.rosemoe", name = "editor" }
 sora-language-textmate = { group = "io.github.rosemoe", name = "language-textmate" }
 slf4j-android = { group = "org.slf4j", name = "slf4j-android", version.ref = "slf4jAndroid" }
 slf4j-api = { group = "org.slf4j", name = "slf4j-api", version.ref = "slf4j" }
+slf4j-simple = { group = "org.slf4j", name = "slf4j-simple", version.ref = "slf4jSimple" }
 kotlinx-coroutines-swing = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-swing", version.ref = "kotlinxCoroutinesSwing" }
 androidx-sqlite-bundled = { group = "androidx.sqlite", name = "sqlite-bundled", version.ref = "sqliteBundled" }
 # Compose Multiplatform 1.12.2 deprecates the compose.* dependency accessors in favour of

@@ -1,7 +1,7 @@
 package io.github.lordofpolls.shellwave.ssh
 
-import io.github.lordofpolls.shellwave.feature.session.AgentDigestModel
 import io.github.lordofpolls.shellwave.terminal.TerminalTextSanitizer
+import io.github.lordofpolls.shellwave.terminal.extractNumberedChoices
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -198,7 +198,7 @@ fun extractOutputSnippet(sanitizedTail: String, maxChars: Int = 220): String {
 }
 
 private fun hasNumberedMenu(cleanedText: String): Boolean =
-    AgentDigestModel.extractNumberedOptions(cleanedText).size >= 2
+    extractNumberedChoices(cleanedText).size >= 2
 
 private fun isResponseNeededText(text: String): Boolean {
     val cleanedLines = TerminalTextSanitizer.stripTuiChrome(text)
@@ -231,7 +231,7 @@ fun extractNotificationQuickActions(
         .filter { it.isNotEmpty() && !DIVIDER_LINE_REGEX.matches(it) }
         .joinToString("\n")
 
-    val numbered = AgentDigestModel.extractNumberedOptions(cleaned)
+    val numbered = extractNumberedChoices(cleaned)
     if (numbered.size >= 2) {
         return numbered.take(2).map { opt ->
             val shortLabel = if (opt.label.length <= 18) opt.label else opt.label.take(17).trimEnd() + "…"
@@ -306,7 +306,7 @@ private fun isActivelyRunning(sanitizedTail: String): Boolean {
         val strippedMeaningful = TerminalTextSanitizer.stripTuiChrome(sanitizedTail)
             .map { it.trim() }
             .filter { it.isNotEmpty() && !DIVIDER_LINE_REGEX.matches(it) && !PROMPT_LINE_REGEX.matches(it) }
-        val reflowedTail = AgentDigestModel.reflowWrappedLines(strippedMeaningful.takeLast(6))
+        val reflowedTail = TerminalTextSanitizer.reflowWrappedLines(strippedMeaningful.takeLast(6))
         if (reflowedTail.takeLast(2).any { BACKGROUND_WAIT_REGEX.containsMatchIn(it) }) {
             return true
         }

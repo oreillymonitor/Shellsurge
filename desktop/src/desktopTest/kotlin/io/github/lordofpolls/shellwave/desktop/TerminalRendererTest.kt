@@ -1,5 +1,6 @@
 package io.github.lordofpolls.shellwave.desktop
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
@@ -130,5 +131,51 @@ class TerminalRendererTest {
         // Cursor sits after "AB" (column 2). Most of that cell should be cursor-colored.
         val hits = countInBand(bitmap, 2 * fw, 3 * fw, 0, lineH) { it == cursorColor }
         assertTrue("expected cursor-colored pixels in column 2, got $hits", hits > (fw * lineH) / 3)
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+    @Test
+    fun drawScopeTerminalRendererCachesGlyphsAndOverridesTextColor() {
+        val emu = emulatorWith("A B\u001B[1;31mRED\u001B[0m \u001B[4mU\u001B[0m")
+        val renderer = io.github.lordofpolls.shellwave.terminal.DrawScopeTerminalRenderer(1f)
+        val scene = androidx.compose.ui.ImageComposeScene(width = 480, height = 120, density = Density(1f)) {
+            val measurer = androidx.compose.ui.text.rememberTextMeasurer(cacheSize = 256)
+            val style = androidx.compose.runtime.remember {
+                androidx.compose.ui.text.TextStyle(
+                    fontSize = androidx.compose.ui.unit.TextUnit(20f, androidx.compose.ui.unit.TextUnitType.Sp),
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    color = androidx.compose.ui.graphics.Color.Green, // ensure drawText color overrides baseStyle color
+                )
+            }
+            androidx.compose.foundation.Canvas(androidx.compose.ui.Modifier.fillMaxSize()) {
+                with(renderer) { render(emu, measurer, style, topRow = 0) }
+            }
+        }
+        try {
+            val image1 = scene.render(0L)
+            // Render a second frame to exercise the cached TextLayoutResult path.
+            val image2 = scene.render(16_000_000L)
+            val bitmap = org.jetbrains.skia.Bitmap().apply { allocPixels(image2.imageInfo) }
+            image2.readPixels(bitmap)
+            var redPixels = 0
+            var greenPixels = 0
+            var lightPixels = 0
+            for (y in 0 until 32) {
+                for (x in 0 until 240) {
+                    val c = bitmap.getColor(x, y)
+                    val r = (c shr 16) and 0xFF
+                    val g = (c shr 8) and 0xFF
+                    val b = c and 0xFF
+                    if (r > 150 && g < 110 && b < 110) redPixels++
+                    if (g > 150 && r < 110 && b < 110) greenPixels++
+                    if (r > 150 && g > 150 && b > 150) lightPixels++
+                }
+            }
+            assertTrue("expected non-null first frame", image1.width == 480)
+            assertTrue("expected SGR red pixels from cached DrawScopeTerminalRenderer, got $redPixels", redPixels > 15)
+            assertTrue("expected default foreground pixels (not baseStyle green), got light=$lightPixels green=$greenPixels", lightPixels > 10 && greenPixels == 0)
+        } finally {
+            scene.close()
+        }
     }
 }

@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -46,9 +47,11 @@ class DrawScopeTerminalRenderer(
     private var metricsStyle: TextStyle? = null
     private var cachedMetrics: Metrics? = null
     private var asciiMeasures: FloatArray? = null
+    private val glyphLayouts = HashMap<Long, TextLayoutResult>(256)
 
     fun metrics(measurer: TextMeasurer, baseStyle: TextStyle): Metrics {
         cachedMetrics?.takeIf { metricsStyle == baseStyle }?.let { return it }
+        glyphLayouts.clear()
         val layout = measurer.measure(AnnotatedString("X"), baseStyle)
         val metrics = Metrics(
             fontWidth = layout.size.width.toFloat().coerceAtLeast(1f),
@@ -182,14 +185,19 @@ class DrawScopeTerminalRenderer(
             if (underline) decoration = decoration + TextDecoration.Underline
             if (strikeThrough) decoration = decoration + TextDecoration.LineThrough
 
-            val runStyle = baseStyle.copy(
-                color = drawColor(textColor),
+            val styleBits = (if (bold) 1 else 0) or
+                (if (italic) 2 else 0) or
+                (if (underline) 4 else 0) or
+                (if (strikeThrough) 8 else 0)
+            val glyphStyle = baseStyle.copy(
+                color = Color.Unspecified,
                 fontWeight = if (bold) FontWeight.Bold else baseStyle.fontWeight,
                 fontStyle = if (italic) FontStyle.Italic else baseStyle.fontStyle,
                 textDecoration = decoration,
             )
+            val drawTextColor = drawColor(textColor)
             if (runWidthChars <= 0) return
-            // Per-codepoint layouts, cached by (char, style): shaping a whole run through one
+            // Per-codepoint layouts, cached by (codePoint, styleBits): shaping a whole run through one
             // paragraph lets Skia reposition glyphs (justification/fallback), which puts
             // individual glyphs in the wrong cell. Terminals need cells, not paragraphs.
             var col = startColumn
@@ -204,8 +212,19 @@ class DrawScopeTerminalRenderer(
                     ch.code
                 }
                 val charWidth = WcWidth.width(cp).coerceAtLeast(1)
-                if (cp >= 0x20) {
-                    drawText(measurer, AnnotatedString(String(Character.toChars(cp))), topLeft = Offset(col * m.fontWidth, row * m.lineHeight), style = runStyle)
+                if (cp >= 0x20 && !(cp == 0x20 && !underline && !strikeThrough)) {
+                    val key = (cp.toLong() shl 4) or styleBits.toLong()
+                    var layout = glyphLayouts[key]
+                    if (layout == null) {
+                        if (glyphLayouts.size >= 2048) glyphLayouts.clear()
+                        layout = measurer.measure(AnnotatedString(String(Character.toChars(cp))), glyphStyle)
+                        glyphLayouts[key] = layout
+                    }
+                    drawText(
+                        textLayoutResult = layout,
+                        color = drawTextColor,
+                        topLeft = Offset(col * m.fontWidth, row * m.lineHeight),
+                    )
                 }
                 col += charWidth
                 idx += if (charIsHighSurrogate) 2 else 1

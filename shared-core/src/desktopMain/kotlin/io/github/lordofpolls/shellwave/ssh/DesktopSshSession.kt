@@ -79,8 +79,16 @@ class DesktopSshSession(
     private val cursorBlink: Boolean = false,
     private val transcriptRows: Int = TerminalEmulator.DEFAULT_TERMINAL_TRANSCRIPT_ROWS,
     private val bellMode: BellMode = BellMode.SILENT,
+    private val bellModeProvider: () -> BellMode = { bellMode },
     /** Android parity (`SessionManager`): command-finished alerts respect the notification pref. */
     private val commandNotificationsEnabled: () -> Boolean = { true },
+    private val notificationFilterProvider: () -> io.github.lordofpolls.shellwave.core.prefs.NotificationFilter = {
+        io.github.lordofpolls.shellwave.core.prefs.NotificationFilter.ALL
+    },
+    private val idleDelayProvider: () -> io.github.lordofpolls.shellwave.core.prefs.OutputIdleDelay = {
+        io.github.lordofpolls.shellwave.core.prefs.OutputIdleDelay.NORMAL_5S
+    },
+    private val onRichNotification: ((title: String, body: String, isResponseNeeded: Boolean, isError: Boolean) -> Unit)? = null,
 ) : TerminalOutput() {
 
     sealed interface Status {
@@ -103,8 +111,13 @@ class DesktopSshSession(
     private val _osc8Links = MutableStateFlow<List<io.github.lordofpolls.shellwave.terminal.Osc8Hyperlink>>(emptyList())
     val osc8Links: StateFlow<List<io.github.lordofpolls.shellwave.terminal.Osc8Hyperlink>> = _osc8Links.asStateFlow()
 
-    /** OSC 133/9/777 shell-integration scanner (T046); scanned in the pump loop. */
-    private var notificationScanner = TerminalNotificationScanner()
+    /** Unread alert badge for background tabs; cleared on user input or when the tab is selected. */
+    private val _needsAttention = MutableStateFlow(false)
+    val needsAttention: StateFlow<Boolean> = _needsAttention.asStateFlow()
+
+    fun clearAttention() {
+        _needsAttention.value = false
+    }
 
     /** DEC mouse-tracking mode (T023 scroll routing); scanned in the pump loop. */
     private val mouseModeTracker = io.github.lordofpolls.shellwave.terminal.TerminalMouseModeTracker()
@@ -122,6 +135,56 @@ class DesktopSshSession(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var connJob: Job? = null
 
+    private val outputWatcher = TerminalOutputWatcher(
+        scope = scope,
+        label = label,
+        isEnabled = commandNotificationsEnabled,
+        idleDelayMs = { idleDelayProvider().seconds * 1_000L },
+        readTail = {
+            withContext(Dispatchers.Main) {
+                emulator?.let {
+                    io.github.lordofpolls.shellwave.terminal.TerminalTextSanitizer.extractCleanTail(it, maxLines = 28)
+                } ?: ""
+            }
+        },
+        onAlert = { kind, title, body ->
+            val isResponseNeeded = kind == OutputPromptKind.RESPONSE_NEEDED
+            val isError = ERROR_LINE_REGEX.containsMatchIn(body)
+            val allowed = io.github.lordofpolls.shellwave.core.prefs.NotificationPreferences.shouldNotifyForOutcome(
+                filter = notificationFilterProvider(),
+                isResponseNeeded = isResponseNeeded,
+                isError = isError,
+            )
+            if (allowed) {
+                _needsAttention.value = true
+                val rich = onRichNotification
+                if (rich != null) {
+                    rich(title, body, isResponseNeeded, isError)
+                } else {
+                    notifier?.notifySessionAlert(notificationSessionId, title, body, notificationHostId)
+                }
+            }
+        },
+        onRichAlert = { kind, title, body, _, _, rawTail ->
+            val isResponseNeeded = kind == OutputPromptKind.RESPONSE_NEEDED
+            val isError = ERROR_LINE_REGEX.containsMatchIn(body) || ERROR_LINE_REGEX.containsMatchIn(rawTail)
+            val allowed = io.github.lordofpolls.shellwave.core.prefs.NotificationPreferences.shouldNotifyForOutcome(
+                filter = notificationFilterProvider(),
+                isResponseNeeded = isResponseNeeded,
+                isError = isError,
+            )
+            if (allowed) {
+                _needsAttention.value = true
+                val rich = onRichNotification
+                if (rich != null) {
+                    rich(title, body, isResponseNeeded, isError)
+                } else {
+                    notifier?.notifySessionAlert(notificationSessionId, title, body, notificationHostId)
+                }
+            }
+        },
+    )
+
     @Volatile private var verifier: TofuKnownHostsVerifier? = null
 
     @Volatile private var client: SSHClient? = null
@@ -136,25 +199,26 @@ class DesktopSshSession(
     private val sessionClient = object : TerminalSessionClient {
         override fun onTerminalCursorStateChange(state: Boolean) = Unit
         override fun getTerminalCursorStyle(): Int? = cursorStyle.toEngineConstant()
-        override fun logError(tag: String, message: String) { logger.error("{}: {}", tag, message) }
-        override fun logWarn(tag: String, message: String) { logger.warn("{}: {}", tag, message) }
-        override fun logInfo(tag: String, message: String) { logger.info("{}: {}", tag, message) }
-        override fun logDebug(tag: String, message: String) { logger.debug("{}: {}", tag, message) }
-        override fun logVerbose(tag: String, message: String) { logger.trace("{}: {}", tag, message) }
+        override fun logError(tag: String?, message: String?) { logger.error("{}: {}", tag, message) }
+        override fun logWarn(tag: String?, message: String?) { logger.warn("{}: {}", tag, message) }
+        override fun logInfo(tag: String?, message: String?) { logger.info("{}: {}", tag, message) }
+        override fun logDebug(tag: String?, message: String?) { logger.debug("{}: {}", tag, message) }
+        override fun logVerbose(tag: String?, message: String?) { logger.trace("{}: {}", tag, message) }
     }
 
     /** Emulator-originated output (device replies etc.): straight to the shell stdin. */
-    override fun write(data: ByteArray, offset: Int, count: Int) {
-        writeStdin(data, offset, count)
+    override fun write(data: ByteArray?, offset: Int, count: Int) {
+        if (data != null) writeStdin(data, offset, count)
     }
 
-    override fun titleChanged(oldTitle: String, newTitle: String) = Unit
-    override fun onCopyTextToClipboard(text: String) = Unit
+    override fun titleChanged(oldTitle: String?, newTitle: String?) = Unit
+    override fun onCopyTextToClipboard(text: String?) = Unit
     override fun onPasteTextFromClipboard() = Unit
     override fun onBell() {
-        if (bellMode == BellMode.SILENT) return
+        val currentBellMode = bellModeProvider()
+        if (currentBellMode == BellMode.SILENT) return
         _bell.update { System.currentTimeMillis() }
-        if (bellMode == BellMode.NOTIFY) {
+        if (currentBellMode == BellMode.NOTIFY) {
             notifier?.notifySessionAlert(
                 sessionId = notificationSessionId,
                 title = "Bell",
@@ -172,6 +236,9 @@ class DesktopSshSession(
         auth: AuthMethod,
         cols: Int = 80,
         rows: Int = 24,
+        resilientSession: Boolean = false,
+        startupDirectory: String? = null,
+        autoLaunchCommand: String? = null,
     ) {
         check(_status.value !is Status.Connecting && _status.value !is Status.Connected) {
             "session already connecting/connected"
@@ -180,12 +247,18 @@ class DesktopSshSession(
         connJob = scope.launch {
             try {
                 // Fail closed before opening any socket for auth methods not yet supported on desktop.
-                if (auth is AuthMethod.HardwareKey || auth is AuthMethod.TailscaleSsh) {
+                if (auth is AuthMethod.HardwareKey) {
                     throw IllegalStateException("${auth::class.simpleName} is not available on desktop yet (US2/US3)")
+                }
+                val resolvedSocketFactory = socketFactoryProvider()
+                // Tailscale SSH authenticates with AuthNone() via tailnet identity; never allow
+                // it over a plain/public socket when no tsnet SOCKS5 factory is active (audit H1).
+                if (auth is AuthMethod.TailscaleSsh && resolvedSocketFactory == null) {
+                    throw IllegalStateException("Tailscale SSH requires an active Tailscale route")
                 }
                 val ssh = withContext(Dispatchers.IO) {
                     newSshClient().apply {
-                        socketFactoryProvider()?.let { socketFactory = it }
+                        resolvedSocketFactory?.let { socketFactory = it }
                         addHostKeyVerifier(
                             TofuKnownHostsVerifier(knownHostsFile, gate, sessionId = 0, label)
                                 .also { verifier = it }
@@ -198,18 +271,24 @@ class DesktopSshSession(
                             is AuthMethod.PrivateKey -> authPublickey(username, keyProvider(auth))
                             is AuthMethod.KeyboardInteractive ->
                                 auth(username, net.schmizz.sshj.userauth.method.AuthKeyboardInteractive(auth.provider))
-                            is AuthMethod.HardwareKey, AuthMethod.TailscaleSsh ->
+                            is AuthMethod.TailscaleSsh ->
+                                auth(username, net.schmizz.sshj.userauth.method.AuthNone())
+                            is AuthMethod.HardwareKey ->
                                 error("${auth::class.simpleName} is not available on desktop yet (US2/US3)")
                         }
                     }
                 }
                 client = ssh
-                val newShell = withContext(Dispatchers.IO) { ssh.startSession().apply { allocateDefaultPTY() }.startShell() }
+                val newShell = withContext(Dispatchers.IO) {
+                    ssh.startSession().apply {
+                        allocatePTY("xterm-256color", cols, rows, 0, 0, emptyMap())
+                    }.startShell()
+                }
                 shell = newShell
                 stdin = newShell.outputStream
                 osc8Tracker.clear()
                 _osc8Links.value = emptyList()
-                notificationScanner = TerminalNotificationScanner()
+                outputWatcher.cancel()
                 mouseModeTracker.clear()
                 _mouseMode.value = io.github.lordofpolls.shellwave.terminal.TerminalMouseModeState()
                 // Android parity (SessionManager.attemptConnect): the stored scheme becomes the
@@ -234,6 +313,13 @@ class DesktopSshSession(
                 }
                 _status.value = Status.Connected
                 bumpFrame()
+                buildStartupBootstrap(resilientSession, startupDirectory, autoLaunchCommand)?.let { line ->
+                    val bootstrap = (line + "\n").toByteArray(Charsets.UTF_8)
+                    withContext(Dispatchers.IO) {
+                        newShell.outputStream.write(bootstrap)
+                        newShell.outputStream.flush()
+                    }
+                }
                 // Pump stdout -> emulator on the IO thread reads, Main appends (confinement).
                 withContext(Dispatchers.IO) {
                     val buf = ByteArray(8192)
@@ -242,7 +328,7 @@ class DesktopSshSession(
                         val n = input.read(buf)
                         if (n < 0) break
                         val copy = buf.copyOf(n)
-                        notifySignals(notificationScanner.scan(copy).signals)
+                        outputWatcher.onRawOutput(copy, copy.size)
                         osc8Tracker.scan(copy)
                         _osc8Links.value = osc8Tracker.snapshot()
                         mouseModeTracker.scan(copy)
@@ -443,42 +529,101 @@ class DesktopSshSession(
             }
         }
 
-    /**
-     * Routes shell-integration signals to the [notifier] (T046). The notifier itself
-     * suppresses while the desktop window is focused; command-finish events only alert
-     * when the command actually produced output or failed, mirroring Android's
-     * no-noise-for-every-prompt rule at this layer's granularity.
-     */
-    private fun notifySignals(signals: List<TerminalSignal>) {
-        val notify = notifier ?: return
-        for (signal in signals) {
-            when (signal) {
-                is TerminalSignal.OscNotification -> notify.notifySessionAlert(
-                    sessionId = notificationSessionId,
-                    title = signal.title ?: label,
-                    body = signal.body,
-                    hostId = notificationHostId,
-                )
-                is TerminalSignal.CommandFinished -> {
-                    if (!commandNotificationsEnabled()) return
-                    val code = signal.exitCode
-                    notify.notifySessionAlert(
-                        sessionId = notificationSessionId,
-                        title = if (code == null || code == 0) "Command finished" else "Command failed ($code)",
-                        body = label,
-                        hostId = notificationHostId,
-                    )
-                }
-                TerminalSignal.CommandStarted -> Unit
-            }
-        }
-    }
-
     // --- Port forwards (T044): same sshj mechanics as Android's SshConnection ----------
 
     private val localForwarders = java.util.concurrent.ConcurrentHashMap<Long, net.schmizz.sshj.connection.channel.direct.LocalPortForwarder>()
     private val remoteForwards = java.util.concurrent.ConcurrentHashMap<Long, net.schmizz.sshj.connection.channel.forwarded.RemotePortForwarder.Forward>()
     private val dynamicForwarders = java.util.concurrent.ConcurrentHashMap<Long, Socks5Forwarder>()
+    private val ephemeralLocalForwarders = java.util.concurrent.ConcurrentHashMap<Int, net.schmizz.sshj.connection.channel.direct.LocalPortForwarder>()
+    private val ephemeralTimeoutJobs = java.util.concurrent.ConcurrentHashMap<Int, Job>()
+    private val _activeEphemeralPorts = MutableStateFlow<Set<Int>>(emptySet())
+    val activeEphemeralPorts: StateFlow<Set<Int>> = _activeEphemeralPorts.asStateFlow()
+
+    data class DesktopExecResult(
+        val stdout: String,
+        val stderr: String,
+        val exitCode: Int?,
+        val error: String? = null,
+    )
+
+    suspend fun execCapture(command: String, timeoutMs: Long = 10_000L): DesktopExecResult =
+        withContext(Dispatchers.IO) {
+            try {
+                requireClient().startSession().use { session ->
+                    val cmd = session.exec(command)
+                    val stdout = readStreamCapped(cmd.inputStream, EXEC_CAPTURE_CAP_BYTES)
+                    val stderr = readStreamCapped(cmd.errorStream, EXEC_CAPTURE_CAP_BYTES)
+                    runCatching { cmd.join(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                    DesktopExecResult(
+                        stdout = stdout.toString(Charsets.UTF_8),
+                        stderr = stderr.toString(Charsets.UTF_8),
+                        exitCode = cmd.exitStatus,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                DesktopExecResult(stdout = "", stderr = "", exitCode = null, error = e.message ?: "exec failed")
+            }
+        }
+
+    suspend fun startEphemeralLocalForward(
+        port: Int,
+        autoStopAfterMs: Long = 10 * 60 * 1000L,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (port !in 1024..65535) {
+            return@withContext Result.failure(IllegalArgumentException("Port $port must be in 1024..65535"))
+        }
+        if (ephemeralLocalForwarders.containsKey(port)) {
+            ephemeralTimeoutJobs.remove(port)?.cancel()
+            ephemeralTimeoutJobs[port] = scope.launch(Dispatchers.IO) {
+                delay(autoStopAfterMs)
+                stopEphemeralLocalForward(port)
+            }
+            return@withContext Result.success(Unit)
+        }
+        try {
+            val ssh = requireClient()
+            val serverSocket = java.net.ServerSocket()
+            serverSocket.reuseAddress = true
+            serverSocket.bind(java.net.InetSocketAddress("127.0.0.1", port))
+            val params = net.schmizz.sshj.connection.channel.direct.Parameters("127.0.0.1", port, "127.0.0.1", port)
+            val forwarder = ssh.newLocalPortForwarder(params, serverSocket)
+            ephemeralLocalForwarders[port] = forwarder
+            _activeEphemeralPorts.value = ephemeralLocalForwarders.keys.toSet()
+
+            ephemeralTimeoutJobs.remove(port)?.cancel()
+            ephemeralTimeoutJobs[port] = scope.launch(Dispatchers.IO) {
+                delay(autoStopAfterMs)
+                stopEphemeralLocalForward(port)
+            }
+
+            scope.launch(Dispatchers.IO) {
+                try {
+                    forwarder.listen()
+                } catch (e: IOException) {
+                    logger.debug("ephemeral local forward {} closed: {}", port, e.message)
+                } finally {
+                    ephemeralTimeoutJobs.remove(port)?.cancel()
+                    ephemeralLocalForwarders.remove(port)
+                    _activeEphemeralPorts.value = ephemeralLocalForwarders.keys.toSet()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun stopEphemeralLocalForward(port: Int) {
+        ephemeralTimeoutJobs.remove(port)?.cancel()
+        withContext(Dispatchers.IO) {
+            ephemeralLocalForwarders.remove(port)?.let { runCatching { it.close() } }
+            _activeEphemeralPorts.value = ephemeralLocalForwarders.keys.toSet()
+        }
+    }
 
     /** Fires when a forward's accept loop ends (deliberate stop or IO failure). Set by the UI layer. */
     @Volatile
@@ -598,6 +743,11 @@ class DesktopSshSession(
         remoteForwards.clear()
         dynamicForwarders.values.forEach { runCatching { it.close() } }
         dynamicForwarders.clear()
+        ephemeralTimeoutJobs.values.forEach { it.cancel() }
+        ephemeralTimeoutJobs.clear()
+        ephemeralLocalForwarders.values.forEach { runCatching { it.close() } }
+        ephemeralLocalForwarders.clear()
+        _activeEphemeralPorts.value = emptySet()
     }
 
     /** Resize the emulator (Main) and the remote PTY. Safe to call from the UI thread. */
@@ -614,12 +764,17 @@ class DesktopSshSession(
     }
 
     /** User keystrokes, already encoded to PTY bytes by the key-capture layer. */
-    fun writeInput(bytes: ByteArray) = writeStdin(bytes, 0, bytes.size)
+    fun writeInput(bytes: ByteArray) {
+        _needsAttention.value = false
+        outputWatcher.onUserWrite(bytes)
+        writeStdin(bytes, 0, bytes.size)
+    }
 
     /** One extra frame; used by the settings screen after live-recolouring open sessions. */
     fun requestRedraw() = bumpFrame()
 
     fun disconnect() {
+        outputWatcher.cancel()
         verifier?.let { gate.cancel(it) }
         connJob?.cancel()
         _status.value = Status.Disconnected("closed by user")
@@ -647,6 +802,7 @@ class DesktopSshSession(
     }
 
     private fun closeTransport() {
+        outputWatcher.cancel()
         stopAllForwards()
         runCatching { shell?.close() }
         runCatching { client?.disconnect() }
@@ -658,6 +814,23 @@ class DesktopSshSession(
     companion object {
         private val logger = LoggerFactory.getLogger("DesktopSshSession")
         private const val CURSOR_BLINK_INTERVAL_MS = 500L
+        private const val EXEC_CAPTURE_CAP_BYTES = 512 * 1024
+
+        private fun readStreamCapped(stream: InputStream, maxBytes: Int): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(4096)
+            var total = 0
+            while (total < maxBytes) {
+                val n = stream.read(buf, 0, minOf(buf.size, maxBytes - total))
+                if (n < 0) break
+                out.write(buf, 0, n)
+                total += n
+            }
+            return out.toByteArray()
+        }
+        private val ERROR_LINE_REGEX = Regex(
+            "(?i)(?:\\b(?:error|fatal|exception|failed|failures!!!|traceback)\\b[:\\s]|build failed|command failed)",
+        )
 
         /**
          * Builds the connect-time socket factory provider for a host. Fail closed (audit H1):

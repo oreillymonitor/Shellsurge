@@ -412,4 +412,134 @@ class DesktopTerminalPointerOverlayTest {
             scene.close()
         }
     }
+
+    private fun overlayScene(
+        emu: TerminalEmulator,
+        mouseMode: () -> TerminalMouseModeState,
+        onMouseBytes: (ByteArray) -> Unit,
+        clipboard: PlatformClipboard = FakeClipboard(),
+    ): ImageComposeScene {
+        val fontW = 10f
+        val lineH = 20f
+        return ImageComposeScene(width = 400, height = 200, density = Density(1f)) {
+            DesktopTerminalPointerOverlay(
+                emulatorProvider = { emu },
+                fontWidthPx = fontW,
+                lineHeightPx = lineH,
+                clipboard = clipboard,
+                linkOpener = FakeLinkOpener(),
+                osc8Links = { emptyList() },
+                mouseMode = mouseMode,
+                onPasteText = {},
+                onMouseBytes = onMouseBytes,
+                onScrollRows = {},
+                visibleLinks = emptyList(),
+            )
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun primaryClickForwardsPressAndReleaseWhenMouseTrackingActive() {
+        val emu = emulatorWith("hello", cols = 20, rows = 5)
+        val reports = mutableListOf<String>()
+        val scene = overlayScene(
+            emu = emu,
+            mouseMode = { TerminalMouseModeState(activeTrackingMode = 1000, sgrEncoding = true) },
+            onMouseBytes = { reports += it.toString(Charsets.UTF_8) },
+        )
+        try {
+            scene.render()
+            val pos = Offset(x = 2 * 10f + 2f, y = 2 * 20f + 2f)
+            scene.sendPointerEvent(
+                PointerEventType.Press,
+                pos,
+                buttons = PointerButtons(isPrimaryPressed = true),
+                button = PointerButton.Primary,
+            )
+            scene.sendPointerEvent(
+                PointerEventType.Release,
+                pos,
+                buttons = PointerButtons(),
+                button = PointerButton.Primary,
+            )
+            assertEquals(listOf("\u001B[<0;3;3M", "\u001B[<0;3;3m"), reports)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun shiftClickSelectsInsteadOfForwardingWhenMouseTrackingActive() {
+        val emu = emulatorWith("hello", cols = 20, rows = 5)
+        val reports = mutableListOf<String>()
+        val scene = overlayScene(
+            emu = emu,
+            mouseMode = { TerminalMouseModeState(activeTrackingMode = 1000, sgrEncoding = true) },
+            onMouseBytes = { reports += it.toString(Charsets.UTF_8) },
+        )
+        try {
+            scene.render()
+            val pos = Offset(x = 2 * 10f + 2f, y = 2 * 20f + 2f)
+            scene.sendPointerEvent(
+                PointerEventType.Press,
+                pos,
+                buttons = PointerButtons(isPrimaryPressed = true),
+                keyboardModifiers = PointerKeyboardModifiers(isShiftPressed = true),
+                button = PointerButton.Primary,
+            )
+            scene.sendPointerEvent(
+                PointerEventType.Release,
+                pos,
+                buttons = PointerButtons(),
+                keyboardModifiers = PointerKeyboardModifiers(isShiftPressed = true),
+                button = PointerButton.Primary,
+            )
+            assertTrue("Shift+click must stay local, got $reports", reports.isEmpty())
+        } finally {
+            scene.close()
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun dragWhileTrackingSendsMotionReportBetweenPressAndRelease() {
+        val emu = emulatorWith("hello", cols = 20, rows = 5)
+        val reports = mutableListOf<String>()
+        val scene = overlayScene(
+            emu = emu,
+            mouseMode = { TerminalMouseModeState(activeTrackingMode = 1002, sgrEncoding = true) },
+            onMouseBytes = { reports += it.toString(Charsets.UTF_8) },
+        )
+        try {
+            scene.render()
+            val start = Offset(x = 2 * 10f + 2f, y = 2 * 20f + 2f)
+            val end = Offset(x = 5 * 10f + 2f, y = 2 * 20f + 2f)
+            scene.sendPointerEvent(PointerEventType.Enter, start)
+            scene.sendPointerEvent(
+                PointerEventType.Press,
+                start,
+                buttons = PointerButtons(isPrimaryPressed = true),
+                button = PointerButton.Primary,
+            )
+            scene.sendPointerEvent(
+                PointerEventType.Move,
+                end,
+                buttons = PointerButtons(isPrimaryPressed = true),
+            )
+            scene.sendPointerEvent(
+                PointerEventType.Release,
+                end,
+                buttons = PointerButtons(),
+                button = PointerButton.Primary,
+            )
+            assertEquals(
+                listOf("\u001B[<0;3;3M", "\u001B[<32;6;3M", "\u001B[<0;6;3m"),
+                reports,
+            )
+        } finally {
+            scene.close()
+        }
+    }
 }

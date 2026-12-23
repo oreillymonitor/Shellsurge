@@ -24,10 +24,13 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
+import androidx.compose.ui.input.pointer.isAltPressed
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
@@ -162,6 +165,19 @@ fun DesktopTerminalPointerOverlay(
                 var clickCount = 0
                 var lastHoverCell: Pair<Int, Int>? = null
                 var lastHoverCtrl = false
+                // A primary press forwarded to a mouse-tracking app, so Release sends the
+                // matching report instead of running selection/link handling.
+                var mousePressActive = false
+                var mousePressButton = 0
+                var lastMouseCell: Pair<Int, Int>? = null
+
+                fun screenCell(emulator: TerminalEmulator, pos: Offset): Triple<Int, Int, Int> {
+                    val (col, row) = cellAt(emulator, pos)
+                    val top = currentTopRowProvider()
+                        .coerceAtLeast(-(emulator.screen?.activeTranscriptRows ?: 0))
+                    val screenRow = (row - top + 1).coerceIn(1, emulator.mRows.coerceAtLeast(1))
+                    return Triple(col + 1, screenRow, row)
+                }
 
                 awaitPointerEventScope {
                     while (true) {
@@ -234,6 +250,25 @@ fun DesktopTerminalPointerOverlay(
                                             }
                                             continue
                                         }
+                                        // Mouse-tracking apps (tmux, opencode, htop…) own clicks;
+                                        // Shift is the standard escape hatch for text selection.
+                                        val mode = currentMouseMode()
+                                        if (mode.isMouseTrackingActive && !event.keyboardModifiers.isShiftPressed) {
+                                            val link = visibleLinkAt(currentVisibleLinks, row, col)
+                                                ?: linkAt(emulator, row, col, currentOsc8Links())
+                                            if (!shouldActivateLinkOnClick(link, ctrlOrMeta = false)) {
+                                                change.consume()
+                                                menuOffset = null
+                                                val (mouseCol, mouseRow, _) = screenCell(emulator, pos)
+                                                mousePressButton = mouseButtonCode(0, event.keyboardModifiers)
+                                                currentOnMouseBytes(
+                                                    mouseReport(mode, mousePressButton, mouseCol, mouseRow, pressed = true)
+                                                )
+                                                mousePressActive = true
+                                                lastMouseCell = cell
+                                                continue
+                                            }
+                                        }
                                         change.consume()
                                         menuOffset = null
                                         val now = System.currentTimeMillis()
@@ -264,6 +299,21 @@ fun DesktopTerminalPointerOverlay(
                             }
 
                             PointerEventType.Move -> {
+                                val mode = currentMouseMode()
+                                if (mousePressActive && event.buttons.isPrimaryPressed &&
+                                    (mode.activeTrackingMode == 1002 || mode.activeTrackingMode == 1003)
+                                ) {
+                                    val cell = cellAt(emulator, pos)
+                                    if (cell != lastMouseCell) {
+                                        change.consume()
+                                        val (mouseCol, mouseRow, _) = screenCell(emulator, pos)
+                                        currentOnMouseBytes(
+                                            mouseReport(mode, mousePressButton + 32, mouseCol, mouseRow, pressed = true)
+                                        )
+                                        lastMouseCell = cell
+                                    }
+                                    continue
+                                }
                                 if (selecting && event.buttons.isPrimaryPressed) {
                                     val a = anchor ?: continue
                                     val (col, row) = cellAt(emulator, pos)
@@ -293,6 +343,16 @@ fun DesktopTerminalPointerOverlay(
                             }
 
                             PointerEventType.Release -> {
+                                if (mousePressActive) {
+                                    mousePressActive = false
+                                    change.consume()
+                                    val (mouseCol, mouseRow, _) = screenCell(emulator, pos)
+                                    currentOnMouseBytes(
+                                        mouseReport(currentMouseMode(), mousePressButton, mouseCol, mouseRow, pressed = false)
+                                    )
+                                    lastMouseCell = null
+                                    continue
+                                }
                                 if (selecting) {
                                     selecting = false
                                     if (selectionMoved) {
@@ -498,6 +558,18 @@ fun DesktopTerminalPointerOverlay(
             }
         }
     }
+}
+
+/**
+ * xterm button code with the modifier bits apps expect: Shift +4, Alt +8, Ctrl +16.
+ * Motion reports add 32 to the result.
+ */
+internal fun mouseButtonCode(base: Int, modifiers: PointerKeyboardModifiers): Int {
+    var code = base
+    if (modifiers.isShiftPressed) code += 4
+    if (modifiers.isAltPressed) code += 8
+    if (modifiers.isCtrlPressed) code += 16
+    return code
 }
 
 /**

@@ -3,6 +3,7 @@
 #   just hooks              install the pre-commit hook
 #   just update-gogh        refresh bundled Gogh terminal themes from upstream
 #   just update-tailscale   bump embedded Tailscale to latest stable and rebuild AAR
+#   just flatpak [--install]  build (and optionally install) a local x86_64 Flatpak
 #   just bump 1.11.0        rewrite the version and CHANGELOG.md from commit history
 #   just notes              read what the release page will say
 #   just release            commit, tag and push what bump wrote
@@ -26,6 +27,10 @@ update-gogh:
 # Bump embedded Tailscale to the latest stable release and rebuild the local AAR
 update-tailscale *ARGS:
     @tools/update-tailscale.sh {{ ARGS }}
+
+# Build (and optionally --install) a local x86_64 Flatpak bundle
+flatpak *ARGS:
+    @tools/build-flatpak.sh {{ ARGS }}
 
 # Set the version and rewrite CHANGELOG.md
 bump VERSION:

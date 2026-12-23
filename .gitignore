@@ -23,6 +23,7 @@ docs/*
 
 # Local Spec Kit working files
 .github/skills/
+.opencode/
 *.der
 .kotlin/
 *.apk
@@ -32,4 +33,5 @@ build-artifacts/
 app/libs/tailscale-bridge.aar
 app/libs/tailscale-bridge-sources.jar
 flatpak/prebuilt/
+.flatpak-builder/
 *.flatpak

@@ -30,9 +30,21 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
           DECLARED: ${{ steps.declared.outputs.name }}
+          DESKTOP_DECLARED: ${{ steps.declared.outputs.desktop_name }}
+          METAINFO_DECLARED: ${{ steps.declared.outputs.metainfo_version }}
         run: |
           if [ "$TAG" != "$DECLARED" ]; then
             echo "Tag $TAG does not match versionName $DECLARED in app/build.gradle.kts." >&2
+            echo "Delete the tag, run tools/prepare-release.sh $TAG, commit, and tag again." >&2
+            exit 1
+          fi
+          if [ "$TAG" != "$DESKTOP_DECLARED" ]; then
+            echo "Tag $TAG does not match packageVersion $DESKTOP_DECLARED in desktop/build.gradle.kts." >&2
+            echo "Delete the tag, run tools/prepare-release.sh $TAG, commit, and tag again." >&2
+            exit 1
+          fi
+          if [ "$TAG" != "$METAINFO_DECLARED" ]; then
+            echo "Tag $TAG does not match top <release version=\"...\"> ($METAINFO_DECLARED) in flatpak/io.github.oreillymonitor.shellsurge.metainfo.xml." >&2
             echo "Delete the tag, run tools/prepare-release.sh $TAG, commit, and tag again." >&2
             exit 1
           fi

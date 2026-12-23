@@ -44,8 +44,18 @@ release:
     set -euo pipefail
 
     eval "$(tools/version.sh)"
+    if [[ $desktop_name != "$name" ]]; then
+        echo "release: desktop/build.gradle.kts packageVersion ($desktop_name) != app versionName ($name) - run 'just bump <version>'" >&2
+        exit 1
+    fi
+    if [[ $metainfo_version != "$name" ]]; then
+        echo "release: flatpak metainfo top release ($metainfo_version) != app versionName ($name) - run 'just bump <version>'" >&2
+        exit 1
+    fi
     files=(
         app/build.gradle.kts
+        desktop/build.gradle.kts
+        flatpak/io.github.oreillymonitor.shellsurge.metainfo.xml
         CHANGELOG.md
     )
 
@@ -71,7 +81,7 @@ release:
     echo "$pending"
     echo
     echo "Only those files are committed; anything else you have modified stays put."
-    echo "The tag push builds the signed APK and publishes the release page."
+    echo "The tag push builds the signed APK and Flatpak bundle and publishes the release page."
     read -r -p "Go? [y/N] " reply
     if [[ $reply != [yY] ]]; then
         echo "release: stopped. Nothing committed, tagged or pushed."

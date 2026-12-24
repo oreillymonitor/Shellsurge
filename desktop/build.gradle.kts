@@ -61,7 +61,7 @@ compose.desktop {
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.Deb,
             )
             packageName = "ShellSurge"
-            packageVersion = "1.16.16"
+            packageVersion = "2.0.0"
             description = "Native Linux desktop SSH client (Flatpak is the primary distribution)"
             vendor = "oreillymonitor"
         }

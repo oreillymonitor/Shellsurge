@@ -1,6 +1,77 @@
 # Changelog
 
 
+## 2.0.0 - 2026-12-24
+
+### New
+- Phase 1 scaffolding - KMP/Compose MP modules, JVM shim, tracked spec docs (T001-T007)
+- Move Room v12 into :shared-core, add KeyValueStore + desktop factories (T008-T010)
+- Move prefs onto KeyValueStore in :shared-core (T011)
+- Replace Hilt with manual AppContainer DI (T012)
+- Shared-ui design system, compose resources, pure-Kotlin harmonizer (T013-T016)
+- Move pure terminal parsers into :shared-core (T019, Gogh/Importer deferred)
+- Platform clipboard/link/appearance contracts + impls (T020)
+- Move Android-free SSH subset into :shared-core (T021 partial)
+- Linux desktop MVP - window, SSH session, Skia renderer, key capture (T018/T022/T025 partial)
+- Single-instance guard + ssh:// forwarding (T026)
+- Desktop pointer overlay - selection, links, scroll routing (T023)
+- Headless terminal renderer pixel tests + wide-char fit scaling (T017)
+- MasterKeyProvider/HostSshAgentProvider contracts + vault stack into :shared-core (T030, T031 partial)
+- DesktopMasterKeyProvider - portal auto-unlock + Argon2id fallback, idle lock (T032/T028)
+- DesktopSshAgentProvider over SSH_AUTH_SOCK + auth security tests (T033/T029)
+- Desktop vault wiring - sealed credentials, unlock dialog, lock/idle UI (T034)
+- Shellsurge-tsbridge Linux daemon over UDS (T036/T035)
+- TailscaleBackend contract + DesktopTailscaleBackend over UDS (T037/T039)
+- Tailnet panel UI + session SOCKS routing + live tsbridge spawn test (T040)
+- PlatformFileTransfer + PlatformNotifier contracts and impls (T041)
+- ScriptRunner + SshAuth/proxy-chain core + PortForwardManager into :shared-core (T042)
+- DesktopSshSession SFTP surface + shared BoundedOutputStream (T043 session layer)
+- TerminalNotificationScanner -> PlatformNotifier wiring (T046)
+- Desktop scripts dialog over shared ScriptRunner (T044 partial)
+- Desktop session forwards + tunnels dialog (T044 complete)
+- Shared remote text editor + desktop SFTP edit flow (T045)
+- Shellwave-config export/import into :shared-core (T050/T048)
+- TextGenerationBackend contract + Gemini Nano wrapper, migrate refiners/digest (T051)
+- OpenAiCompatibleTextBackend + sealed AI key store (T052/T049)
+- Desktop AI settings panel + config export/import wiring (T053)
+- AndroidTailscaleBackend adapter over TailscaleManager (T038)
+- Flatpak manifest set + shortcuts/About dialogs (T054/T055)
+- SFTP browser dialog + drag-drop upload + Android SAF launcher (T043 complete)
+- Split panes, collapsible sidebar, full window-state persistence (T025 complete)
+- AndroidMasterKeyProvider wraps BiometricGate for all vault aliases (T031)
+- DrawScope renderer is production on both platforms; TerminalCanvas moves to shared-ui (T022)
+- Shared host list/editor screens + desktop CRUD, groups, ssh-config import (T024)
+- SshConnection + UriFileTransfer + proxy-hop resolution into :shared-core androidMain (T021 partial)
+- SessionManager + service/digest/tailscale layers into :shared-core (T021 complete, 58/58)
+- Stabilize Linux desktop UI, color schemes, quick bar, and Tailscale/SSH lifecycle
+- Terminal parity, smart links, voice/OpenRouter onboarding, notifications, and shell polish
+- On-demand vault setup, system accent theme, scripts templates, quick connect, and overlay agent pane
+- Forward clicks to mouse-tracking apps with Shift selection override
+- Add Gogh color scheme library browser and custom scheme import
+- Add per-host custom tmux session names across Android and desktop
+
+### Fixed
+- Drop Android sqlite-bundled bloat, fix Base64 shim, harden invariants & CI
+- Harden desktop process timeout, generate NOTICE in build dir
+- Flatpak X11 socket so Compose/AWT launches on Wayland sessions
+- HostListPane nested-scroll crash when embedded in sidebar
+- Resolve security audit findings (H1-H4, M1-M4, L1-L3, L5-L6)
+- Eliminate tmux resize storms and batch stdout redraws
+- Default GOTOOLCHAIN=auto when building tsbridge
+
+### Internal
+- Desktop tests + tsbridge build/test + Flatpak lint; release flatpak job (T056/T057)
+- Fix appstream package name in Flatpak lint step (appstream on Ubuntu)
+- Replace pip flatpak-builder-lint with appstreamcli + strict manifest audit
+- Scope Flatpak audit to parsed finish-args (comments false-positived)
+
+### Documentation
+- NOTICE renderer path follows shared-ui move (T022)
+- T027 parity/HiDPI verification evidence (emulator + GNOME 1.25x)
+- Update README for cross-platform Android and Linux desktop support
+
+[Every commit in this release](https://github.com/oreillymonitor/Shellsurge/compare/1.16.16...2.0.0)
+
 ## 1.16.16 - 2026-12-21
 
 ### New
@@ -9,7 +80,7 @@
 
 ### Fixed
 - Reseal only the sealed columns so concurrent key settings survive
-- Handle Tailscale SSH auth correctly in key resolution and signature prompts
+- Cover fork-only TailscaleSsh auth in upstream key whens
 
 [Every commit in this release](https://github.com/oreillymonitor/Shellsurge/compare/1.16.15...1.16.16)
 

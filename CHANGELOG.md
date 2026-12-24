@@ -49,6 +49,7 @@
 - Forward clicks to mouse-tracking apps with Shift selection override
 - Add Gogh color scheme library browser and custom scheme import
 - Add per-host custom tmux session names across Android and desktop
+- Add Shellwave attribution, support links, and full About & Licences dialog
 
 ### Fixed
 - Drop Android sqlite-bundled bloat, fix Base64 shim, harden invariants & CI

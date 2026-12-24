@@ -90,6 +90,8 @@ import io.github.lordofpolls.shellwave.feature.settings.shouldShowUpdateBanner
 import io.github.lordofpolls.shellwave.ui.design.ActionTrayChip
 import io.github.lordofpolls.shellwave.ssh.SessionStatus
 import io.github.lordofpolls.shellwave.ssh.SessionSummary
+import io.github.lordofpolls.shellwave.ssh.customTmuxSessionName
+import io.github.lordofpolls.shellwave.ssh.matchesSavedHostSession
 import io.github.lordofpolls.shellwave.ui.design.ChromeMonoFontFamily
 import io.github.lordofpolls.shellwave.ui.design.ColorPickerDialog
 import io.github.lordofpolls.shellwave.ui.design.EmptyState
@@ -468,7 +470,9 @@ fun HomeScreen(
                 }
                 if (group == null || searching || !group.collapsed) {
                     itemsIndexed(section.hosts, key = { _, host -> "host-${host.id}" }) { index, host ->
-                        val session = liveSessions.firstOrNull { it.hostId == host.id }
+                        val session = liveSessions.firstOrNull {
+                            matchesSavedHostSession(host, it.hostId, it.resilientSession, it.tmuxSessionName)
+                        }
                         val isWolTile = remember(host.id, wolTileChanges) {
                             WidgetPreferences.wolTileHostId(context.keyValueStore()) == host.id
                         }
@@ -501,6 +505,7 @@ fun HomeScreen(
                                 }
                             },
                             accent = (host.color ?: group?.color)?.let { Color(it) },
+                            tmuxBadge = if (host.resilientSession) customTmuxSessionName(host.tmuxSessionName) else null,
                             onMoveUp = if (movable && index > 0) {
                                 { scope.launch { onSetHostPositions(positionsFor(swapped(hostIds, index, -1))) } }
                             } else null,

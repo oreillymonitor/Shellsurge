@@ -128,6 +128,10 @@ data class SessionSummary(
     val agentForwarding: Boolean = false,
     /** Whether automatic/OSC output alerts are enabled for this session. */
     val outputAlertsEnabled: Boolean = true,
+    /** Whether this session was opened with resilient tmux mode enabled. */
+    val resilientSession: Boolean = false,
+    /** Pinned custom tmux session name for this open tab (null = default `shellsurge`). */
+    val tmuxSessionName: String? = null,
     /** Live execution state for the chip rail indicator. */
     val turnState: AgentTurnState = AgentTurnState.IDLE,
     /** Epoch of the latest non-dismissed cached digest for this session, or 0 if none. */
@@ -289,6 +293,10 @@ constructor(
         val pendingAutoDigest: AtomicBoolean = AtomicBoolean(false),
         @Volatile var cachedDigest: CachedTurnDigest? = null,
         @Volatile var digestJob: Job? = null,
+        // Pinned at open time so editing the saved host does not yank a live tab on reconnect;
+        // updated only when the user explicitly switches tmux sessions inside this tab.
+        @Volatile var activeTmuxSessionName: String? =
+            if (spec.resilientSession) normalizeTmuxSessionName(spec.tmuxSessionName) else null,
     ) {
 
     /**
@@ -504,6 +512,31 @@ constructor(
         return true
     }
 
+    fun updateActiveTmuxSession(sessionId: Long, tmuxSessionName: String?) {
+        val entry = entries[sessionId] ?: return
+        entry.activeTmuxSessionName = normalizeTmuxSessionName(tmuxSessionName)
+        publish()
+    }
+
+    /**
+     * Opens a new independent tab against the same host & auth attached to [targetTmuxSession].
+     * Ad-hoc tabs skip host auto-launch commands and auto-start port forwards.
+     */
+    fun openAdHocTmuxSession(sourceSessionId: Long, targetTmuxSession: String): Long? {
+        val source = entries[sourceSessionId] ?: return null
+        val clonedSpec = source.spec.copy(
+            resilientSession = true,
+            tmuxSessionName = normalizeTmuxSessionName(targetTmuxSession),
+            startupDirectory = null,
+            autoLaunchCommand = null,
+            skipHostStartupAndForwards = true,
+        )
+        return openSession(clonedSpec, source.agentKeys)
+    }
+
+    private fun notificationLabel(entry: Entry): String =
+        formatCompactSessionLabel(entry.label, entry.activeTmuxSessionName, entry.spec.resilientSession)
+
     fun setSessionOutputAlerts(id: Long, enabled: Boolean) {
         val entry = entries[id] ?: return
         entry.outputAlertsOverride = enabled
@@ -692,11 +725,16 @@ constructor(
                                 val nowActiveTab = foregroundSessionId == entry.id
                                 val nowForeground = sessionAlerts.isAppForeground()
                                 if (!nowForeground || !nowActiveTab || notifyOnActiveTab) {
-                                    val shortHost = entry.spec.hostId
+                                    val baseShortHost = entry.spec.hostId
                                         ?.let { id -> runCatching { hostDao.getById(id)?.label }.getOrNull() }
                                         ?.trim()
                                         ?.takeIf { it.isNotEmpty() }
                                         ?: compactSessionHostLabel(entry.label)
+                                    val shortHost = formatCompactSessionLabel(
+                                        baseShortHost,
+                                        entry.activeTmuxSessionName,
+                                        entry.spec.resilientSession,
+                                    )
                                     val notifyTitle = AgentDigestModel.formatNotificationTitle(effectiveResponseNeeded, digest)
                                     val notifyBody = AgentDigestModel.formatNotificationBody(digest, fallbackBody)
                                     sessionAlerts.commandOutput(
@@ -729,7 +767,7 @@ constructor(
                 }
             }.orEmpty()
             val preview = extractOutputSnippet(tail)
-            sessionAlerts.bell(entry.id, entry.label, preview)
+            sessionAlerts.bell(entry.id, notificationLabel(entry), preview)
         }
     }
 
@@ -739,7 +777,7 @@ constructor(
         publish()
         if (entry.refusalNoticed) return
         entry.refusalNoticed = true
-        sessionAlerts.notice(id, entry.label, "The server refused agent forwarding. Connected without it.")
+        sessionAlerts.notice(id, notificationLabel(entry), "The server refused agent forwarding. Connected without it.")
     }
 
     /**
@@ -841,7 +879,11 @@ constructor(
         // the wrong colours; it only affects how correct the very first rendered frame looks before
         // that live override lands.
         applyColorSchemeAsDefault(scheme)
-        val startup = entry.spec.hostId?.let { HostStartupPreferences.get(context.keyValueStore(), it) }
+        val startup = if (entry.spec.skipHostStartupAndForwards) {
+            null
+        } else {
+            entry.spec.hostId?.let { HostStartupPreferences.get(context.keyValueStore(), it) }
+        }
         val hostTs = entry.spec.hostId?.let { TailscalePreferences.getHostConfig(context.keyValueStore(), it) }
         val shouldUseTailscale = shouldUseTailscaleFor(entry.spec, hostTs)
         val effectiveAuth = if (entry.spec.useTailscaleSsh ||
@@ -878,8 +920,9 @@ constructor(
                 transcriptRows = profile.scrollbackLines,
                 hops = entry.spec.proxyHops,
                 agentKeys = entry.agentKeys,
-                startupDirectory = entry.spec.startupDirectory ?: startup?.startupDirectory,
-                autoLaunchCommand = entry.spec.autoLaunchCommand ?: startup?.resolvedLaunchCommand,
+                startupDirectory = if (entry.spec.skipHostStartupAndForwards) null else entry.spec.startupDirectory ?: startup?.startupDirectory,
+                autoLaunchCommand = if (entry.spec.skipHostStartupAndForwards) null else entry.spec.autoLaunchCommand ?: startup?.resolvedLaunchCommand,
+                tmuxSessionName = entry.activeTmuxSessionName,
                 socketFactory = socketFactory,
             )
             if (entry.generation.get() == myGeneration) {
@@ -891,14 +934,14 @@ constructor(
                 // dead session would show a running clock.
                 entry.connectedAtElapsedRealtime = SystemClock.elapsedRealtime()
                 // No-ops unless this session was reported dropped, so a first connect stays quiet.
-                sessionAlerts.reconnected(entry.id, entry.label)
+                sessionAlerts.reconnected(entry.id, notificationLabel(entry))
             }
             // Auto-start runs on every successful (re)connect, including a reconnect after a drop.
             // Guarded like the CONNECTED promotion above: a generation bump means a newer attempt
             // owns this entry, and starting forwards against a connection nobody considers current
             // would leak bound ports closeSession()'s disconnect() has no reason to look for.
             val hostId = entry.spec.hostId
-            if (entry.generation.get() == myGeneration && hostId != null) {
+            if (entry.generation.get() == myGeneration && hostId != null && !entry.spec.skipHostStartupAndForwards) {
                 portForwardDao.getForHost(hostId).filter { it.autoStart }
                     .forEach { startForwardInternal(entry, it) }
             }
@@ -963,7 +1006,7 @@ constructor(
         } else {
             entry.status = SessionStatus.RECONNECTING
             entry.error = "Connection lost - reconnecting"
-            sessionAlerts.dropped(id, entry.label)
+            sessionAlerts.dropped(id, notificationLabel(entry))
             publish()
             // Cancel any backoff loop already in flight before starting a new one. Without this, a
             // connection that drops again mid-reconnect fires this path a second time while the
@@ -1068,6 +1111,8 @@ constructor(
                         it.tunnels.values.toList(),
                         it.status == SessionStatus.CONNECTED && it.agentKeys.isNotEmpty() && !it.agentRefused,
                         outputAlertsEnabled = isOutputAlertsEnabled(it),
+                        resilientSession = it.spec.resilientSession,
+                        tmuxSessionName = it.activeTmuxSessionName,
                         turnState = it.turnState,
                         latestDigestEpoch = it.cachedDigest?.takeIf { d -> !d.dismissed }?.turnEpoch ?: 0L,
                     )

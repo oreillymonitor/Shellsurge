@@ -45,17 +45,27 @@ class HostStartupBootstrapTest {
         )
 
         val dirOnly = buildStartupBootstrap(resilientSession = true, startupDirectory = "~/app", autoLaunchCommand = null)!!
-        assertTrue(dirOnly.contains("tmux has-session -t shellsurge 2>/dev/null && ") || dirOnly.contains("if tmux has-session -t shellsurge 2>/dev/null; then exec tmux attach -t shellsurge;"))
-        assertTrue(dirOnly.contains("cd \"\$HOME\"/'app' && exec tmux new -s shellsurge"))
+        assertTrue(dirOnly.contains("if tmux has-session -t '=shellsurge' 2>/dev/null; then exec tmux attach -t '=shellsurge';"))
+        assertTrue(dirOnly.contains("cd \"\$HOME\"/'app' && exec tmux new -s 'shellsurge'"))
         assertTrue(dirOnly.contains("staying in a plain shell"))
 
         val dirAndLaunch = buildStartupBootstrap(resilientSession = true, startupDirectory = "~/app", autoLaunchCommand = "claude")!!
-        assertTrue(dirAndLaunch.contains("if tmux has-session -t shellsurge 2>/dev/null; then exec tmux attach -t shellsurge;"))
-        assertTrue(dirAndLaunch.contains("tmux new -d -s shellsurge"))
-        assertTrue(dirAndLaunch.contains("tmux send-keys -t shellsurge -l 'claude'"))
-        assertTrue(dirAndLaunch.contains("tmux send-keys -t shellsurge C-m"))
-        assertTrue(dirAndLaunch.contains("exec tmux attach -t shellsurge"))
+        assertTrue(dirAndLaunch.contains("if tmux has-session -t '=shellsurge' 2>/dev/null; then exec tmux attach -t '=shellsurge';"))
+        assertTrue(dirAndLaunch.contains("tmux new -d -s 'shellsurge'"))
+        assertTrue(dirAndLaunch.contains("tmux send-keys -t '=shellsurge' -l 'claude'"))
+        assertTrue(dirAndLaunch.contains("tmux send-keys -t '=shellsurge' C-m"))
+        assertTrue(dirAndLaunch.contains("exec tmux attach -t '=shellsurge'"))
         assertTrue(dirAndLaunch.contains("cd \"\$HOME\"/'app' && claude"))
+
+        val custom = buildStartupBootstrap(
+            resilientSession = true,
+            startupDirectory = "~/api",
+            autoLaunchCommand = "claude",
+            tmuxSessionName = "api",
+        )!!
+        assertTrue(custom.contains("if tmux has-session -t '=api' 2>/dev/null; then exec tmux attach -t '=api';"))
+        assertTrue(custom.contains("tmux new -d -s 'api'"))
+        assertTrue(custom.contains("tmux send-keys -t '=api' -l 'claude'"))
     }
 
     @Test

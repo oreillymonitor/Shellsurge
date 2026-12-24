@@ -1093,9 +1093,12 @@ class MainActivity : FragmentActivity() {
                                                         terminalProfileDao,
                                                         colorSchemeDao,
                                                         portForwardDao,
+                                                        existingHosts = hosts,
                                                     )
                                                     HostStartupPreferences.copy(this@MainActivity.keyValueStore(), host.id, newHostId)
                                                     TailscalePreferences.copyHostConfig(this@MainActivity.keyValueStore(), host.id, newHostId)
+                                                    editingHostId = newHostId
+                                                    push("addEdit")
                                                 }
                                             },
                                             onWakeHost = { host ->
@@ -1557,7 +1560,7 @@ class MainActivity : FragmentActivity() {
                         if (showTailnetPeers) {
                             TailnetPeersSheet(
                                 tailscaleManager = tailscaleManager,
-                                onConnectPeer = { peerHost, peerPort, peerUser, useTsSsh, peerPassword ->
+                                onConnectPeer = { peerHost, peerPort, peerUser, useTsSsh, peerPassword, resilientSession, tmuxSessionName ->
                                     val sessionId = sessionManager.openSession(
                                         ConnectionSpec(
                                             hostname = peerHost,
@@ -1569,6 +1572,8 @@ class MainActivity : FragmentActivity() {
                                                 AuthMethod.Password(peerPassword)
                                             },
                                             hostId = null,
+                                            resilientSession = resilientSession,
+                                            tmuxSessionName = if (resilientSession) tmuxSessionName else null,
                                             useTailscale = true,
                                             useTailscaleSsh = useTsSsh,
                                         ),
@@ -1576,7 +1581,7 @@ class MainActivity : FragmentActivity() {
                                     targetSessionId = sessionId
                                     openTerminal()
                                 },
-                                onSavePeer = { peerLabel, peerHost, peerPort, peerUser, useTsSsh, peerPassword ->
+                                onSavePeer = { peerLabel, peerHost, peerPort, peerUser, useTsSsh, peerPassword, resilientSession, tmuxSessionName ->
                                     scope.launch {
                                         val credId = if (useTsSsh) {
                                             credentialVault.storeKeyboardInteractive(peerLabel)
@@ -1597,6 +1602,8 @@ class MainActivity : FragmentActivity() {
                                                 credentialId = credId,
                                                 lastConnectedAt = null,
                                                 createdAt = System.currentTimeMillis(),
+                                                resilientSession = resilientSession,
+                                                tmuxSessionName = if (resilientSession) tmuxSessionName else null,
                                             ),
                                         )
                                         TailscalePreferences.saveHostConfig(this@MainActivity.keyValueStore(),

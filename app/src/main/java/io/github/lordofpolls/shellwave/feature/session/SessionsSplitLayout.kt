@@ -200,7 +200,13 @@ private fun SessionListPane(
     ) {
         summaries.forEach { summary ->
             SessionCard(
-                name = sessionDisplayName(summary.hostId, summary.label, hosts),
+                name = sessionDisplayName(
+                    summary.hostId,
+                    summary.label,
+                    hosts,
+                    summary.tmuxSessionName,
+                    summary.resilientSession,
+                ),
                 summary = summary,
                 selected = summary.id == selectedId,
                 onClick = { onSelect(summary.id) },

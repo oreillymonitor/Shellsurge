@@ -58,6 +58,7 @@ fun buildConfigExport(
                 "username" to host.username,
                 "credentialId" to host.credentialId,
                 "resilientSession" to host.resilientSession,
+                "tmuxSessionName" to host.tmuxSessionName,
                 "terminalProfileId" to host.terminalProfileId,
                 "colorSchemeId" to host.colorSchemeId,
                 "keyBarLayoutId" to host.keyBarLayoutId,

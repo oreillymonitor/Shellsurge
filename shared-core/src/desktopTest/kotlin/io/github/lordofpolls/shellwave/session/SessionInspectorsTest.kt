@@ -96,6 +96,23 @@ class SessionInspectorsTest {
         assertEquals(2, snap.files.size)
         assertTrue(snap.files[0].diffHunk.contains("+new"))
         assertEquals("(untracked new file)", snap.files[1].diffHunk)
+
+        val gitCmd = buildRemoteGitSnapshotCommand(explicitDir = null, promptDirHint = null, tmuxSessionName = "api")
+        assertTrue(gitCmd, gitCmd.contains("-t '\\''=api'\\''"))
+        val cwdCmd = buildRemoteResolveWorkingDirCommand(promptDirHint = null, tmuxSessionName = "ui")
+        assertTrue(cwdCmd, cwdCmd.contains("-t '\\''=ui'\\''"))
+    }
+
+    @Test
+    fun remoteTmuxCommandsUseExactTargetsAndScopedSwitchClient() {
+        assertEquals("tmux attach -t '=api'", remoteTmuxAttachLine("api"))
+        assertEquals("tmux kill-session -t '=api'", remoteTmuxKillSessionCmd("api"))
+
+        val switchCmd = remoteTmuxSwitchClientCmd(sessionName = "ui", currentSessionName = "api")
+        assertTrue(switchCmd.contains("tmux list-clients -t '=api'"))
+        assertTrue(switchCmd.contains("tmux switch-client -c \"\$CLIENT\" -t '=ui'"))
+        assertTrue(switchCmd.contains("= \"1\""))
+        assertTrue(switchCmd.contains("exit 42"))
     }
 
     @Test

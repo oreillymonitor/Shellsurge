@@ -242,6 +242,7 @@ class DesktopSshSession(
         resilientSession: Boolean = false,
         startupDirectory: String? = null,
         autoLaunchCommand: String? = null,
+        tmuxSessionName: String? = null,
     ) {
         check(_status.value !is Status.Connecting && _status.value !is Status.Connected) {
             "session already connecting/connected"
@@ -323,7 +324,7 @@ class DesktopSshSession(
                 if (latestCols >= 2 && latestRows >= 2 && (latestCols != initialCols || latestRows != initialRows)) {
                     resize(latestCols, latestRows)
                 }
-                buildStartupBootstrap(resilientSession, startupDirectory, autoLaunchCommand)?.let { line ->
+                buildStartupBootstrap(resilientSession, startupDirectory, autoLaunchCommand, tmuxSessionName)?.let { line ->
                     val bootstrap = (line + "\n").toByteArray(Charsets.UTF_8)
                     withContext(Dispatchers.IO) {
                         newShell.outputStream.write(bootstrap)

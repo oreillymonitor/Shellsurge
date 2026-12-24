@@ -630,7 +630,8 @@ class DesktopDialogsRenderTest {
             )
         }
         assertTrue("Missing Session & Startup: ${rendered.texts}", rendered.texts.any { it.contains("Session & Startup") })
-        assertTrue("Missing Resilient session: ${rendered.texts}", rendered.texts.any { it.contains("Resilient session (tmux shellsurge)") })
+        assertTrue("Missing Resilient session: ${rendered.texts}", rendered.texts.any { it.contains("Resilient session (tmux)") })
+        assertTrue("Missing tmux session name field: ${rendered.texts}", rendered.texts.any { it.contains("tmux session name (optional)") })
         assertTrue("Missing Auto-launch: ${rendered.texts}", rendered.texts.any { it.contains("Auto-launch on connect") })
         val defaultDraft = io.github.lordofpolls.shellwave.feature.host.SharedHostDraft(
             label = "box",

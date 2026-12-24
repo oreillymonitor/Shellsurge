@@ -283,6 +283,7 @@ open class SshConnection(
         agentKeys: List<AgentKey> = emptyList(),
         startupDirectory: String? = null,
         autoLaunchCommand: String? = null,
+        tmuxSessionName: String? = null,
         socketFactory: SocketFactory? = null,
     ) {
         cursorStyleOverride = cursorStyle
@@ -339,7 +340,7 @@ open class SshConnection(
                     emulator.append(banner, banner.size)
                 }
 
-                buildStartupBootstrap(resilientSession, startupDirectory, autoLaunchCommand)?.let { line ->
+                buildStartupBootstrap(resilientSession, startupDirectory, autoLaunchCommand, tmuxSessionName)?.let { line ->
                     val bootstrap = (line + "\n").toByteArray(Charsets.UTF_8)
                     newShell.outputStream.write(bootstrap)
                     newShell.outputStream.flush()

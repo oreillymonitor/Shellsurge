@@ -82,6 +82,8 @@ import io.github.lordofpolls.shellwave.session.RemoteGitRepoSnapshot
 import io.github.lordofpolls.shellwave.session.RemoteListeningPort
 import io.github.lordofpolls.shellwave.session.RemoteTmuxInspectResult
 import io.github.lordofpolls.shellwave.session.RemoteTmuxWindow
+import io.github.lordofpolls.shellwave.ssh.resolveTmuxSessionName
+import io.github.lordofpolls.shellwave.ssh.validateTmuxSessionName
 import io.github.lordofpolls.shellwave.terminal.LinkType
 import io.github.lordofpolls.shellwave.terminal.LocalhostCallbackInfo
 import io.github.lordofpolls.shellwave.terminal.TerminalLink
@@ -588,11 +590,18 @@ fun DesktopTmuxInspectorDialog(
     onNewSession: suspend (sessionName: String) -> Unit,
     onKillSession: suspend (sessionName: String) -> Unit,
     onDismiss: () -> Unit,
+    currentTmuxSessionName: String? = null,
+    onOpenInNewTab: ((sessionName: String) -> Unit)? = null,
+    onCreateAndOpenInNewTab: (suspend (sessionName: String) -> Unit)? = null,
+    onStartDefaultSession: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var refreshTick by remember { mutableStateOf(0) }
     var result by remember { mutableStateOf<RemoteTmuxInspectResult?>(null) }
     var newSessionName by remember { mutableStateOf("") }
+    val newSessionNameError = validateTmuxSessionName(newSessionName)
+    val validNewSessionName = newSessionName.isNotBlank() && newSessionNameError == null
+    val defaultSessionName = resolveTmuxSessionName(currentTmuxSessionName)
 
     LaunchedEffect(refreshTick) {
         result = null
@@ -622,10 +631,12 @@ fun DesktopTmuxInspectorDialog(
                         onValueChange = { newSessionName = it },
                         label = "New session",
                         placeholder = "work",
+                        isError = newSessionNameError != null,
+                        supportingText = newSessionNameError,
                         modifier = Modifier.weight(1f),
                     )
                     Button(
-                        enabled = newSessionName.isNotBlank(),
+                        enabled = validNewSessionName,
                         onClick = {
                             val name = newSessionName.trim()
                             newSessionName = ""
@@ -639,6 +650,21 @@ fun DesktopTmuxInspectorDialog(
                         Spacer(Modifier.size(4.dp))
                         Text("Create")
                     }
+                    if (onCreateAndOpenInNewTab != null) {
+                        OutlinedButton(
+                            enabled = validNewSessionName,
+                            onClick = {
+                                val name = newSessionName.trim()
+                                newSessionName = ""
+                                scope.launch {
+                                    onCreateAndOpenInNewTab(name)
+                                    onDismiss()
+                                }
+                            },
+                        ) {
+                            Text("Create & open")
+                        }
+                    }
                 }
                 HorizontalDivider()
                 when (val current = result) {
@@ -650,11 +676,23 @@ fun DesktopTmuxInspectorDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    RemoteTmuxInspectResult.NoServer -> Text(
-                        "No active tmux server running. Create a session above to start one.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    RemoteTmuxInspectResult.NoServer -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "No active tmux server running. Create a session above to start one.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (onStartDefaultSession != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    onStartDefaultSession()
+                                    onDismiss()
+                                },
+                            ) {
+                                Text("Start & attach $defaultSessionName")
+                            }
+                        }
+                    }
                     is RemoteTmuxInspectResult.Error -> Text(
                         current.message,
                         style = MaterialTheme.typography.bodySmall,
@@ -694,6 +732,15 @@ fun DesktopTmuxInspectorDialog(
                                                 onDismiss()
                                             },
                                         )
+                                        if (onOpenInNewTab != null) {
+                                            ActionTrayChip(
+                                                label = "New tab",
+                                                onClick = {
+                                                    onOpenInNewTab(session.name)
+                                                    onDismiss()
+                                                },
+                                            )
+                                        }
                                         IconAction(
                                             Icons.Outlined.Add,
                                             "New window in ${session.name}",

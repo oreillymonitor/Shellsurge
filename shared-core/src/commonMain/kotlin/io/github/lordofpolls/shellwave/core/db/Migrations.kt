@@ -120,6 +120,14 @@ val MIGRATION_11_12 =
         }
     }
 
+/** Nullable with no default: existing hosts keep `NULL`, which resolves to the default `shellsurge` session. */
+val MIGRATION_12_13 =
+    object : Migration(12, 13) {
+        override fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE hosts ADD COLUMN tmuxSessionName TEXT")
+        }
+    }
+
 /** Every shipped migration, in order. `fallbackToDestructiveMigration` is never used. */
 val ALL_MIGRATIONS = listOf(
     MIGRATION_1_2,
@@ -133,4 +141,5 @@ val ALL_MIGRATIONS = listOf(
     MIGRATION_9_10,
     MIGRATION_10_11,
     MIGRATION_11_12,
+    MIGRATION_12_13,
 )

@@ -1,6 +1,7 @@
 package io.github.lordofpolls.shellwave.session
 
 import io.github.lordofpolls.shellwave.core.util.posixQuote
+import io.github.lordofpolls.shellwave.ssh.resolveTmuxSessionName
 
 // ---- Listening ports inspector ------------------------------------------------------------------
 
@@ -305,15 +306,23 @@ fun remoteTmuxNewSessionCmd(sessionName: String): String =
     "tmux new-session -d -s ${posixQuote(sessionName.trim())}"
 
 fun remoteTmuxKillSessionCmd(sessionName: String): String =
-    "tmux kill-session -t ${posixQuote(sessionName)}"
+    "tmux kill-session -t ${posixQuote("=$sessionName")}"
 
-fun remoteTmuxSwitchClientCmd(sessionName: String): String =
-    "CLIENT=\$(tmux list-clients -F '#{client_tty}' 2>/dev/null | head -n 1); " +
-        "if [ -n \"\$CLIENT\" ]; then tmux switch-client -c \"\$CLIENT\" -t ${posixQuote(sessionName)}; " +
-        "else exit 42; fi"
+fun remoteTmuxSwitchClientCmd(sessionName: String, currentSessionName: String? = null): String {
+    val target = posixQuote("=$sessionName")
+    val clientLookup = if (currentSessionName != null) {
+        val current = posixQuote("=${resolveTmuxSessionName(currentSessionName)}")
+        "CLIENT=\$(tmux list-clients -t $current -F '#{client_tty}' 2>/dev/null | head -n 1); " +
+            "if [ -z \"\$CLIENT\" ] && [ \"\$(tmux list-clients -F '#{client_tty}' 2>/dev/null | wc -l | tr -d ' ')\" = \"1\" ]; then " +
+            "CLIENT=\$(tmux list-clients -F '#{client_tty}' 2>/dev/null | head -n 1); fi; "
+    } else {
+        "CLIENT=\$(tmux list-clients -F '#{client_tty}' 2>/dev/null | head -n 1); "
+    }
+    return "${clientLookup}if [ -n \"\$CLIENT\" ]; then tmux switch-client -c \"\$CLIENT\" -t $target; else exit 42; fi"
+}
 
 fun remoteTmuxAttachLine(sessionName: String): String =
-    "tmux attach -t ${posixQuote(sessionName)}"
+    "tmux attach -t ${posixQuote("=$sessionName")}"
 
 // ---- Git diff inspector -------------------------------------------------------------------------
 
@@ -354,13 +363,18 @@ fun remoteShellDirExpr(raw: String): String {
     return posixQuote(trimmed)
 }
 
-fun buildRemoteGitSnapshotCommand(explicitDir: String?, promptDirHint: String?): String {
+fun buildRemoteGitSnapshotCommand(
+    explicitDir: String?,
+    promptDirHint: String?,
+    tmuxSessionName: String? = null,
+): String {
     val dirOverrideCmd = explicitDir?.takeIf { it.isNotBlank() }?.let { "DIR=${remoteShellDirExpr(it)}" } ?: ""
     val promptFallbackExpr = promptDirHint?.takeIf { it.isNotBlank() }?.let(::remoteShellDirExpr) ?: "\"\$HOME\""
+    val exactTmuxTarget = posixQuote("=${resolveTmuxSessionName(tmuxSessionName)}")
     val script = """
         $dirOverrideCmd
         if [ -z "${'$'}DIR" ]; then
-          DIR=${'$'}(tmux display-message -p -t shellsurge '#{pane_current_path}' 2>/dev/null)
+          DIR=${'$'}(tmux display-message -p -t $exactTmuxTarget '#{pane_current_path}' 2>/dev/null)
         fi
         if [ -z "${'$'}DIR" ]; then
           DIR=${'$'}(tmux display-message -p '#{pane_current_path}' 2>/dev/null)
@@ -387,10 +401,14 @@ fun buildRemoteGitSnapshotCommand(explicitDir: String?, promptDirHint: String?):
     return "sh -c ${posixQuote(script)}"
 }
 
-fun buildRemoteResolveWorkingDirCommand(promptDirHint: String?): String {
+fun buildRemoteResolveWorkingDirCommand(
+    promptDirHint: String?,
+    tmuxSessionName: String? = null,
+): String {
     val promptExpr = promptDirHint?.takeIf { it.isNotBlank() }?.let(::remoteShellDirExpr) ?: "\"\$HOME\""
+    val exactTmuxTarget = posixQuote("=${resolveTmuxSessionName(tmuxSessionName)}")
     val script = """
-        DIR=${'$'}(tmux display-message -p -t shellsurge '#{pane_current_path}' 2>/dev/null)
+        DIR=${'$'}(tmux display-message -p -t $exactTmuxTarget '#{pane_current_path}' 2>/dev/null)
         if [ -z "${'$'}DIR" ]; then
           DIR=${'$'}(tmux display-message -p '#{pane_current_path}' 2>/dev/null)
         fi

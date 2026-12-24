@@ -8,6 +8,7 @@ import io.github.lordofpolls.shellwave.core.db.entities.ColorSchemeEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.db.entities.PortForwardEntity
 import io.github.lordofpolls.shellwave.core.db.entities.TerminalProfileEntity
+import io.github.lordofpolls.shellwave.ssh.nextDuplicatedTmuxSessionName
 
 /** Rows to insert so a duplicated host gets its own copy of everything it owns. */
 data class DuplicatedHostAssets(
@@ -24,7 +25,7 @@ fun duplicatedHostAssets(
 ): DuplicatedHostAssets = DuplicatedHostAssets(
     terminalProfile = terminalProfile?.copy(id = 0),
     colorScheme = colorScheme?.copy(id = 0),
-    portForwards = portForwards.map { it.copy(id = 0, hostId = newHostId) },
+    portForwards = portForwards.map { it.copy(id = 0, hostId = newHostId, autoStart = false) },
 )
 
 // Override ids start null and are backfilled once their copied rows exist.
@@ -34,12 +35,14 @@ suspend fun duplicateHost(
     terminalProfileDao: TerminalProfileDao,
     colorSchemeDao: ColorSchemeDao,
     portForwardDao: PortForwardDao,
+    existingHosts: List<HostEntity> = emptyList(),
 ): Long {
     val newHost = host.copy(
         id = 0,
         label = "${host.label ?: host.hostname} (copy)",
         lastConnectedAt = null,
         createdAt = System.currentTimeMillis(),
+        tmuxSessionName = nextDuplicatedTmuxSessionName(host, existingHosts),
         terminalProfileId = null,
         colorSchemeId = null,
         connectCount = 0,

@@ -1,6 +1,7 @@
 package io.github.lordofpolls.shellwave.feature.session
 
 import io.github.lordofpolls.shellwave.core.util.posixQuote
+import io.github.lordofpolls.shellwave.ssh.resolveTmuxSessionName
 
 internal data class TmuxPaneInfo(
     val sessionName: String,
@@ -201,12 +202,20 @@ internal fun tmuxNewSessionCommand(sessionName: String): String =
     "tmux new-session -d -s ${posixQuote(sessionName.trim())}"
 
 internal fun tmuxKillSessionCommand(sessionName: String): String =
-    "tmux kill-session -t ${posixQuote(sessionName)}"
+    "tmux kill-session -t ${posixQuote("=$sessionName")}"
 
-internal fun tmuxSwitchClientCommand(sessionName: String): String =
-    "CLIENT=\$(tmux list-clients -F '#{client_tty}' 2>/dev/null | head -n 1); " +
-        "if [ -n \"\$CLIENT\" ]; then tmux switch-client -c \"\$CLIENT\" -t ${posixQuote(sessionName)}; " +
-        "else exit 42; fi"
+internal fun tmuxSwitchClientCommand(sessionName: String, currentSessionName: String? = null): String {
+    val target = posixQuote("=$sessionName")
+    val clientLookup = if (currentSessionName != null) {
+        val current = posixQuote("=${resolveTmuxSessionName(currentSessionName)}")
+        "CLIENT=\$(tmux list-clients -t $current -F '#{client_tty}' 2>/dev/null | head -n 1); " +
+            "if [ -z \"\$CLIENT\" ] && [ \"\$(tmux list-clients -F '#{client_tty}' 2>/dev/null | wc -l | tr -d ' ')\" = \"1\" ]; then " +
+            "CLIENT=\$(tmux list-clients -F '#{client_tty}' 2>/dev/null | head -n 1); fi; "
+    } else {
+        "CLIENT=\$(tmux list-clients -F '#{client_tty}' 2>/dev/null | head -n 1); "
+    }
+    return "${clientLookup}if [ -n \"\$CLIENT\" ]; then tmux switch-client -c \"\$CLIENT\" -t $target; else exit 42; fi"
+}
 
 internal fun tmuxAttachShellLine(sessionName: String): String =
-    "tmux attach -t ${posixQuote(sessionName)}"
+    "tmux attach -t ${posixQuote("=$sessionName")}"

@@ -382,6 +382,37 @@ class MigrationTest {
         }
     }
 
+    @Test
+    fun migrate12To13PreservesHostsAndLeavesTmuxSessionNameNull() {
+        helper.createDatabase(TEST_DB, 12).use { db ->
+            val values =
+                ContentValues().apply {
+                    put("label", "prod-db")
+                    put("hostname", "10.0.2.2")
+                    put("port", 2222)
+                    put("username", "test")
+                    put("credentialId", 1L)
+                    putNull("lastConnectedAt")
+                    put("createdAt", 1000L)
+                    put("resilientSession", 1)
+                    put("connectCount", 0)
+                    put("agentForwarding", 0)
+                    put("agentKeyIdsJson", "[]")
+                }
+            db.insert("hosts", android.database.sqlite.SQLiteDatabase.CONFLICT_FAIL, values)
+        }
+
+        val migrated = helper.runMigrationsAndValidate(TEST_DB, 13, true, MIGRATION_12_13)
+
+        migrated.query("SELECT hostname, resilientSession, tmuxSessionName FROM hosts").use { cursor ->
+            assertEquals(1, cursor.count)
+            assertEquals(true, cursor.moveToFirst())
+            assertEquals("10.0.2.2", cursor.getString(cursor.getColumnIndexOrThrow("hostname")))
+            assertEquals(1, cursor.getInt(cursor.getColumnIndexOrThrow("resilientSession")))
+            assertEquals(true, cursor.isNull(cursor.getColumnIndexOrThrow("tmuxSessionName")))
+        }
+    }
+
     companion object {
         private const val TEST_DB = "migration-test"
     }

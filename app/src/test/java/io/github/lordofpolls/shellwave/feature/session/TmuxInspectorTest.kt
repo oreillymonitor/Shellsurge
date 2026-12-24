@@ -93,5 +93,16 @@ class TmuxInspectorTest {
             "tmux new-session -d -s 'api-box'",
             tmuxNewSessionCommand(" api-box "),
         )
+        assertEquals(
+            "tmux attach -t '=api'",
+            tmuxAttachShellLine("api"),
+        )
+        assertEquals(
+            "tmux kill-session -t '=api'",
+            tmuxKillSessionCommand("api"),
+        )
+        val switchCmd = tmuxSwitchClientCommand(sessionName = "ui", currentSessionName = "api")
+        assertTrue(switchCmd.contains("tmux list-clients -t '=api'"))
+        assertTrue(switchCmd.contains("tmux switch-client -c \"\$CLIENT\" -t '=ui'"))
     }
 }

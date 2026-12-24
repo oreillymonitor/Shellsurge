@@ -49,6 +49,8 @@ class ConfigPortabilityTest {
             credentialId = 3,
             lastConnectedAt = null,
             createdAt = 1000,
+            resilientSession = true,
+            tmuxSessionName = "api-dev",
             macAddress = "3c:22:fb:01:02:03",
         )
 
@@ -106,12 +108,43 @@ class ConfigPortabilityTest {
 
             val hosts = db.hostDao().getById(1L)!!
             assertEquals("10.0.0.4", hosts.hostname)
+            assertEquals("api-dev", hosts.tmuxSessionName)
             val cred = db.credentialDao().getById(hosts.credentialId)!!
             assertNull(cred.secretCiphertext)
             assertNull(cred.keystoreAlias)
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun parseConfigImportBackwardsCompatibleWithoutTmuxSessionName() {
+        val legacyJson = """
+            {
+              "format": "shellwave-config",
+              "version": 1,
+              "hosts": [
+                {
+                  "id": 1,
+                  "label": "legacy",
+                  "hostname": "10.0.0.9",
+                  "port": 22,
+                  "username": "dev",
+                  "credentialId": 2,
+                  "resilientSession": true,
+                  "createdAt": 1000
+                }
+              ],
+              "credentials": [],
+              "portForwards": [],
+              "scripts": [],
+              "terminalProfiles": [],
+              "colourSchemes": [],
+              "keyBarLayouts": []
+            }
+        """.trimIndent()
+        val parsed = parseConfigImport(legacyJson)
+        assertNull(parsed.hosts.single().tmuxSessionName)
     }
 
     @Test

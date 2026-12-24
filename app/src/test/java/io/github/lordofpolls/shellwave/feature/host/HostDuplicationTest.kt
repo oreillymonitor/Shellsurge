@@ -154,6 +154,7 @@ class HostDuplicationTest {
         assertEquals(2, assets.portForwards.size)
         assertTrue(assets.portForwards.all { it.id == 0L })
         assertTrue(assets.portForwards.all { it.hostId == 42L })
+        assertTrue(assets.portForwards.none { it.autoStart })
         assertEquals(8080, assets.portForwards[0].bindPort)
     }
 
@@ -171,7 +172,7 @@ class HostDuplicationTest {
         assertTrue(assets.portForwards.isEmpty())
     }
 
-    private fun host(id: Long) = HostEntity(
+    private fun host(id: Long, resilientSession: Boolean = false, tmuxSessionName: String? = null) = HostEntity(
         id = id,
         label = "original",
         hostname = "10.0.0.$id",
@@ -182,9 +183,33 @@ class HostDuplicationTest {
         connectCount = 5,
         position = 3,
         createdAt = 0L,
+        resilientSession = resilientSession,
+        tmuxSessionName = tmuxSessionName,
         terminalProfileId = 7L,
         colorSchemeId = 9L,
     )
+
+    @Test
+    fun `duplicating a resilient host auto-suffixes tmux session name`() = runBlocking {
+        val original = host(1, resilientSession = true, tmuxSessionName = "api")
+        val existing = original.copy(id = 2, tmuxSessionName = "api-2")
+        val hostDao = FakeDuplicationHostDao(mutableMapOf(1L to original, 2L to existing))
+        val terminalProfileDao = FakeTerminalProfileDao(mapOf(7L to profile))
+        val colorSchemeDao = FakeColorSchemeDao(mapOf(9L to scheme))
+        val portForwardDao = FakePortForwardDao(mapOf(1L to listOf(forward(id = 3L, hostId = 1L))))
+
+        duplicateHost(
+            original,
+            hostDao,
+            terminalProfileDao,
+            colorSchemeDao,
+            portForwardDao,
+            existingHosts = listOf(original, existing),
+        )
+
+        assertEquals("api-3", hostDao.inserted?.tmuxSessionName)
+        assertEquals(false, portForwardDao.inserted.single().autoStart)
+    }
 
     @Test
     fun `duplicating a host backfills the new host with its copied overrides and forwards`() = runBlocking {

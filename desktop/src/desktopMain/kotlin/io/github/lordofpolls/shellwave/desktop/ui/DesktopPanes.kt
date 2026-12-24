@@ -134,6 +134,8 @@ fun HostsPane(
     onOpenTailnetPeers: (() -> Unit)? = null,
     showHeader: Boolean = true,
     onQuickConnect: ((QuickConnectTarget) -> Unit)? = null,
+    onDuplicate: ((HostEntity) -> Unit)? = null,
+    onOpenNewTab: ((HostEntity) -> Unit)? = null,
 ) {
     val filtered = remember(hosts, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -211,7 +213,7 @@ fun HostsPane(
                 }
                 if (!isCollapsed) {
                     items(groupHosts, key = { "host-${it.id}" }) { host ->
-                        HostCardItem(host, Color(group.color), sessionsByHost, onConnect, onEdit, onDeleteRequest, onScripts, onTunnels)
+                        HostCardItem(host, Color(group.color), sessionsByHost, onConnect, onEdit, onDeleteRequest, onScripts, onTunnels, onDuplicate, onOpenNewTab)
                     }
                 }
             }
@@ -227,7 +229,7 @@ fun HostsPane(
                     }
                 }
                 items(ungrouped, key = { "host-${it.id}" }) { host ->
-                    HostCardItem(host, null, sessionsByHost, onConnect, onEdit, onDeleteRequest, onScripts, onTunnels)
+                    HostCardItem(host, null, sessionsByHost, onConnect, onEdit, onDeleteRequest, onScripts, onTunnels, onDuplicate, onOpenNewTab)
                 }
             }
         }
@@ -318,6 +320,8 @@ private fun HostCardItem(
     onDelete: (HostEntity) -> Unit,
     onScripts: (HostEntity) -> Unit,
     onTunnels: (HostEntity) -> Unit,
+    onDuplicate: ((HostEntity) -> Unit)? = null,
+    onOpenNewTab: ((HostEntity) -> Unit)? = null,
 ) {
     DesktopHostCard(
         host = host,
@@ -328,6 +332,8 @@ private fun HostCardItem(
         onDelete = { onDelete(host) },
         onScripts = { onScripts(host) },
         onTunnels = { onTunnels(host) },
+        onDuplicate = onDuplicate?.let { cb -> { cb(host) } },
+        onOpenNewTab = onOpenNewTab?.let { cb -> { cb(host) } },
     )
 }
 
@@ -402,6 +408,21 @@ fun SessionsPane(
                                     color = if (tab.id == selectedId) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.onSurface,
                                 )
+                                tab.tmuxBadge?.takeIf { it.isNotBlank() }?.let { badge ->
+                                    androidx.compose.material3.Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                    ) {
+                                        MachineText(
+                                            "tmux: $badge",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
                                 SessionStatusMarker(status)
                             }
                             IconAction(Icons.Outlined.Close, "Close session", { onClose(tab.id) })

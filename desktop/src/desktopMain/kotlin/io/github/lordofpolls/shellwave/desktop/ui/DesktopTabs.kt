@@ -63,6 +63,7 @@ class StripTab(
     val label: String,
     val session: DesktopSshSession,
     val needsAttention: Boolean = false,
+    val tmuxBadge: String? = null,
 )
 
 /**

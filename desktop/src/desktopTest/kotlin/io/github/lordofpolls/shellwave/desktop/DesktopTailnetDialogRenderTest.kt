@@ -240,8 +240,8 @@ class DesktopTailnetDialogRenderTest {
                 onPing = { BackendPingResult(error = "unused") },
                 onOpenWebPreview = { _, _ -> },
                 onDismiss = {},
-                onConnect = { _, _, _, _, _ -> },
-                onSave = { _, _, _, _, _ -> Result.success(Unit) },
+                onConnect = { _, _, _, _, _, _ -> },
+                onSave = { _, _, _, _, _, _ -> Result.success(Unit) },
             )
         }
         assertTrue(texts.any { it.contains("dev-box") })
@@ -251,7 +251,8 @@ class DesktopTailnetDialogRenderTest {
         assertTrue(texts.any { it.contains("Direct · 4 ms · 192.168.1.5:41641") })
         assertTrue(texts.any { it.contains("Advertised subnets: 10.20.0.0/16") })
         assertTrue(texts.any { it.contains("Use Tailscale SSH (keyless)") })
-        assertTrue(texts.any { it.contains("Resilient session (tmux shellsurge)") })
+        assertTrue(texts.any { it.contains("Resilient session (tmux)") })
+        assertTrue(texts.any { it.contains("tmux session name (optional)") })
         assertTrue(texts.any { it == "Save" })
         assertTrue(texts.any { it == "Connect" })
         assertTrue(texts.any { it == "Cancel" })

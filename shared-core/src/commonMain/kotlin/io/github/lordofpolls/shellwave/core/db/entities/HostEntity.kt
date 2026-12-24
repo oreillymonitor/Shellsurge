@@ -33,8 +33,10 @@ data class HostEntity(
     val credentialId: Long,
     val lastConnectedAt: Long?,
     val createdAt: Long,
-    /** Sends `tmux new -A -s shellsurge` as the shell's first line. See [RESILIENT_SESSION_BOOTSTRAP]. */
+    /** Sends `tmux new -A -s <name>` as the shell's first line. See [RESILIENT_SESSION_BOOTSTRAP]. */
     val resilientSession: Boolean = false,
+    /** Optional custom tmux session name when [resilientSession] is enabled. Null means `shellsurge`. */
+    val tmuxSessionName: String? = null,
     /**
      * Per-host overrides; `null` means the app-wide default.
      *

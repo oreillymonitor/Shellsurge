@@ -29,7 +29,9 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Edit
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Code
+import io.github.lordofpolls.shellwave.ssh.customTmuxSessionName
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
@@ -307,10 +310,13 @@ fun DesktopHostCard(
     onScripts: () -> Unit,
     onTunnels: () -> Unit,
     modifier: Modifier = Modifier,
+    onDuplicate: (() -> Unit)? = null,
+    onOpenNewTab: (() -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val displayName = host.label ?: host.hostname
     val identity = "${host.username}@${host.hostname}" + if (host.port == 22) "" else ":${host.port}"
+    val customTmux = if (host.resilientSession) customTmuxSessionName(host.tmuxSessionName) else null
 
     Card(onClick = onConnect, modifier = modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth()) {
@@ -342,6 +348,22 @@ fun DesktopHostCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (customTmux != null) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.padding(top = 2.dp),
+                        ) {
+                            MachineText(
+                                "tmux: $customTmux",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
                 IconAction(
                     icon = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
@@ -358,9 +380,15 @@ fun DesktopHostCard(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         ActionTrayChip("Connect", onConnect, icon = Icons.Outlined.PlayArrow)
+                        if (onOpenNewTab != null && session != null && host.resilientSession) {
+                            ActionTrayChip("New tab", onOpenNewTab, icon = Icons.Outlined.Add)
+                        }
                         ActionTrayChip("Scripts", onScripts, icon = Icons.Outlined.Code)
                         ActionTrayChip("Tunnels", onTunnels, icon = Icons.Outlined.SwapHoriz)
                         ActionTrayChip("Edit", onEdit, icon = Icons.Outlined.Edit)
+                        if (onDuplicate != null) {
+                            ActionTrayChip("Duplicate", onDuplicate, icon = Icons.Outlined.ContentCopy)
+                        }
                         ActionTrayChip("Delete", onDelete, icon = Icons.Outlined.Delete, destructive = true)
                     }
                 }

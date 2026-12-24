@@ -46,6 +46,7 @@ suspend fun resolveConnectionSpec(
         authMethod,
         hostId = host.id,
         resilientSession = host.resilientSession,
+        tmuxSessionName = host.tmuxSessionName,
         proxyHops = hops,
     )
 }

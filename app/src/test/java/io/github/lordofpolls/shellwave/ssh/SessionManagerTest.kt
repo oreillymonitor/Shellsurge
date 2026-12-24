@@ -198,6 +198,7 @@ private class FakeSshConnection(
         agentKeys: List<AgentKey>,
         startupDirectory: String?,
         autoLaunchCommand: String?,
+        tmuxSessionName: String?,
         socketFactory: SocketFactory?,
     ) {
         agentKeysSeen = agentKeys

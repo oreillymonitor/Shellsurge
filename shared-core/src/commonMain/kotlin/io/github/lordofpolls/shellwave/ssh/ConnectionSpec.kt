@@ -15,6 +15,8 @@ data class ConnectionSpec(
     val authMethod: AuthMethod,
     val hostId: Long?,
     val resilientSession: Boolean = false,
+    val tmuxSessionName: String? = null,
+    val skipHostStartupAndForwards: Boolean = false,
     val proxyHops: List<ProxyHop> = emptyList(),
     val startupDirectory: String? = null,
     val autoLaunchCommand: String? = null,

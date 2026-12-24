@@ -42,6 +42,7 @@ import io.github.lordofpolls.shellwave.core.db.entities.GroupEntity
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.core.prefs.HostAutoLaunchPreset
 import io.github.lordofpolls.shellwave.core.prefs.HostStartupConfig
+import io.github.lordofpolls.shellwave.ssh.validateTmuxSessionName
 
 /**
  * Shared host list + editor (T024): the desktop realization of Android's home/host
@@ -62,6 +63,7 @@ data class SharedHostDraft(
     val useTailscale: Boolean,
     val useTailscaleSsh: Boolean = false,
     val resilientSession: Boolean = true,
+    val tmuxSessionName: String = "",
     val startupDirectory: String = "",
     val autoLaunchPreset: HostAutoLaunchPreset = HostAutoLaunchPreset.NONE,
     val customAutoLaunchCommand: String = "",
@@ -208,6 +210,7 @@ fun HostEditorDialog(
     var useTailscale by remember(initial?.id) { mutableStateOf(initialUseTailscale) }
     var useTailscaleSsh by remember(initial?.id) { mutableStateOf(initialUseTailscale && initialUseTailscaleSsh) }
     var resilientSession by remember(initial?.id) { mutableStateOf(initial?.resilientSession ?: initialResilientSession) }
+    var tmuxSessionName by remember(initial?.id) { mutableStateOf(initial?.tmuxSessionName.orEmpty()) }
     var startupDirectory by remember(initial?.id) { mutableStateOf(initialStartupConfig.startupDirectory.orEmpty()) }
     var autoLaunchPreset by remember(initial?.id) { mutableStateOf(initialStartupConfig.autoLaunchPreset) }
     var customAutoLaunchCommand by remember(initial?.id) { mutableStateOf(initialStartupConfig.customCommand.orEmpty()) }
@@ -279,13 +282,31 @@ fun HostEditorDialog(
                 Row(verticalAlignment = Alignment.Top) {
                     Checkbox(resilientSession, { resilientSession = it })
                     Column(Modifier.weight(1f).padding(top = 8.dp)) {
-                        Text("Resilient session (tmux shellsurge)", style = MaterialTheme.typography.bodyMedium)
+                        Text("Resilient session (tmux)", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "Reattaches to the shared 'shellsurge' tmux session (same as Android). Falls back to plain shell if tmux isn't installed.",
+                            "Reattaches to the same tmux session after reconnect. Falls back to plain shell if tmux isn't installed.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+                val tmuxNameError = if (resilientSession) validateTmuxSessionName(tmuxSessionName) else null
+                if (resilientSession) {
+                    OutlinedTextField(
+                        value = tmuxSessionName,
+                        onValueChange = { tmuxSessionName = it },
+                        label = { Text("tmux session name (optional)") },
+                        placeholder = { Text("shellsurge") },
+                        singleLine = true,
+                        isError = tmuxNameError != null,
+                        supportingText = {
+                            Text(
+                                tmuxNameError
+                                    ?: "Leave blank for 'shellsurge'. Changes apply on next connect.",
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
                 OutlinedTextField(
                     startupDirectory,
@@ -364,8 +385,9 @@ fun HostEditorDialog(
             }
         },
         confirmButton = {
+            val tmuxNameError = if (resilientSession) validateTmuxSessionName(tmuxSessionName) else null
             TextButton(
-                enabled = hostname.isNotBlank() && username.isNotBlank() && port.toIntOrNull() != null,
+                enabled = hostname.isNotBlank() && username.isNotBlank() && port.toIntOrNull() != null && tmuxNameError == null,
                 onClick = {
                     onSave(
                         SharedHostDraft(
@@ -381,6 +403,7 @@ fun HostEditorDialog(
                             useTailscale = useTailscale,
                             useTailscaleSsh = useTailscale && useTailscaleSsh,
                             resilientSession = resilientSession,
+                            tmuxSessionName = tmuxSessionName.trim(),
                             startupDirectory = startupDirectory.trim(),
                             autoLaunchPreset = autoLaunchPreset,
                             customAutoLaunchCommand = customAutoLaunchCommand.trim(),

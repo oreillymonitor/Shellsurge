@@ -71,6 +71,8 @@ import io.github.lordofpolls.shellwave.core.net.TailscaleManager
 import io.github.lordofpolls.shellwave.core.net.TailscalePeer
 import io.github.lordofpolls.shellwave.core.net.TailscalePingResult
 import io.github.lordofpolls.shellwave.core.net.WatchedPeerState
+import io.github.lordofpolls.shellwave.ssh.normalizeTmuxSessionName
+import io.github.lordofpolls.shellwave.ssh.validateTmuxSessionName
 import io.github.lordofpolls.shellwave.ui.design.ChromeMonoFontFamily
 import io.github.lordofpolls.shellwave.ui.design.MachineText
 import kotlinx.coroutines.launch
@@ -79,8 +81,25 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun TailnetPeersSheet(
     tailscaleManager: TailscaleManager,
-    onConnectPeer: (hostname: String, port: Int, username: String, useTailscaleSsh: Boolean, password: String) -> Unit,
-    onSavePeer: (label: String, hostname: String, port: Int, username: String, useTailscaleSsh: Boolean, password: String) -> Unit,
+    onConnectPeer: (
+        hostname: String,
+        port: Int,
+        username: String,
+        useTailscaleSsh: Boolean,
+        password: String,
+        resilientSession: Boolean,
+        tmuxSessionName: String?,
+    ) -> Unit,
+    onSavePeer: (
+        label: String,
+        hostname: String,
+        port: Int,
+        username: String,
+        useTailscaleSsh: Boolean,
+        password: String,
+        resilientSession: Boolean,
+        tmuxSessionName: String?,
+    ) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -340,12 +359,20 @@ internal fun TailnetPeersSheet(
                 }
             },
             onDismiss = { selectedPeer = null },
-            onConnect = { username, port, useTsSsh, password ->
+            onConnect = { username, port, useTsSsh, password, resilientSession, tmuxSessionName ->
                 selectedPeer = null
                 onDismiss()
-                onConnectPeer(peer.primaryAddress, port, username, useTsSsh, password)
+                onConnectPeer(
+                    peer.primaryAddress,
+                    port,
+                    username,
+                    useTsSsh,
+                    password,
+                    resilientSession,
+                    tmuxSessionName,
+                )
             },
-            onSave = { username, port, useTsSsh, password ->
+            onSave = { username, port, useTsSsh, password, resilientSession, tmuxSessionName ->
                 selectedPeer = null
                 onSavePeer(
                     peer.hostName.ifBlank { peer.primaryAddress },
@@ -354,6 +381,8 @@ internal fun TailnetPeersSheet(
                     username,
                     useTsSsh,
                     password,
+                    resilientSession,
+                    tmuxSessionName,
                 )
             },
         )
@@ -528,14 +557,30 @@ private fun PeerConnectDialog(
     onToggleWatch: () -> Unit,
     onOpenWebPreview: (port: Int, scheme: String) -> Unit,
     onDismiss: () -> Unit,
-    onConnect: (username: String, port: Int, useTailscaleSsh: Boolean, password: String) -> Unit,
-    onSave: (username: String, port: Int, useTailscaleSsh: Boolean, password: String) -> Unit,
+    onConnect: (
+        username: String,
+        port: Int,
+        useTailscaleSsh: Boolean,
+        password: String,
+        resilientSession: Boolean,
+        tmuxSessionName: String?,
+    ) -> Unit,
+    onSave: (
+        username: String,
+        port: Int,
+        useTailscaleSsh: Boolean,
+        password: String,
+        resilientSession: Boolean,
+        tmuxSessionName: String?,
+    ) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var username by remember { mutableStateOf("root") }
     var portText by remember { mutableStateOf("22") }
     var useTailscaleSsh by remember { mutableStateOf(true) }
     var password by remember { mutableStateOf("") }
+    var resilientSession by remember(peer.watchKey) { mutableStateOf(true) }
+    var tmuxSessionName by remember(peer.watchKey) { mutableStateOf("") }
     var pingInProgress by remember { mutableStateOf(false) }
     var latestPing by remember(peer.watchKey) { mutableStateOf(initialPingResult) }
     var previewExpanded by remember { mutableStateOf(false) }
@@ -543,7 +588,9 @@ private fun PeerConnectDialog(
     var previewHttps by remember { mutableStateOf(false) }
 
     val portInt = portText.toIntOrNull()
+    val tmuxSessionNameError = if (resilientSession) validateTmuxSessionName(tmuxSessionName) else null
     val valid = username.isNotBlank() && portInt != null && portInt in 1..65535 &&
+        tmuxSessionNameError == null &&
         (useTailscaleSsh || password.isNotEmpty())
     val previewPortInt = previewPortText.toIntOrNull()?.takeIf { it in 1..65535 }
 
@@ -751,19 +798,69 @@ private fun PeerConnectDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Resilient session", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Reattaches to the same tmux session after reconnect.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = resilientSession, onCheckedChange = { resilientSession = it })
+                }
+                if (resilientSession) {
+                    OutlinedTextField(
+                        value = tmuxSessionName,
+                        onValueChange = { tmuxSessionName = it },
+                        label = { Text("tmux session name (optional)") },
+                        placeholder = { Text("shellsurge") },
+                        singleLine = true,
+                        isError = tmuxSessionNameError != null,
+                        supportingText = {
+                            Text(tmuxSessionNameError ?: "Leave blank for 'shellsurge'.")
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     enabled = valid,
-                    onClick = { onSave(username.trim(), portInt!!, useTailscaleSsh, password) },
+                    onClick = {
+                        onSave(
+                            username.trim(),
+                            portInt!!,
+                            useTailscaleSsh,
+                            password,
+                            resilientSession,
+                            if (resilientSession) normalizeTmuxSessionName(tmuxSessionName) else null,
+                        )
+                    },
                 ) {
                     Text("Save")
                 }
                 Button(
                     enabled = valid,
-                    onClick = { onConnect(username.trim(), portInt!!, useTailscaleSsh, password) },
+                    onClick = {
+                        onConnect(
+                            username.trim(),
+                            portInt!!,
+                            useTailscaleSsh,
+                            password,
+                            resilientSession,
+                            if (resilientSession) normalizeTmuxSessionName(tmuxSessionName) else null,
+                        )
+                    },
                 ) {
                     Text("Connect")
                 }

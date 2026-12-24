@@ -62,6 +62,8 @@ class RoomMigrationParityTest {
                     credentialId = id,
                     lastConnectedAt = null,
                     createdAt = 1_700_000_000_000L,
+                    resilientSession = true,
+                    tmuxSessionName = "api",
                 )
             )
             val hosts = db.hostDao().observeAll().first()
@@ -69,13 +71,15 @@ class RoomMigrationParityTest {
             assertEquals(hostId, hosts.single().id)
             assertEquals(2222, hosts.single().port)
             assertEquals("[]", hosts.single().agentKeyIdsJson)
+            assertEquals("api", hosts.single().tmuxSessionName)
             id
         }
 
-        // Reopen the same file: data persists and the v12 column survived.
+        // Reopen the same file: data persists and the v12/v13 columns survived.
         withDb(dbFile) { reopened ->
             val hosts = reopened.hostDao().observeAll().first()
             assertEquals(1, hosts.size)
+            assertEquals("api", hosts.single().tmuxSessionName)
             val credential = reopened.credentialDao().getById(credentialId)
             assertNotNull(credential)
             assertTrue(credential!!.confirmEachSignature)

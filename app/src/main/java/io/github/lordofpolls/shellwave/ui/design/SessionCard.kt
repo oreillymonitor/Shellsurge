@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Refresh
@@ -31,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.lordofpolls.shellwave.ssh.SessionStatus
 import io.github.lordofpolls.shellwave.ssh.SessionSummary
+import io.github.lordofpolls.shellwave.ssh.customTmuxSessionName
 import kotlinx.coroutines.delay
 
 /**
@@ -105,6 +108,23 @@ fun SessionCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val customTmux = if (summary.resilientSession) customTmuxSessionName(summary.tmuxSessionName) else null
+            if (customTmux != null) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.padding(top = 2.dp),
+                ) {
+                    MachineText(
+                        "tmux: $customTmux",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
             if (summary.status == SessionStatus.FAILED) {
                 summary.error?.let { error ->
                     Text(

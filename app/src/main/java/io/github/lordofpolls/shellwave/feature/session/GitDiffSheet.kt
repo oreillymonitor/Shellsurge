@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.lordofpolls.shellwave.ssh.SshConnection
+import io.github.lordofpolls.shellwave.ssh.resolveTmuxSessionName
 import kotlinx.coroutines.launch
 
 internal data class GitChangedFile(
@@ -185,14 +186,16 @@ internal suspend fun fetchGitSnapshot(
     connection: SshConnection,
     explicitDir: String?,
     promptDirHint: String?,
+    tmuxSessionName: String? = null,
 ): GitRepoSnapshot {
     val dirOverrideCmd = explicitDir?.takeIf { it.isNotBlank() }?.let { "DIR=${shellDirExpr(it)}" } ?: ""
     val promptFallbackExpr = promptDirHint?.takeIf { it.isNotBlank() }?.let(::shellDirExpr) ?: "\"\$HOME\""
+    val exactTmuxTarget = shellQuote("=${resolveTmuxSessionName(tmuxSessionName)}")
 
     val script = """
         $dirOverrideCmd
         if [ -z "${'$'}DIR" ]; then
-          DIR=${'$'}(tmux display-message -p -t shellsurge '#{pane_current_path}' 2>/dev/null)
+          DIR=${'$'}(tmux display-message -p -t $exactTmuxTarget '#{pane_current_path}' 2>/dev/null)
         fi
         if [ -z "${'$'}DIR" ]; then
           DIR=${'$'}(tmux display-message -p '#{pane_current_path}' 2>/dev/null)
@@ -230,10 +233,12 @@ internal suspend fun fetchGitSnapshot(
 internal suspend fun resolveWorkingDirOnHost(
     connection: SshConnection,
     promptDirHint: String?,
+    tmuxSessionName: String? = null,
 ): String {
     val promptExpr = promptDirHint?.takeIf { it.isNotBlank() }?.let(::shellDirExpr) ?: "\"\$HOME\""
+    val exactTmuxTarget = shellQuote("=${resolveTmuxSessionName(tmuxSessionName)}")
     val script = """
-        DIR=${'$'}(tmux display-message -p -t shellsurge '#{pane_current_path}' 2>/dev/null)
+        DIR=${'$'}(tmux display-message -p -t $exactTmuxTarget '#{pane_current_path}' 2>/dev/null)
         if [ -z "${'$'}DIR" ]; then
           DIR=${'$'}(tmux display-message -p '#{pane_current_path}' 2>/dev/null)
         fi
@@ -261,6 +266,7 @@ internal fun GitDiffSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     onEditFile: ((String) -> Unit)? = null,
+    tmuxSessionName: String? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -273,7 +279,7 @@ internal fun GitDiffSheet(
     fun reload(customDir: String? = pathInput.takeIf { it.isNotBlank() }) {
         isLoading = true
         scope.launch {
-            val loaded = fetchGitSnapshot(connection, customDir, promptDirHint)
+            val loaded = fetchGitSnapshot(connection, customDir, promptDirHint, tmuxSessionName)
             snapshot = loaded
             if (loaded.repoRoot.isNotBlank() && pathInput.isBlank()) {
                 pathInput = loaded.repoRoot

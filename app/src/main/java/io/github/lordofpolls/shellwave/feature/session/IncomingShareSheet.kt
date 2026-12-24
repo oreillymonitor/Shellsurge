@@ -297,7 +297,13 @@ internal fun IncomingShareSheet(
                             val badge = sessionTargetBadge(summary)
                             ShareTargetRow(
                                 icon = Icons.Outlined.Terminal,
-                                title = sessionDisplayName(summary.hostId, summary.label, hosts),
+                                title = sessionDisplayName(
+                                    summary.hostId,
+                                    summary.label,
+                                    hosts,
+                                    summary.tmuxSessionName,
+                                    summary.resilientSession,
+                                ),
                                 subtitle = summary.label,
                                 badge = badge.first,
                                 badgeHighlighted = badge.second,

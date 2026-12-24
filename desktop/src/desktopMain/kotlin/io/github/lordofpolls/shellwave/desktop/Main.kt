@@ -107,6 +107,12 @@ import io.github.lordofpolls.shellwave.session.remoteTmuxNewWindowCmd
 import io.github.lordofpolls.shellwave.session.remoteTmuxSelectPaneCmd
 import io.github.lordofpolls.shellwave.session.remoteTmuxSelectWindowCmd
 import io.github.lordofpolls.shellwave.session.remoteTmuxSwitchClientCmd
+import io.github.lordofpolls.shellwave.ssh.customTmuxSessionName
+import io.github.lordofpolls.shellwave.ssh.formatCompactSessionLabel
+import io.github.lordofpolls.shellwave.ssh.matchesSavedHostSession
+import io.github.lordofpolls.shellwave.ssh.normalizeTmuxSessionName
+import io.github.lordofpolls.shellwave.ssh.resolveTmuxSessionName
+import io.github.lordofpolls.shellwave.feature.host.duplicateHost
 import io.github.lordofpolls.shellwave.terminal.LinkType
 import io.github.lordofpolls.shellwave.terminal.TerminalLink
 import io.github.lordofpolls.shellwave.terminal.TerminalMatch
@@ -351,6 +357,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     val keyPassphrases = remember { mutableStateMapOf<Long, String>() }
 
     var tabs by remember { mutableStateOf<List<DesktopTab>>(emptyList()) }
+    val currentTabs by rememberUpdatedState(tabs)
     var selectedTabId by remember { mutableStateOf<Long?>(null) }
     var splitTabId by remember { mutableStateOf<Long?>(null) }
     var sidebarCollapsed by remember { mutableStateOf(false) }
@@ -837,6 +844,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                         createdAt = System.currentTimeMillis(),
                         groupId = groupId,
                         resilientSession = draft.resilientSession,
+                        tmuxSessionName = if (draft.resilientSession) normalizeTmuxSessionName(draft.tmuxSessionName) else null,
                         color = draft.color,
                         macAddress = draft.macAddress.trim().ifBlank { null },
                     )
@@ -851,6 +859,11 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                         credentialId = credentialId,
                         groupId = groupId,
                         resilientSession = draft.resilientSession,
+                        tmuxSessionName = if (draft.resilientSession) {
+                            normalizeTmuxSessionName(draft.tmuxSessionName)
+                        } else {
+                            existing.tmuxSessionName?.let(::normalizeTmuxSessionName)
+                        },
                         color = draft.color,
                         macAddress = draft.macAddress.trim().ifBlank { null },
                     )
@@ -954,8 +967,11 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
         resilientSession: Boolean = defaultResilientSession,
         startupDirectory: String? = null,
         autoLaunchCommand: String? = null,
+        tmuxSessionName: String? = null,
+        autoStartForwards: Boolean = true,
     ) {
         val tabId = System.nanoTime()
+        val pinnedTmuxSessionName = if (resilientSession) normalizeTmuxSessionName(tmuxSessionName) else null
         val session = DesktopSshSession(
             label = label,
             knownHostsFile = dataDir.resolve("known_hosts"),
@@ -982,13 +998,19 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                 NotificationPreferences.getIdleDelay(container.keyValueStore)
             },
             onRichNotification = { title, body, isResponseNeeded, isError ->
+                val activeTab = currentTabs.firstOrNull { it.id == tabId }
+                val notifyTitle = if (activeTab != null) {
+                    formatCompactSessionLabel(title, activeTab.tmuxSessionName, activeTab.resilientSession)
+                } else {
+                    formatCompactSessionLabel(title, pinnedTmuxSessionName, resilientSession)
+                }
                 val store = container.keyValueStore
                 val windowFocused = awtWindowRef.value?.isFocused == true
                 val notifyWhenFocused = NotificationPreferences.isNotifyOnActiveTab(store)
                 val criticalUrgency = DesktopNotificationPreferences.isCriticalUrgencyEnabled(store)
                 val playSound = DesktopNotificationPreferences.isDesktopSoundEnabled(store)
                 desktopNotifier.notifyDesktopRich(
-                    title = title,
+                    title = notifyTitle,
                     body = body,
                     urgent = (isResponseNeeded || isError) && criticalUrgency,
                     bypassFocusCheck = notifyWhenFocused,
@@ -1005,7 +1027,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     if (shouldPush) {
                         scope.launch {
                             ntfyClient.send(
-                                title = title,
+                                title = notifyTitle,
                                 body = body,
                                 isUrgent = isResponseNeeded,
                                 isError = isError,
@@ -1032,8 +1054,18 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             forwardManager.handleStopped(forwardId, error)
         }
         val tab = DesktopTab(
-            id = tabId, label = label, session = session,
-            hostId = hostId, forwardManager = forwardManager,
+            id = tabId,
+            label = label,
+            session = session,
+            hostId = hostId,
+            forwardManager = forwardManager,
+            hostname = hostname,
+            port = port,
+            username = username,
+            auth = auth,
+            useTailscale = useTailscale,
+            resilientSession = resilientSession,
+            tmuxSessionName = pinnedTmuxSessionName,
         )
         tabs = tabs + tab
         selectedTabId = tab.id
@@ -1050,23 +1082,65 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             resilientSession = resilientSession,
             startupDirectory = startupDirectory,
             autoLaunchCommand = autoLaunchCommand,
+            tmuxSessionName = pinnedTmuxSessionName,
         )
         if (hostId > 0L) {
             scope.launch {
                 withContext(Dispatchers.IO) { container.hostDao.touchLastConnected(hostId, System.currentTimeMillis()) }
             }
             // Auto-start this host's flagged forwards once connected (T044).
-            scope.launch {
-                var autoStarted = false
-                session.status.collect { st ->
-                    if (!autoStarted && st is DesktopSshSession.Status.Connected) {
-                        autoStarted = true
-                        val forwards = withContext(Dispatchers.IO) {
-                            container.portForwardDao.getForHost(hostId)
+            if (autoStartForwards) {
+                scope.launch {
+                    var autoStarted = false
+                    session.status.collect { st ->
+                        if (!autoStarted && st is DesktopSshSession.Status.Connected) {
+                            autoStarted = true
+                            val forwards = withContext(Dispatchers.IO) {
+                                container.portForwardDao.getForHost(hostId)
+                            }
+                            forwards.filter { it.autoStart }.forEach { forwardManager.start(it) }
                         }
-                        forwards.filter { it.autoStart }.forEach { forwardManager.start(it) }
                     }
                 }
+            }
+        }
+    }
+
+    fun openAdHocTmuxTab(sourceTab: DesktopTab, targetTmuxSession: String) {
+        openSession(
+            label = sourceTab.label,
+            hostname = sourceTab.hostname,
+            port = sourceTab.port,
+            username = sourceTab.username,
+            auth = sourceTab.auth,
+            useTailscale = sourceTab.useTailscale,
+            hostId = sourceTab.hostId,
+            resilientSession = true,
+            startupDirectory = null,
+            autoLaunchCommand = null,
+            tmuxSessionName = normalizeTmuxSessionName(targetTmuxSession),
+            autoStartForwards = false,
+        )
+    }
+
+    fun duplicateSavedHost(host: HostEntity) {
+        scope.launch {
+            val newHostId = withContext(Dispatchers.IO) {
+                duplicateHost(
+                    host = host,
+                    hostDao = container.hostDao,
+                    terminalProfileDao = container.terminalProfileDao,
+                    colorSchemeDao = container.colorSchemeDao,
+                    portForwardDao = container.portForwardDao,
+                    existingHosts = hosts,
+                )
+            }
+            HostStartupPreferences.copy(container.keyValueStore, host.id, newHostId)
+            TailscalePreferences.copyHostConfig(container.keyValueStore, host.id, newHostId)
+            val duplicated = withContext(Dispatchers.IO) { container.hostDao.getById(newHostId) }
+            if (duplicated != null) {
+                editingHost = duplicated
+                showHostEditor = true
             }
         }
     }
@@ -1089,10 +1163,23 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             resilientSession = host.resilientSession,
             startupDirectory = startup.startupDirectory,
             autoLaunchCommand = startup.resolvedLaunchCommand,
+            tmuxSessionName = host.tmuxSessionName,
         )
     }
 
-    fun connectHost(host: HostEntity) {
+    fun connectHost(host: HostEntity, forceNewTab: Boolean = false) {
+        if (!forceNewTab && host.resilientSession) {
+            val existingTab = tabs.firstOrNull { tab ->
+                matchesSavedHostSession(host, tab.hostId, tab.resilientSession, tab.tmuxSessionName)
+            }
+            if (existingTab != null) {
+                selectedTabId = existingTab.id
+                if (destination == DesktopDestination.HOSTS) {
+                    sidebarCollapsed = true
+                }
+                return
+            }
+        }
         val hostTs = hostTailscaleConfig(host.id)
         if (hostTs.useTailscale && hostTs.useTailscaleSsh) {
             connect(host, AuthMethod.TailscaleSsh)
@@ -1356,8 +1443,20 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
             }
         }
         // Derived per recomposition from the tab list; cheap, and keeps the shell free of tab types.
-        val stripTabs = tabs.map { StripTab(it.id, it.label, it.session) }
-        val sessionsByHost = tabs.groupBy { it.hostId }.mapValues { (_, hostTabs) -> hostTabs.first().session }
+        val stripTabs = tabs.map {
+            StripTab(
+                id = it.id,
+                label = formatCompactSessionLabel(it.label, it.tmuxSessionName, it.resilientSession),
+                session = it.session,
+                tmuxBadge = if (it.resilientSession) customTmuxSessionName(it.tmuxSessionName) else null,
+            )
+        }
+        val sessionsByHost = hosts.mapNotNull { host ->
+            val match = tabs.firstOrNull { tab ->
+                matchesSavedHostSession(host, tab.hostId, tab.resilientSession, tab.tmuxSessionName)
+            }
+            match?.let { host.id to it.session }
+        }.toMap()
 
         val isMaximized = windowState.placement == WindowPlacement.Maximized
         val toggleMaximize: () -> Unit = {
@@ -1479,7 +1578,9 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                             sessionsByHost = sessionsByHost,
                             searchQuery = hostSearch,
                             onSearchChange = { hostSearch = it },
-                            onConnect = ::connectHost,
+                            onConnect = { connectHost(it) },
+                            onDuplicate = ::duplicateSavedHost,
+                            onOpenNewTab = { connectHost(it, forceNewTab = true) },
                             onEdit = { host ->
                                 editingHost = host
                                 showHostEditor = true
@@ -1873,6 +1974,11 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                                 )
                                             }
                                         },
+                                        onOpenTmuxNewTab = { targetSession -> openAdHocTmuxTab(selected, targetSession) },
+                                        onTmuxSessionSwitched = { switched ->
+                                            val normalized = normalizeTmuxSessionName(switched)
+                                            tabs = tabs.map { if (it.id == selected.id) it.copy(tmuxSessionName = normalized) else it }
+                                        },
                                     )
                                 }
                                 androidx.compose.foundation.layout.Box(
@@ -1938,12 +2044,28 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                                 )
                                             }
                                         },
+                                        onOpenTmuxNewTab = { targetSession -> openAdHocTmuxTab(splitTab, targetSession) },
+                                        onTmuxSessionSwitched = { switched ->
+                                            val normalized = normalizeTmuxSessionName(switched)
+                                            tabs = tabs.map { if (it.id == splitTab.id) it.copy(tmuxSessionName = normalized) else it }
+                                        },
                                     )
                                 }
                             }
                         } else {
                             DesktopTerminalView(
                                 session = selected.session,
+                                displayLabel = formatCompactSessionLabel(
+                                    selected.label,
+                                    selected.tmuxSessionName,
+                                    selected.resilientSession,
+                                ),
+                                currentTmuxSessionName = selected.tmuxSessionName,
+                                onOpenTmuxNewTab = { targetSession -> openAdHocTmuxTab(selected, targetSession) },
+                                onTmuxSessionSwitched = { switched ->
+                                    val normalized = normalizeTmuxSessionName(switched)
+                                    tabs = tabs.map { if (it.id == selected.id) it.copy(tmuxSessionName = normalized) else it }
+                                },
                                 profile = terminalProfile,
                                 fontSizeSp = fontSizeSp ?: terminalProfile.fontSizeSp,
                                 quickBarVisible = quickBarVisible,
@@ -2049,6 +2171,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
 
             if (showTailnetPeers) {
                 var pendingPeerResilient by remember { mutableStateOf(defaultResilientSession) }
+                var pendingPeerTmuxSession by remember { mutableStateOf<String?>(null) }
                 DesktopTailnetPeersDialog(
                     backend = tailscaleBackend,
                     prefs = container.keyValueStore,
@@ -2056,6 +2179,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                     linkOpener = container.platformLinkOpener,
                     defaultResilientSession = defaultResilientSession,
                     onResilientSelectionChanged = { pendingPeerResilient = it },
+                    onTmuxSessionSelectionChanged = { pendingPeerTmuxSession = it },
                     onConnectPeer = { hostname, port, username, useTailscaleSsh, password ->
                         val auth = if (useTailscaleSsh) {
                             AuthMethod.TailscaleSsh
@@ -2070,6 +2194,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                             auth = auth,
                             useTailscale = true,
                             resilientSession = pendingPeerResilient,
+                            tmuxSessionName = if (pendingPeerResilient) pendingPeerTmuxSession else null,
                         )
                     },
                     onSavePeer = { label, hostname, port, username, useTailscaleSsh, password ->
@@ -2090,6 +2215,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                             useTailscale = true,
                             useTailscaleSsh = useTailscaleSsh,
                             resilientSession = pendingPeerResilient,
+                            tmuxSessionName = if (pendingPeerResilient) pendingPeerTmuxSession.orEmpty() else "",
                         )
                         if (!useTailscaleSsh && !masterKey.capabilities.value.isUnlocked) {
                             pendingVaultAction = PendingVaultAction.SaveHostDraft(draft, existing = null)
@@ -2770,6 +2896,13 @@ private data class DesktopTab(
     val session: DesktopSshSession,
     val hostId: Long,
     val forwardManager: io.github.lordofpolls.shellwave.ssh.PortForwardManager,
+    val hostname: String,
+    val port: Int,
+    val username: String,
+    val auth: AuthMethod,
+    val useTailscale: Boolean,
+    val resilientSession: Boolean,
+    val tmuxSessionName: String?,
 )
 
 
@@ -2803,9 +2936,15 @@ private fun TerminalPaneForTab(
     selectionColor: Int = 0x662196F3,
     onGridMeasured: (Pair<Int, Int>) -> Unit = {},
     onOpenRemotePath: ((String) -> Unit)? = null,
+    onOpenTmuxNewTab: ((String) -> Unit)? = null,
+    onTmuxSessionSwitched: ((String) -> Unit)? = null,
 ) {
     DesktopTerminalView(
         session = tab.session,
+        displayLabel = formatCompactSessionLabel(tab.label, tab.tmuxSessionName, tab.resilientSession),
+        currentTmuxSessionName = tab.tmuxSessionName,
+        onOpenTmuxNewTab = onOpenTmuxNewTab,
+        onTmuxSessionSwitched = onTmuxSessionSwitched,
         profile = profile,
         fontSizeSp = fontSizeSp,
         quickBarVisible = quickBarVisible,
@@ -2864,6 +3003,10 @@ private fun DesktopTerminalView(
     selectionColor: Int = 0x662196F3,
     onGridMeasured: (Pair<Int, Int>) -> Unit = {},
     onOpenRemotePath: ((String) -> Unit)? = null,
+    displayLabel: String = session.label,
+    currentTmuxSessionName: String? = null,
+    onOpenTmuxNewTab: ((String) -> Unit)? = null,
+    onTmuxSessionSwitched: ((String) -> Unit)? = null,
 ) {
     DisposableEffect(session) {
         onDispose { /* session lifecycle owned by tab close / window exit */ }
@@ -3111,7 +3254,7 @@ private fun DesktopTerminalView(
                 TerminalTextSanitizer.extractCleanTail(emu, maxLines = 12)
             } else ""
             val hint = extractRemotePromptWorkingDir(tail)
-            val resolved = session.execCapture(buildRemoteResolveWorkingDirCommand(hint))
+            val resolved = session.execCapture(buildRemoteResolveWorkingDirCommand(hint, currentTmuxSessionName))
             val cwd = resolved.stdout.trim().trimEnd('/')
             openFn(if (cwd.isNotEmpty() && cwd != ".") "$cwd/$rawPath" else rawPath)
         }
@@ -3307,7 +3450,7 @@ private fun DesktopTerminalView(
     ) {
         Column(Modifier.fillMaxSize()) {
                 TerminalToolbar(
-                    label = session.label,
+                    label = displayLabel,
                     status = status,
                     bellVisible = bellVisible,
                     agentPaneOpen = robotMenuOpen,
@@ -3763,13 +3906,31 @@ private fun DesktopTerminalView(
             onNewWindow = { sName -> session.execCapture(remoteTmuxNewWindowCmd(sName)) },
             onKillWindow = { sName, wIdx -> session.execCapture(remoteTmuxKillWindowCmd(sName, wIdx)) },
             onSwitchOrAttachSession = { sName ->
-                val res = session.execCapture(remoteTmuxSwitchClientCmd(sName))
+                val res = session.execCapture(remoteTmuxSwitchClientCmd(sName, currentTmuxSessionName))
                 if (res.exitCode == 42) {
                     sendQuickAction(remoteTmuxAttachLine(sName), sendEnter = true)
                 }
+                onTmuxSessionSwitched?.invoke(sName)
             },
             onNewSession = { sName -> session.execCapture(remoteTmuxNewSessionCmd(sName)) },
             onKillSession = { sName -> session.execCapture(remoteTmuxKillSessionCmd(sName)) },
+            currentTmuxSessionName = currentTmuxSessionName,
+            onOpenInNewTab = onOpenTmuxNewTab,
+            onCreateAndOpenInNewTab = onOpenTmuxNewTab?.let { openCb ->
+                { sName ->
+                    val res = session.execCapture(remoteTmuxNewSessionCmd(sName))
+                    if (res.error == null && (res.exitCode == null || res.exitCode == 0)) {
+                        openCb(sName)
+                    } else {
+                        statusToast = res.stderr.ifBlank { res.error ?: "Could not create tmux session" }.trim()
+                    }
+                }
+            },
+            onStartDefaultSession = {
+                val targetName = resolveTmuxSessionName(currentTmuxSessionName)
+                sendQuickAction("tmux new -A -s ${io.github.lordofpolls.shellwave.core.util.posixQuote(targetName)}", sendEnter = true)
+                onTmuxSessionSwitched?.invoke(targetName)
+            },
             onDismiss = { tmuxDialogOpen = false },
         )
     }
@@ -3782,7 +3943,7 @@ private fun DesktopTerminalView(
                     TerminalTextSanitizer.extractCleanTail(emu, maxLines = 12)
                 } else ""
                 val hint = extractRemotePromptWorkingDir(tail)
-                val res = session.execCapture(buildRemoteGitSnapshotCommand(dirOverride, hint))
+                val res = session.execCapture(buildRemoteGitSnapshotCommand(dirOverride, hint, currentTmuxSessionName))
                 if (res.error != null) {
                     io.github.lordofpolls.shellwave.session.RemoteGitRepoSnapshot("", "", emptyList(), error = res.error)
                 } else {

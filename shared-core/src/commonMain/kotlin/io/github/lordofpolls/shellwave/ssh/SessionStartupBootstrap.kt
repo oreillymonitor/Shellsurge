@@ -40,6 +40,7 @@ fun buildStartupBootstrap(
     resilientSession: Boolean,
     startupDirectory: String?,
     autoLaunchCommand: String?,
+    tmuxSessionName: String? = null,
 ): String? {
     val quotedDir = startupDirectory?.let(::quoteStartupDirectory)
     val launchCmd = autoLaunchCommand
@@ -57,8 +58,17 @@ fun buildStartupBootstrap(
         }
     }
 
+    val sessionName = resolveTmuxSessionName(tmuxSessionName)
+    val quotedName = posixQuote(sessionName)
+    val exactTarget = posixQuote("=$sessionName")
+
     if (quotedDir == null && launchCmd == null) {
-        return RESILIENT_SESSION_BOOTSTRAP
+        return if (sessionName == DEFAULT_TMUX_SESSION_NAME) {
+            RESILIENT_SESSION_BOOTSTRAP
+        } else {
+            "command -v tmux >/dev/null 2>&1 && exec tmux new -A -s $quotedName || " +
+                "echo '[shellsurge] tmux not found on this host - staying in a plain shell.'"
+        }
     }
 
     val fallbackBody = when {
@@ -72,17 +82,17 @@ fun buildStartupBootstrap(
     val tmuxNewClause = buildString {
         if (quotedDir != null) append("cd $quotedDir && ")
         if (launchCmd != null) {
-            append("tmux new -d -s shellsurge && ")
-            append("tmux send-keys -t shellsurge -l ${posixQuote(launchCmd)} && ")
-            append("tmux send-keys -t shellsurge C-m && ")
-            append("exec tmux attach -t shellsurge")
+            append("tmux new -d -s $quotedName && ")
+            append("tmux send-keys -t $exactTarget -l ${posixQuote(launchCmd)} && ")
+            append("tmux send-keys -t $exactTarget C-m && ")
+            append("exec tmux attach -t $exactTarget")
         } else {
-            append("exec tmux new -s shellsurge")
+            append("exec tmux new -s $quotedName")
         }
     }
 
     return "if command -v tmux >/dev/null 2>&1; then " +
-        "if tmux has-session -t shellsurge 2>/dev/null; then exec tmux attach -t shellsurge; " +
+        "if tmux has-session -t $exactTarget 2>/dev/null; then exec tmux attach -t $exactTarget; " +
         "else $tmuxNewClause; fi; " +
         "else $fallbackClause; fi"
 }

@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.lordofpolls.shellwave.core.db.entities.HostEntity
 import io.github.lordofpolls.shellwave.ssh.SessionSummary
+import io.github.lordofpolls.shellwave.ssh.formatCompactSessionLabel
 import io.github.lordofpolls.shellwave.ui.design.EmptyState
 import io.github.lordofpolls.shellwave.ui.design.LocalReadableInset
 import io.github.lordofpolls.shellwave.ui.design.SessionCard
@@ -93,8 +94,18 @@ fun SessionsListScreen(
  * Takes [hostId]/[identity] and not a [SessionSummary], which owns a live connection, so this stays
  * JVM-testable.
  */
-fun sessionDisplayName(hostId: Long?, identity: String, hosts: List<HostEntity>): String {
+fun sessionDisplayName(
+    hostId: Long?,
+    identity: String,
+    hosts: List<HostEntity>,
+    tmuxSessionName: String? = null,
+    resilientSession: Boolean = false,
+): String {
     val host = hostId?.let { id -> hosts.firstOrNull { it.id == id } }
-    if (host != null) return host.label ?: host.hostname
-    return identity.substringAfter('@').substringBeforeLast(':').ifEmpty { identity }
+    val base = if (host != null) {
+        host.label ?: host.hostname
+    } else {
+        identity.substringAfter('@').substringBeforeLast(':').ifEmpty { identity }
+    }
+    return formatCompactSessionLabel(base, tmuxSessionName, resilientSession)
 }

@@ -313,7 +313,13 @@ fun SessionsScreen(
                 summaries.map { summary ->
                     SessionChipModel(
                         id = summary.id,
-                        name = sessionDisplayName(summary.hostId, summary.label, hosts),
+                        name = sessionDisplayName(
+                            summary.hostId,
+                            summary.label,
+                            hosts,
+                            summary.tmuxSessionName,
+                            summary.resilientSession,
+                        ),
                         status = summary.status,
                         agentForwarding = summary.agentForwarding,
                         turnState = summary.turnState,
@@ -406,6 +412,7 @@ fun SessionsScreen(
             GitDiffSheet(
                 connection = current.connection,
                 promptDirHint = promptDirHint,
+                tmuxSessionName = current.tmuxSessionName,
                 onAskAgent = { reviewPrompt ->
                     gitDiffOpen = false
                     composerInitialText = reviewPrompt
@@ -527,6 +534,13 @@ fun SessionsScreen(
                 connection = current.connection,
                 onSendShellLine = { line -> current.connection.write("$line\r") },
                 onDismiss = { tmuxSheetOpen = false },
+                currentTmuxSessionName = current.tmuxSessionName,
+                onOpenInNewTab = { targetSession ->
+                    sessionManager.openAdHocTmuxSession(current.id, targetSession)?.let(::selectSession)
+                },
+                onSwitchedToSession = { switchedName ->
+                    sessionManager.updateActiveTmuxSession(current.id, switchedName)
+                },
             )
         }
 
@@ -1605,7 +1619,11 @@ internal fun SessionTabBody(
                             val hint = terminalEmulator?.let { emu ->
                                 extractPromptWorkingDir(TerminalTextSanitizer.extractCleanTail(emu, maxLines = 10))
                             }
-                            val base = resolveWorkingDirOnHost(summary.connection, hint).trimEnd('/')
+                            val base = resolveWorkingDirOnHost(
+                                summary.connection,
+                                hint,
+                                summary.tmuxSessionName,
+                            ).trimEnd('/')
                             if (base.isBlank() || base == ".") link.text else "$base/${link.text}"
                         }
                     }
@@ -2068,6 +2086,7 @@ internal fun SessionTabBody(
             GitDiffSheet(
                 connection = summary.connection,
                 promptDirHint = promptDirHint,
+                tmuxSessionName = summary.tmuxSessionName,
                 onAskAgent = { reviewPrompt ->
                     tabGitDiffOpen = false
                     openInlineComposer(reviewPrompt)

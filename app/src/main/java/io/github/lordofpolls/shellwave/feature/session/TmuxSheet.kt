@@ -58,7 +58,10 @@ import io.github.lordofpolls.shellwave.ui.design.ChromeMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.lordofpolls.shellwave.core.util.posixQuote
 import io.github.lordofpolls.shellwave.ssh.SshConnection
+import io.github.lordofpolls.shellwave.ssh.resolveTmuxSessionName
+import io.github.lordofpolls.shellwave.ssh.validateTmuxSessionName
 import kotlinx.coroutines.launch
 
 private sealed interface TmuxPendingPrompt {
@@ -79,9 +82,13 @@ internal fun TmuxSheet(
     onSendShellLine: (String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    currentTmuxSessionName: String? = null,
+    onOpenInNewTab: ((String) -> Unit)? = null,
+    onSwitchedToSession: ((String) -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    val defaultSessionName = resolveTmuxSessionName(currentTmuxSessionName)
 
     var refreshTick by remember { mutableIntStateOf(0) }
     var inspectState by remember { mutableStateOf<TmuxInspectResult?>(null) }
@@ -115,6 +122,8 @@ internal fun TmuxSheet(
         command: String,
         dismissOnSuccess: Boolean = false,
         fallbackAttachSession: String? = null,
+        switchedSession: String? = null,
+        onSuccessAfter: (() -> Unit)? = null,
     ) {
         if (busyAction) return
         busyAction = true
@@ -129,6 +138,7 @@ internal fun TmuxSheet(
                 val code = res.exitStatus ?: 0
                 if (code == 42 && fallbackAttachSession != null) {
                     onSendShellLine(tmuxAttachShellLine(fallbackAttachSession))
+                    onSwitchedToSession?.invoke(fallbackAttachSession)
                     onDismiss()
                     return@launch
                 }
@@ -136,6 +146,12 @@ internal fun TmuxSheet(
                     actionError = res.stderr.ifBlank { res.stdout }.trim()
                         .ifBlank { "tmux command failed (exit $code)" }
                     return@launch
+                }
+                if (switchedSession != null) {
+                    onSwitchedToSession?.invoke(switchedSession)
+                }
+                if (onSuccessAfter != null) {
+                    onSuccessAfter()
                 }
                 if (dismissOnSuccess) {
                     onDismiss()
@@ -245,11 +261,12 @@ internal fun TmuxSheet(
                                 FilledTonalButton(
                                     enabled = !busyAction,
                                     onClick = {
-                                        onSendShellLine("tmux new -A -s shellsurge")
+                                        onSendShellLine("tmux new -A -s ${posixQuote(defaultSessionName)}")
+                                        onSwitchedToSession?.invoke(defaultSessionName)
                                         onDismiss()
                                     },
                                 ) {
-                                    Text("Start & attach shellsurge")
+                                    Text("Start & attach $defaultSessionName")
                                 }
                                 OutlinedButton(
                                     enabled = !busyAction,
@@ -291,12 +308,20 @@ internal fun TmuxSheet(
                                     onSwitchOrAttach = {
                                         if (anyAttached && !session.attached) {
                                             runTmuxCommand(
-                                                command = tmuxSwitchClientCommand(session.name),
+                                                command = tmuxSwitchClientCommand(session.name, currentTmuxSessionName),
                                                 dismissOnSuccess = true,
                                                 fallbackAttachSession = session.name,
+                                                switchedSession = session.name,
                                             )
                                         } else {
                                             onSendShellLine(tmuxAttachShellLine(session.name))
+                                            onSwitchedToSession?.invoke(session.name)
+                                            onDismiss()
+                                        }
+                                    },
+                                    onOpenInNewTab = onOpenInNewTab?.let { openCb ->
+                                        {
+                                            openCb(session.name)
                                             onDismiss()
                                         }
                                     },
@@ -308,7 +333,7 @@ internal fun TmuxSheet(
                                     },
                                     onSelectWindow = { window ->
                                         val cmd = if (!session.attached && anyAttached) {
-                                            "${tmuxSelectWindowCommand(session.name, window.index)} && ${tmuxSwitchClientCommand(session.name)}"
+                                            "${tmuxSelectWindowCommand(session.name, window.index)} && ${tmuxSwitchClientCommand(session.name, currentTmuxSessionName)}"
                                         } else {
                                             tmuxSelectWindowCommand(session.name, window.index)
                                         }
@@ -316,13 +341,14 @@ internal fun TmuxSheet(
                                             command = cmd,
                                             dismissOnSuccess = true,
                                             fallbackAttachSession = if (!session.attached) session.name else null,
+                                            switchedSession = if (!session.attached) session.name else null,
                                         )
                                     },
                                     onSelectPane = { window, pane ->
                                         val selectCmd =
                                             "${tmuxSelectWindowCommand(session.name, window.index)} && ${tmuxSelectPaneCommand(session.name, window.index, pane.paneIndex)}"
                                         val cmd = if (!session.attached && anyAttached) {
-                                            "$selectCmd && ${tmuxSwitchClientCommand(session.name)}"
+                                            "$selectCmd && ${tmuxSwitchClientCommand(session.name, currentTmuxSessionName)}"
                                         } else {
                                             selectCmd
                                         }
@@ -330,6 +356,7 @@ internal fun TmuxSheet(
                                             command = cmd,
                                             dismissOnSuccess = true,
                                             fallbackAttachSession = if (!session.attached) session.name else null,
+                                            switchedSession = if (!session.attached) session.name else null,
                                         )
                                     },
                                     onRenameWindow = { window ->
@@ -358,6 +385,8 @@ internal fun TmuxSheet(
 
     when (val activePrompt = prompt) {
         TmuxPendingPrompt.NewSession -> {
+            val validationError = validateTmuxSessionName(promptDraft)
+            val validNewName = promptDraft.isNotBlank() && validationError == null
             AlertDialog(
                 onDismissRequest = { prompt = null },
                 title = { Text("New tmux session") },
@@ -367,18 +396,36 @@ internal fun TmuxSheet(
                         onValueChange = { promptDraft = it },
                         label = { Text("Session name") },
                         singleLine = true,
+                        isError = validationError != null,
+                        supportingText = validationError?.let { err -> { Text(err) } },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 },
                 confirmButton = {
-                    TextButton(
-                        enabled = promptDraft.isNotBlank(),
-                        onClick = {
-                            val name = promptDraft.trim()
-                            prompt = null
-                            runTmuxCommand(tmuxNewSessionCommand(name))
-                        },
-                    ) { Text("Create") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (onOpenInNewTab != null) {
+                            TextButton(
+                                enabled = validNewName,
+                                onClick = {
+                                    val name = promptDraft.trim()
+                                    prompt = null
+                                    runTmuxCommand(
+                                        command = tmuxNewSessionCommand(name),
+                                        dismissOnSuccess = true,
+                                        onSuccessAfter = { onOpenInNewTab(name) },
+                                    )
+                                },
+                            ) { Text("Create & open tab") }
+                        }
+                        TextButton(
+                            enabled = validNewName,
+                            onClick = {
+                                val name = promptDraft.trim()
+                                prompt = null
+                                runTmuxCommand(tmuxNewSessionCommand(name))
+                            },
+                        ) { Text("Create") }
+                    }
                 },
                 dismissButton = {
                     TextButton(onClick = { prompt = null }) { Text("Cancel") }
@@ -472,6 +519,7 @@ private fun TmuxSessionCard(
     anyAttached: Boolean,
     busy: Boolean,
     onSwitchOrAttach: () -> Unit,
+    onOpenInNewTab: (() -> Unit)?,
     onNewWindow: () -> Unit,
     onKillSession: () -> Unit,
     onSelectWindow: (TmuxWindowInfo) -> Unit,
@@ -526,6 +574,20 @@ private fun TmuxSessionCard(
                         )
                     },
                     onClick = onSwitchOrAttach,
+                )
+            }
+            if (onOpenInNewTab != null) {
+                AgentUtilityPill(
+                    label = "Open in tab",
+                    enabled = !busy,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    },
+                    onClick = onOpenInNewTab,
                 )
             }
             AgentUtilityPill(

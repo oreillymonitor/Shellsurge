@@ -129,7 +129,9 @@ import io.github.lordofpolls.shellwave.ssh.SessionManager
 import io.github.lordofpolls.shellwave.ssh.detectMacAddress
 import io.github.lordofpolls.shellwave.ssh.generateKeyPair
 import io.github.lordofpolls.shellwave.ssh.loadKeysWithCertificate
+import io.github.lordofpolls.shellwave.ssh.normalizeTmuxSessionName
 import io.github.lordofpolls.shellwave.ssh.parsesAsCertificate
+import io.github.lordofpolls.shellwave.ssh.validateTmuxSessionName
 import io.github.lordofpolls.shellwave.ssh.publicKeyComment
 import io.github.lordofpolls.shellwave.ssh.publicKeyLineOf
 import io.github.lordofpolls.shellwave.ssh.readKeyText
@@ -254,6 +256,7 @@ fun AddEditHostScreen(
     var username by rememberFormState(existingId) { existing?.username.orEmpty() }
     var requireBiometric by rememberFormState(existingId) { false }
     var resilientSession by rememberFormState(existingId) { existing?.resilientSession ?: false }
+    var tmuxSessionName by rememberFormState(existingId) { existing?.tmuxSessionName.orEmpty() }
     val initialStartup = remember(existingId) {
         if (existingId != null) HostStartupPreferences.get(activity.keyValueStore(), existingId) else HostStartupConfig()
     }
@@ -581,8 +584,11 @@ fun AddEditHostScreen(
         }
     }
 
+    val tmuxSessionNameError = if (resilientSession) validateTmuxSessionName(tmuxSessionName) else null
+
     fun canSave(): Boolean =
         hostname.isNotBlank() && username.isNotBlank() && port.toIntOrNull() != null &&
+                tmuxSessionNameError == null &&
                 ((useTailscale && useTailscaleSsh) || keepExistingCredential ||
                         when (authKind) {
                             AuthKind.PASSWORD -> password.isNotEmpty()
@@ -684,6 +690,7 @@ fun AddEditHostScreen(
                             lastConnectedAt = null,
                             createdAt = now,
                             resilientSession = resilientSession,
+                            tmuxSessionName = if (resilientSession) normalizeTmuxSessionName(tmuxSessionName) else null,
                             terminalProfileId = terminalProfileOverride?.id,
                             colorSchemeId = colorSchemeOverride?.id,
                             keyBarLayoutId = keyBarLayoutId,
@@ -704,6 +711,11 @@ fun AddEditHostScreen(
                             username = username,
                             credentialId = credentialId,
                             resilientSession = resilientSession,
+                            tmuxSessionName = if (resilientSession) {
+                                normalizeTmuxSessionName(tmuxSessionName)
+                            } else {
+                                existing.tmuxSessionName?.let(::normalizeTmuxSessionName)
+                            },
                             terminalProfileId = terminalProfileOverride?.id,
                             colorSchemeId = colorSchemeOverride?.id,
                             keyBarLayoutId = keyBarLayoutId,
@@ -821,6 +833,7 @@ fun AddEditHostScreen(
             groupId = groupId,
             color = color,
             resilientSession = resilientSession,
+            tmuxSessionName = tmuxSessionName,
             startupDirectory = startupDirectory,
             autoLaunchPreset = autoLaunchPreset,
             customAutoLaunchCommand = customAutoLaunchCommand,
@@ -1201,6 +1214,27 @@ fun AddEditHostScreen(
                         checked = resilientSession,
                         onCheckedChange = { resilientSession = it },
                     )
+                    if (resilientSession) {
+                        OutlinedTextField(
+                            value = tmuxSessionName,
+                            onValueChange = { tmuxSessionName = it },
+                            label = { Text("tmux session name (optional)") },
+                            placeholder = { Text("shellsurge") },
+                            singleLine = true,
+                            isError = tmuxSessionNameError != null,
+                            supportingText = {
+                                Text(
+                                    tmuxSessionNameError
+                                        ?: "Leave blank for 'shellsurge'. Changes apply on next connect.",
+                                )
+                            },
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.None,
+                                autoCorrectEnabled = false,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
 
                     SettingsCardDivider()
 
@@ -1593,6 +1627,7 @@ private data class HostFormFields(
     val groupId: Long?,
     val color: Int?,
     val resilientSession: Boolean,
+    val tmuxSessionName: String,
     val startupDirectory: String,
     val autoLaunchPreset: HostAutoLaunchPreset,
     val customAutoLaunchCommand: String,
@@ -1619,6 +1654,7 @@ private fun HostEntity?.formFields(
             groupId = null,
             color = null,
             resilientSession = false,
+            tmuxSessionName = "",
             startupDirectory = startup.startupDirectory.orEmpty(),
             autoLaunchPreset = startup.autoLaunchPreset,
             customAutoLaunchCommand = startup.customCommand.orEmpty(),
@@ -1639,6 +1675,7 @@ private fun HostEntity?.formFields(
             groupId = host.groupId,
             color = host.color,
             resilientSession = host.resilientSession,
+            tmuxSessionName = host.tmuxSessionName.orEmpty(),
             startupDirectory = startup.startupDirectory.orEmpty(),
             autoLaunchPreset = startup.autoLaunchPreset,
             customAutoLaunchCommand = startup.customCommand.orEmpty(),

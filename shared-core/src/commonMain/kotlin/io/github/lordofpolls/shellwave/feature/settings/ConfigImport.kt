@@ -21,6 +21,7 @@ import io.github.lordofpolls.shellwave.core.prefs.SessionLayoutPreferences
 import io.github.lordofpolls.shellwave.core.prefs.ThemeMode
 import io.github.lordofpolls.shellwave.core.prefs.WidgetPreferences
 import io.github.lordofpolls.shellwave.platform.KeyValueStore
+import io.github.lordofpolls.shellwave.ssh.normalizeTmuxSessionName
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -142,6 +143,7 @@ private fun JsonObject.toHost(): HostEntity =
         lastConnectedAt = longOrNull("lastConnectedAt"),
         createdAt = reqLong("createdAt"),
         resilientSession = optBoolean("resilientSession"),
+        tmuxSessionName = normalizeTmuxSessionName(stringOrNull("tmuxSessionName")),
         terminalProfileId = longOrNull("terminalProfileId"),
         colorSchemeId = longOrNull("colorSchemeId"),
         keyBarLayoutId = longOrNull("keyBarLayoutId"),

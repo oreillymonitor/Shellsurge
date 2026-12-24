@@ -36,10 +36,29 @@ class SessionStartupBootstrapTest {
             startupDirectory = "~/work",
             autoLaunchCommand = "claude -c",
         )!!
-        assertTrue(resilientFull.contains("tmux has-session -t shellsurge"))
-        assertTrue(resilientFull.contains("exec tmux attach -t shellsurge"))
+        assertTrue(resilientFull.contains("tmux has-session -t '=shellsurge'"))
+        assertTrue(resilientFull.contains("exec tmux attach -t '=shellsurge'"))
         assertTrue(resilientFull.contains("cd \"\$HOME\"/'work' &&"))
-        assertTrue(resilientFull.contains("tmux send-keys -t shellsurge -l 'claude -c'"))
+        assertTrue(resilientFull.contains("tmux send-keys -t '=shellsurge' -l 'claude -c'"))
         assertTrue(resilientFull.contains("tmux not found on this host"))
+
+        val customBare = buildStartupBootstrap(
+            resilientSession = true,
+            startupDirectory = null,
+            autoLaunchCommand = null,
+            tmuxSessionName = "api-dev",
+        )!!
+        assertTrue(customBare.contains("exec tmux new -A -s 'api-dev'"))
+
+        val customFull = buildStartupBootstrap(
+            resilientSession = true,
+            startupDirectory = "~/api",
+            autoLaunchCommand = "codex",
+            tmuxSessionName = "api",
+        )!!
+        assertTrue(customFull.contains("tmux has-session -t '=api' 2>/dev/null"))
+        assertTrue(customFull.contains("tmux new -d -s 'api'"))
+        assertTrue(customFull.contains("tmux send-keys -t '=api' -l 'codex'"))
+        assertTrue(customFull.contains("exec tmux attach -t '=api'"))
     }
 }

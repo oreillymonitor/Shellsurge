@@ -177,7 +177,9 @@ import io.github.lordofpolls.shellwave.desktop.ui.StripTab
 import io.github.lordofpolls.shellwave.desktop.ui.AiSettingsPanel
 import io.github.lordofpolls.shellwave.desktop.ui.CodingAgentsSettingsSection
 import io.github.lordofpolls.shellwave.desktop.ui.DesktopAgentSidePane
+import io.github.lordofpolls.shellwave.desktop.ui.DesktopAboutDialog
 import io.github.lordofpolls.shellwave.desktop.ui.DesktopGitDiffDialog
+import io.github.lordofpolls.shellwave.desktop.ui.readDesktopAppVersion
 import io.github.lordofpolls.shellwave.desktop.ui.DesktopInlinePromptComposer
 import io.github.lordofpolls.shellwave.desktop.ui.DesktopLinkActionDialog
 import io.github.lordofpolls.shellwave.desktop.ui.DesktopListeningPortsDialog
@@ -404,6 +406,7 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
     var showShortcuts by remember { mutableStateOf(false) }
     var browseTabId by remember { mutableStateOf<Long?>(null) }
     var showAbout by remember { mutableStateOf(false) }
+    val desktopAppVersion = remember { readDesktopAppVersion() }
     var tunnelsVersion by remember { mutableStateOf(0) }
     val allScripts by container.scriptDao.observeAll().collectAsState(initial = emptyList())
     var passwordPromptFor by remember { mutableStateOf<HostEntity?>(null) }
@@ -1862,6 +1865,8 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                                 onImportConfig = { scope.launch { runCatching { importConfig() } } },
                                 onShowShortcuts = { showShortcuts = true },
                                 onShowAbout = { showAbout = true },
+                                appVersion = desktopAppVersion,
+                                onOpenUrl = { url -> scope.launch { container.platformLinkOpener.openExternalUrl(url) } },
                                 showHeader = !integratedHeaderBar,
                                 integratedHeaderBar = integratedHeaderBar,
                                 onIntegratedHeaderBarChange = { enabled ->
@@ -2432,37 +2437,10 @@ private fun runApplication(guard: SingleInstanceGuard, initialUri: String?) = ap
                 )
             }
             if (showAbout) {
-                AlertDialog(
-                    onDismissRequest = { showAbout = false },
-                    title = { Text("ShellSurge for Linux") },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Wordmark()
-                            Text(
-                                "SSH and terminal client with embedded Tailscale (tsnet), sharing its engine, " +
-                                    "vault and configuration format with the Android app.",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Text(
-                                "Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                "Terminal engine: vendored Termux terminal-core (GPLv3, see terminal-core/VENDORING.md).",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                "Full third-party notices ship in the NOTICE file of the source distribution.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { showAbout = false }) { Text("Close") }
-                    },
+                DesktopAboutDialog(
+                    version = desktopAppVersion,
+                    onOpenUrl = { url -> scope.launch { container.platformLinkOpener.openExternalUrl(url) } },
+                    onDismiss = { showAbout = false },
                 )
             }
 

@@ -924,4 +924,54 @@ class DesktopDialogsRenderTest {
         assertContainsText("qc-pw", pwDialog.texts, "Save host and password")
         assertContainsText("qc-pw", pwDialog.texts, "Route via Tailscale")
     }
+
+    @Test
+    fun desktopAboutDialogRendersUpstreamShellwaveAttributionAndLinks() {
+        val rendered = renderScene {
+            io.github.lordofpolls.shellwave.desktop.ui.DesktopAboutDialog(
+                version = "2.0.0",
+                onOpenUrl = {},
+                onDismiss = {},
+                noticeLoader = { "TEST NOTICE" },
+                licenseLoader = { "TEST GPLV3" },
+            )
+        }
+        assertContainsText("about", rendered.texts, "v2.0.0 · Linux Desktop")
+        assertContainsText("about", rendered.texts, "agentic coding harnesses")
+        assertContainsText("about", rendered.texts, "Built on Shellwave")
+        assertContainsText("about", rendered.texts, "LordOfPolls")
+        assertContainsText("about", rendered.texts, "Sponsor LordOfPolls")
+        assertContainsText("about", rendered.texts, "Shellwave on GitHub")
+        assertContainsText("about", rendered.texts, "Google Play")
+        assertContainsText("about", rendered.texts, "F-Droid")
+        assertContainsText("about", rendered.texts, "Source code")
+        assertContainsText("about", rendered.texts, "Releases page")
+        assertContainsText("about", rendered.texts, "3df69d1da197dd9bd71a3bafd902dffd720576b4")
+        assertContainsText("about", rendered.texts, "Third-party notices")
+        assertContainsText("about", rendered.texts, "Full licence text (GPLv3)")
+    }
+
+    @Test
+    fun settingsSearchMatchesSupportAndHelpForShellwaveQueries() {
+        val shellwaveMatches = io.github.lordofpolls.shellwave.desktop.ui.matchingDesktopSettingsSections("shellwave")
+        assertTrue(
+            "Expected SUPPORT in $shellwaveMatches",
+            io.github.lordofpolls.shellwave.desktop.ui.DesktopSettingsSection.SUPPORT in shellwaveMatches,
+        )
+        assertTrue(
+            "Expected HELP in $shellwaveMatches",
+            io.github.lordofpolls.shellwave.desktop.ui.DesktopSettingsSection.HELP in shellwaveMatches,
+        )
+        val sponsorMatches = io.github.lordofpolls.shellwave.desktop.ui.matchingDesktopSettingsSections("sponsor")
+        assertTrue(
+            "Expected SUPPORT in $sponsorMatches",
+            io.github.lordofpolls.shellwave.desktop.ui.DesktopSettingsSection.SUPPORT in sponsorMatches,
+        )
+    }
+
+    @Test
+    fun readDesktopAppVersionLoadsGeneratedResource() {
+        val version = io.github.lordofpolls.shellwave.desktop.ui.readDesktopAppVersion()
+        assertEquals("2.0.0", version)
+    }
 }

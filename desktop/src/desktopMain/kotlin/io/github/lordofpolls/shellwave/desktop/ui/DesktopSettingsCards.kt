@@ -117,11 +117,19 @@ enum class DesktopSettingsSection(
             "export", "import", "backup", "restore", "json", "config", "data",
         ),
     ),
+    SUPPORT(
+        title = "Support Shellwave",
+        keywords = listOf(
+            "support", "sponsor", "shellwave", "upstream", "lordofpolls",
+            "donate", "tip", "github", "play", "fdroid", "f-droid", "fork",
+        ),
+    ),
     HELP(
         title = "Help & About",
         keywords = listOf(
             "keyboard", "shortcuts", "help", "about", "license", "licence",
-            "gpl", "version", "notice",
+            "gpl", "version", "notice", "shellwave", "upstream", "lordofpolls",
+            "fork", "source", "releases", "github", "termux",
         ),
     ),
 }

@@ -10,6 +10,19 @@ plugins {
 // Window, single-instance IPC, key capture, close confirmation. Packaged into the
 // Flatpak by flatpak-builder invoking :desktop:createDistributable, which produces a
 // jlink-trimmed Java 25 runtime - no JDK runtime extension at install time.
+val generatedVersionResDir = layout.buildDirectory.dir("generated/versionRes")
+val generateDesktopVersionResource = tasks.register("generateDesktopVersionResource") {
+    val outDir = generatedVersionResDir
+    val version = provider { compose.desktop.application.nativeDistributions.packageVersion ?: "dev" }
+    inputs.property("packageVersion", version)
+    outputs.dir(outDir)
+    doLast {
+        val target = outDir.get().file("shellsurge-version.txt").asFile
+        target.parentFile.mkdirs()
+        target.writeText(version.get())
+    }
+}
+
 kotlin {
     jvm("desktop") {
         compilerOptions {
@@ -19,6 +32,7 @@ kotlin {
 
     sourceSets {
         getByName("desktopMain") {
+            resources.srcDir(generateDesktopVersionResource)
             dependencies {
                 implementation(project(":shared-core"))
                 implementation(project(":shared-ui"))

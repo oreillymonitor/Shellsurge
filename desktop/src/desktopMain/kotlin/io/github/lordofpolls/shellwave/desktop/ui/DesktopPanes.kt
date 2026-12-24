@@ -25,6 +25,14 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import io.github.lordofpolls.shellwave.core.SHELLSURGE_RELEASES_URL
+import io.github.lordofpolls.shellwave.core.SHELLSURGE_REPO_URL
+import io.github.lordofpolls.shellwave.core.UPSTREAM_SHELLWAVE_ATTRIBUTION
+import io.github.lordofpolls.shellwave.core.UPSTREAM_SHELLWAVE_FDROID_URL
+import io.github.lordofpolls.shellwave.core.UPSTREAM_SHELLWAVE_PLAY_URL
+import io.github.lordofpolls.shellwave.core.UPSTREAM_SHELLWAVE_REPO_URL
+import io.github.lordofpolls.shellwave.core.UPSTREAM_SHELLWAVE_SPONSORS_URL
+import io.github.lordofpolls.shellwave.core.UPSTREAM_SHELLWAVE_SUPPORT_NOTE
 import io.github.lordofpolls.shellwave.desktop.theme.DesktopDims
 import io.github.lordofpolls.shellwave.feature.home.QuickConnectTarget
 import io.github.lordofpolls.shellwave.feature.home.parseQuickConnect
@@ -51,6 +59,7 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Lock
@@ -806,6 +815,8 @@ fun SettingsPane(
     onDefaultResilientSessionChange: ((Boolean) -> Unit)? = null,
     onOpenKnownHosts: (() -> Unit)? = null,
     systemAccentColorArgb: Int? = null,
+    appVersion: String = "",
+    onOpenUrl: ((String) -> Unit)? = null,
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var expandedSectionNames by rememberSaveable {
@@ -1150,12 +1161,60 @@ fun SettingsPane(
                 }
             }
 
-            // 9. Help & About
+            // 9. Support Shellwave
+            if (DesktopSettingsSection.SUPPORT in matchedSections) {
+                DesktopSettingsCard(
+                    title = DesktopSettingsSection.SUPPORT.title,
+                    icon = Icons.Outlined.FavoriteBorder,
+                    summary = "Sponsor the original Shellwave developer",
+                    expanded = isExpanded(DesktopSettingsSection.SUPPORT),
+                    onToggleExpanded = toggleHandler(DesktopSettingsSection.SUPPORT),
+                ) {
+                    Text(
+                        text = "$UPSTREAM_SHELLWAVE_ATTRIBUTION $UPSTREAM_SHELLWAVE_SUPPORT_NOTE",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    DesktopSettingsDivider()
+                    DesktopSettingsRow(
+                        title = "Sponsor Shellwave on GitHub",
+                        description = UPSTREAM_SHELLWAVE_SPONSORS_URL,
+                        chevron = true,
+                        onClick = onOpenUrl?.let { open -> { open(UPSTREAM_SHELLWAVE_SPONSORS_URL) } },
+                    )
+                    DesktopSettingsDivider()
+                    DesktopSettingsRow(
+                        title = "Shellwave repository",
+                        description = UPSTREAM_SHELLWAVE_REPO_URL,
+                        chevron = true,
+                        onClick = onOpenUrl?.let { open -> { open(UPSTREAM_SHELLWAVE_REPO_URL) } },
+                    )
+                    DesktopSettingsDivider()
+                    DesktopSettingsRow(
+                        title = "Shellwave on Google Play",
+                        description = UPSTREAM_SHELLWAVE_PLAY_URL,
+                        chevron = true,
+                        onClick = onOpenUrl?.let { open -> { open(UPSTREAM_SHELLWAVE_PLAY_URL) } },
+                    )
+                    DesktopSettingsDivider()
+                    DesktopSettingsRow(
+                        title = "Shellwave on F-Droid",
+                        description = UPSTREAM_SHELLWAVE_FDROID_URL,
+                        chevron = true,
+                        onClick = onOpenUrl?.let { open -> { open(UPSTREAM_SHELLWAVE_FDROID_URL) } },
+                    )
+                }
+            }
+
+            // 10. Help & About
             if (DesktopSettingsSection.HELP in matchedSections) {
+                val versionBadge = appVersion.takeIf { it.isNotBlank() && it != "dev" }?.let { "v$it" }
                 DesktopSettingsCard(
                     title = DesktopSettingsSection.HELP.title,
                     icon = Icons.Outlined.Info,
-                    summary = "Keyboard shortcuts & licences",
+                    summary = "Shortcuts, releases, source & licences",
+                    badgeText = versionBadge,
+                    badgeColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     expanded = isExpanded(DesktopSettingsSection.HELP),
                     onToggleExpanded = toggleHandler(DesktopSettingsSection.HELP),
                 ) {
@@ -1168,11 +1227,26 @@ fun SettingsPane(
                     )
                     DesktopSettingsDivider()
                     DesktopSettingsRow(
-                        title = "About ShellSurge",
-                        description = "Version info, GPLv3 & third-party notices",
+                        title = "About ShellSurge & Licences",
+                        description = "Built on Shellwave, GPLv3 & third-party notices",
                         icon = Icons.Outlined.Info,
+                        badgeText = versionBadge,
                         chevron = true,
                         onClick = onShowAbout,
+                    )
+                    DesktopSettingsDivider()
+                    DesktopSettingsRow(
+                        title = "Releases page",
+                        description = SHELLSURGE_RELEASES_URL,
+                        chevron = true,
+                        onClick = onOpenUrl?.let { open -> { open(SHELLSURGE_RELEASES_URL) } },
+                    )
+                    DesktopSettingsDivider()
+                    DesktopSettingsRow(
+                        title = "Source code",
+                        description = SHELLSURGE_REPO_URL,
+                        chevron = true,
+                        onClick = onOpenUrl?.let { open -> { open(SHELLSURGE_REPO_URL) } },
                     )
                 }
             }

@@ -94,7 +94,8 @@ echo "build-flatpak: staging flatpak/prebuilt/"
 rm -rf flatpak/prebuilt && mkdir -p flatpak/prebuilt
 cp -r desktop/build/compose/binaries/main/app/ShellSurge flatpak/prebuilt/shellsurge
 # ts_omit_logtail keeps tsnet's logtail uploads (login URLs, hostnames) out of the binary.
-(cd tailscale-bridge && go build -tags ts_omit_logtail -trimpath -ldflags="-s -w" -o ../flatpak/prebuilt/shellsurge-tsbridge ./cmd/tsbridge)
+# Default GOTOOLCHAIN=auto so distros shipping GOTOOLCHAIN=local (e.g. Fedora) still honor go.mod.
+(cd tailscale-bridge && GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" go build -tags ts_omit_logtail -trimpath -ldflags="-s -w" -o ../flatpak/prebuilt/shellsurge-tsbridge ./cmd/tsbridge)
 
 if command -v appstreamcli >/dev/null 2>&1; then
     echo "build-flatpak: validating AppStream metadata"
